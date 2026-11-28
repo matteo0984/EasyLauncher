@@ -24,7 +24,7 @@ import zlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Callable, Optional
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import requests
 
@@ -186,7 +186,14 @@ class TheGamesDBScraper(BaseScraper):
             return None
 
         self._lookup_tables()
-        best = games[0]
+        best = _best_title_match(
+            clean_title(title) or title,
+            games,
+            lambda x: x.get("game_title", ""),
+            min_ratio=0.72,
+        )
+        if not best:
+            return None
         gid = str(best["id"])
 
         box_url = ""
@@ -587,6 +594,10 @@ class LibretroScraper(BaseScraper):
     name = "libretro"
     BASE = "https://thumbnails.libretro.com"
 
+    def __init__(self, session: requests.Session, lang: str = "en"):
+        super().__init__(session, lang=lang)
+        self._dir_cache: dict[tuple[str, str], list[str]] = {}
+
     def is_configured(self) -> bool:
         return True
 
@@ -606,6 +617,66 @@ class LibretroScraper(BaseScraper):
             return r.status_code == 200
         except requests.RequestException:
             return False
+
+    def _list_folder_pngs(self, repo: str, folder: str) -> list[str]:
+        key = (repo, folder)
+        if key in self._dir_cache:
+            return self._dir_cache[key]
+        url = f"{self.BASE}/{quote(repo)}/{folder}/"
+        files: list[str] = []
+        try:
+            r = self.session.get(url, timeout=10)
+            if r.status_code == 200 and r.text:
+                for m in re.finditer(r'href="([^"]+\.png)"', r.text, re.IGNORECASE):
+                    raw = unquote(m.group(1)).rsplit("/", 1)[-1]
+                    if raw:
+                        files.append(raw)
+        except requests.RequestException:
+            pass
+        self._dir_cache[key] = files
+        return files
+
+    def _find_best_in_index(
+        self, repo: str, folder: str, query: str, regions: tuple[str, ...]
+    ) -> str:
+        from difflib import SequenceMatcher
+
+        nq = _norm_title(query)
+        if not nq:
+            return ""
+        files = self._list_folder_pngs(repo, folder)
+        if not files:
+            return ""
+
+        def region_rank(fname: str) -> int:
+            for idx, reg in enumerate(regions):
+                if reg in fname:
+                    return len(regions) - idx
+            if "(USA)" in fname:
+                return 3
+            if "(Europe)" in fname:
+                return 2
+            if "(World)" in fname:
+                return 1
+            return 0
+
+        best_file = ""
+        best_key = (0.0, -1)
+        for fname in files:
+            stem = fname[:-4] if fname.lower().endswith(".png") else fname
+            nc = _norm_title(stem)
+            if not nc:
+                continue
+            ratio = 1.0 if nc == nq else SequenceMatcher(None, nq, nc).ratio()
+            if ratio < 0.78:
+                continue
+            score_key = (round(ratio, 3), region_rank(fname))
+            if score_key > best_key:
+                best_key = score_key
+                best_file = fname
+        if not best_file:
+            return ""
+        return f"{self.BASE}/{quote(repo)}/{folder}/{quote(best_file)}"
 
     def search(self, title: str, platform_name: str, rom_file: str = "") -> Optional[ScrapeResult]:
         repo = self._resolve_repo(platform_name)
@@ -655,6 +726,15 @@ class LibretroScraper(BaseScraper):
             if box_url and shot_url and logo_url:
                 break
 
+        # Fallback con scrematura per similarità e priorità regione sull'indice Libretro (stile Beacon)
+        fuzzy_q = cleaned or clean_title(title) or title
+        if not box_url and fuzzy_q:
+            box_url = self._find_best_in_index(repo, "Named_Boxarts", fuzzy_q, regions)
+        if not shot_url and fuzzy_q:
+            shot_url = self._find_best_in_index(repo, "Named_Snaps", fuzzy_q, regions)
+        if not logo_url and fuzzy_q:
+            logo_url = self._find_best_in_index(repo, "Named_Titles", fuzzy_q, regions)
+
         if not box_url and not shot_url and not logo_url:
             return None
 
@@ -667,8 +747,9 @@ class LibretroScraper(BaseScraper):
 
 
 def _norm_title(text: str) -> str:
-    t = re.sub(r"\([^)]*\)", " ", text.lower())
-    t = re.sub(r"[^a-z0-9]+", " ", t).strip()
+    t = re.sub(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}", " ", text)
+    t = re.sub(r"^(.*?),\s*(the|a|an)\b", r"\2 \1", t.strip(), flags=re.IGNORECASE)
+    t = re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
     return t
 
 
