@@ -622,6 +622,39 @@ class LibretroScraper(BaseScraper):
         key = (repo, folder)
         if key in self._dir_cache:
             return self._dir_cache[key]
+
+        # thumbnails.libretro.com restituisce 404 sui listing HTML delle cartelle:
+        # usiamo l'albero git pubblico di GitHub (1 sola chiamata per console).
+        gh_repo = repo.replace(" ", "_")
+        if not getattr(self, "_gh_attempted", None):
+            self._gh_attempted: set[str] = set()
+        if repo not in self._gh_attempted:
+            self._gh_attempted.add(repo)
+            gh_url = f"https://api.github.com/repos/libretro-thumbnails/{quote(gh_repo)}/git/trees/master?recursive=1"
+            try:
+                r = self.session.get(gh_url, timeout=15)
+                if r.status_code == 200:
+                    data = r.json()
+                    if not data.get("truncated"):
+                        grouped: dict[str, list[str]] = {
+                            "Named_Boxarts": [],
+                            "Named_Snaps": [],
+                            "Named_Titles": [],
+                        }
+                        for item in data.get("tree", []):
+                            p = item.get("path", "")
+                            if not p.lower().endswith(".png") or "/" not in p:
+                                continue
+                            fld, fname = p.split("/", 1)
+                            if fld in grouped and "/" not in fname:
+                                grouped[fld].append(fname)
+                        for fld, flist in grouped.items():
+                            self._dir_cache[(repo, fld)] = flist
+                        if key in self._dir_cache:
+                            return self._dir_cache[key]
+            except (requests.RequestException, ValueError):
+                pass
+
         url = f"{self.BASE}/{quote(repo)}/{folder}/"
         files: list[str] = []
         try:
@@ -636,27 +669,55 @@ class LibretroScraper(BaseScraper):
         self._dir_cache[key] = files
         return files
 
+    @staticmethod
+    def _romaji_norm(text: str) -> str:
+        t = _norm_title(text)
+        if not t:
+            return ""
+        t = re.sub(r"\bwo\b", "o", t)
+        t = t.replace("ou", "o").replace("oo", "o").replace("uu", "u")
+        t = t.replace("sy", "sh").replace("ty", "ch").replace("tu", "tsu")
+        t = t.replace("si", "shi").replace("ti", "chi").replace("hu", "fu")
+        return t
+
+    @staticmethod
+    def _installment_numbers(norm_text: str) -> set[str]:
+        roman = {"ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8", "ix": "9"}
+        nums: set[str] = set()
+        for tok in norm_text.split():
+            if tok.isdigit():
+                nums.add(tok)
+            elif tok in roman:
+                nums.add(roman[tok])
+        return nums
+
     def _find_best_in_index(
         self, repo: str, folder: str, query: str, regions: tuple[str, ...]
     ) -> str:
         from difflib import SequenceMatcher
 
         nq = _norm_title(query)
+        rq = self._romaji_norm(query)
         if not nq:
             return ""
         files = self._list_folder_pngs(repo, folder)
         if not files:
             return ""
 
+        q_nums = self._installment_numbers(nq)
+        _stop = {"the", "a", "an", "no", "series", "goukaku", "boy", "gold", "translator", "masters"}
+        q_tokens = list(dict.fromkeys(t for t in rq.split() if t not in _stop))
+
         def region_rank(fname: str) -> int:
             for idx, reg in enumerate(regions):
-                if reg in fname:
+                reg_word = reg.strip("()")
+                if reg in fname or re.search(rf"\([^)]*\b{re.escape(reg_word)}\b[^)]*\)", fname):
                     return len(regions) - idx
-            if "(USA)" in fname:
+            if "USA" in fname:
                 return 3
-            if "(Europe)" in fname:
+            if "Europe" in fname:
                 return 2
-            if "(World)" in fname:
+            if "World" in fname:
                 return 1
             return 0
 
@@ -665,12 +726,37 @@ class LibretroScraper(BaseScraper):
         for fname in files:
             stem = fname[:-4] if fname.lower().endswith(".png") else fname
             nc = _norm_title(stem)
+            rc = self._romaji_norm(stem)
             if not nc:
                 continue
-            ratio = 1.0 if nc == nq else SequenceMatcher(None, nq, nc).ratio()
-            if ratio < 0.78:
+
+            # Protezione sequel/numeri: evita di associare "Mini 4 Boy" a "Mini 4 Boy II"
+            # o "Smurfs, The" a "Smurfs 2" o "1500" a "1700"
+            c_nums = self._installment_numbers(nc)
+            if q_nums and not q_nums.issubset(c_nums):
                 continue
-            score_key = (round(ratio, 3), region_rank(fname))
+            if (c_nums - q_nums) & {"2", "3", "4", "5", "6"}:
+                continue
+
+            if nc == nq or rc == rq:
+                score = 1.0
+            elif len(rq) >= 6 and re.search(rf"(?:^| ){re.escape(rq)}(?:$| )", rc):
+                score = 0.92
+            else:
+                score = SequenceMatcher(None, rq, rc).ratio()
+                if score < 0.78 and len(q_tokens) >= 2:
+                    c_tokens = set(rc.split())
+                    hits = sum(
+                        1
+                        for qt in q_tokens
+                        if qt in c_tokens or (len(qt) >= 5 and any(ct.startswith(qt) for ct in c_tokens))
+                    )
+                    if hits >= 2 and hits / len(q_tokens) >= 0.65:
+                        score = max(score, 0.78 + 0.10 * (hits / len(q_tokens)))
+
+            if score < 0.78:
+                continue
+            score_key = (round(score, 3), region_rank(fname))
             if score_key > best_key:
                 best_key = score_key
                 best_file = fname
@@ -1020,7 +1106,13 @@ class LaunchBoxScraper(BaseScraper):
             if plat_aliases and not any(re.search(rf"\b{re.escape(pa)}\b", tl) for pa in plat_aliases):
                 continue
             # Verifica che il titolo della card sia coerente (confine di parola, mai sottostringhe tipo 'dr' in 'dragon')
-            if not re.search(rf"\b{re.escape(clean_low)}\b", tl) and SequenceMatcher(None, clean_low, txt[:len(clean) + 25].lower()).ratio() < 0.72:
+            norm_clean = _norm_title(clean)
+            norm_tl = _norm_title(txt)
+            if (
+                not re.search(rf"\b{re.escape(clean_low)}\b", tl)
+                and (not norm_clean or norm_clean not in norm_tl)
+                and SequenceMatcher(None, clean_low, txt[:len(clean) + 25].lower()).ratio() < 0.72
+            ):
                 continue
             sc = 5.0
             if tl.startswith(clean_low):
