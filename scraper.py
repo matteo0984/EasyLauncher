@@ -705,7 +705,11 @@ class LibretroScraper(BaseScraper):
             return ""
 
         q_nums = self._installment_numbers(nq)
-        _stop = {"the", "a", "an", "no", "series", "goukaku", "boy", "gold", "translator", "masters"}
+        _stop = {
+            "the", "a", "an", "of", "in", "on", "at", "to", "by", "for", "and", "or",
+            "de", "la", "le", "da", "el", "no", "series", "goukaku", "boy", "gold",
+            "translator", "masters",
+        }
         q_tokens = list(dict.fromkeys(t for t in rq.split() if t not in _stop))
 
         def region_rank(fname: str) -> int:
