@@ -30,7 +30,7 @@ import requests
 
 from database import Config, Database, clean_title
 
-USER_AGENT = "EasyLauncher/1.0 (Portable Retro Frontend)"
+USER_AGENT = "EasyLauncher/1.0 (https://github.com/matteo0984/EasyLauncher; retro-frontend)"
 TIMEOUT = 12
 
 
