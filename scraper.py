@@ -652,6 +652,28 @@ class LibretroScraper(BaseScraper):
                             self._dir_cache[(repo, fld)] = flist
                         if key in self._dir_cache:
                             return self._dir_cache[key]
+                # Fallback a 2 step per repository grandi (es. Nintendo DS, PS2, MAME)
+                rm = self.session.get(
+                    f"https://api.github.com/repos/libretro-thumbnails/{quote(gh_repo)}/git/trees/master",
+                    timeout=15,
+                )
+                if rm.status_code == 200:
+                    for item in rm.json().get("tree", []):
+                        fld = item.get("path", "")
+                        sha = item.get("sha", "")
+                        if fld in ("Named_Boxarts", "Named_Snaps", "Named_Titles") and sha:
+                            rs = self.session.get(
+                                f"https://api.github.com/repos/libretro-thumbnails/{quote(gh_repo)}/git/trees/{sha}",
+                                timeout=20,
+                            )
+                            if rs.status_code == 200:
+                                self._dir_cache[(repo, fld)] = [
+                                    x["path"]
+                                    for x in rs.json().get("tree", [])
+                                    if x.get("path", "").lower().endswith(".png") and "/" not in x.get("path", "")
+                                ]
+                    if key in self._dir_cache:
+                        return self._dir_cache[key]
             except (requests.RequestException, ValueError):
                 pass
 
@@ -684,8 +706,14 @@ class LibretroScraper(BaseScraper):
     def _installment_numbers(norm_text: str) -> set[str]:
         roman = {"ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8", "ix": "9"}
         nums: set[str] = set()
-        for tok in norm_text.split():
+        toks = norm_text.split()
+        for idx, tok in enumerate(toks):
             if tok.isdigit():
+                if 1980 <= int(tok) <= 2035:
+                    continue
+                nxt = toks[idx + 1] if idx + 1 < len(toks) else ""
+                if tok == "2" and nxt in ("game", "games"):
+                    continue
                 nums.add(tok)
             elif tok in roman:
                 nums.add(roman[tok])
@@ -706,7 +734,7 @@ class LibretroScraper(BaseScraper):
 
         q_nums = self._installment_numbers(nq)
         _stop = {
-            "the", "a", "an", "of", "in", "on", "at", "to", "by", "for", "and", "or",
+            "the", "a", "an", "of", "in", "on", "at", "to", "by", "for", "and", "or", "s",
             "de", "la", "le", "da", "el", "no", "series", "goukaku", "boy", "gold",
             "translator", "masters",
         }
@@ -747,9 +775,14 @@ class LibretroScraper(BaseScraper):
             elif len(rq) >= 6 and re.search(rf"(?:^| ){re.escape(rq)}(?:$| )", rc):
                 score = 0.92
             else:
-                score = SequenceMatcher(None, rq, rc).ratio()
+                q_toks = rq.split()
+                c_toks = rc.split()
+                if len(c_toks) >= 3 and len(q_toks) > len(c_toks) and q_toks[: len(c_toks)] == c_toks:
+                    score = 0.86
+                else:
+                    score = SequenceMatcher(None, rq, rc).ratio()
                 if score < 0.78 and len(q_tokens) >= 2:
-                    c_tokens = set(rc.split())
+                    c_tokens = set(c_toks)
                     hits = sum(
                         1
                         for qt in q_tokens
@@ -1752,6 +1785,84 @@ def get_platform_default_fields(platform_name: str) -> dict[str, dict]:
 # Orchestratore e salvataggio locale
 # --------------------------------------------------------------------------
 
+def _resolve_multilang_fallbacks(session: requests.Session, title: str, lang: str = "it") -> list[str]:
+    """Risolve titoli alternativi tramite Wikipedia (IT/DE/FR/ES <-> EN) senza rinominare le ROM."""
+    out: list[str] = []
+
+    def _add(val: str) -> None:
+        v = val.strip()
+        if v and v not in out:
+            out.append(v)
+
+    if " - " in title:
+        for part in title.split(" - "):
+            if len(part.strip()) >= 4:
+                _add(part)
+
+    primary = lang.lower() if lang.lower() in ("it", "de", "fr", "es") else "it"
+    langs = list(dict.fromkeys([primary, "it", "de", "fr", "es"]))
+    for wlang in langs:
+        try:
+            r = session.get(
+                f"https://{wlang}.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrsearch": title,
+                    "gsrlimit": 1,
+                    "prop": "langlinks",
+                    "lllang": "en",
+                    "format": "json",
+                },
+                timeout=6,
+            )
+            if r.status_code != 200:
+                continue
+            pages = r.json().get("query", {}).get("pages", {})
+            found_en = False
+            for p in pages.values():
+                for ll in p.get("langlinks", []):
+                    raw_en = re.sub(r"\s*\([^)]*\)\s*$", "", ll.get("*", "")).strip()
+                    if raw_en:
+                        _add(raw_en)
+                        found_en = True
+                        if ":" in raw_en and " and " in raw_en:
+                            prefix, rest = raw_en.split(":", 1)
+                            for sub in rest.split(" and "):
+                                if sub.strip():
+                                    _add(f"{prefix.strip()}: {sub.strip()}")
+            if found_en:
+                break
+        except (requests.RequestException, ValueError):
+            continue
+
+    try:
+        r_en = session.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": title,
+                "gsrlimit": 1,
+                "prop": "langlinks",
+                "lllimit": 30,
+                "format": "json",
+            },
+            timeout=6,
+        )
+        if r_en.status_code == 200:
+            for p in r_en.json().get("query", {}).get("pages", {}).values():
+                for ll in p.get("langlinks", []):
+                    if ll.get("lang") in ("it", "de", "fr", "es"):
+                        alt = re.sub(r"\s*\([^)]*\)\s*$", "", ll.get("*", "")).strip()
+                        if alt:
+                            _add(alt)
+    except (requests.RequestException, ValueError):
+        pass
+
+    return out
+
+
 class ScraperManager:
     """Esegue gli scraper in cascata, scarica le immagini e aggiorna SQLite."""
 
@@ -1898,6 +2009,26 @@ class ScraperManager:
                     cache[sname] = res
                     sources_used.append(sname)
 
+            if not merged.boxart_url:
+                lang = self.config.get("metadata_language", "it")
+                q_base = clean_title(game["title"]) or game["title"]
+                for alt_title in _resolve_multilang_fallbacks(self.session, q_base, lang=lang):
+                    for fb_name in ("libretro", "launchbox"):
+                        sc_fb = registry.get(fb_name)
+                        if not sc_fb:
+                            continue
+                        try:
+                            res_fb = sc_fb.search(alt_title, platform["name"])
+                        except Exception:
+                            continue
+                        if res_fb is not None:
+                            merged.merge_missing(res_fb)
+                            sources_used.append(fb_name)
+                            if merged.boxart_url:
+                                break
+                    if merged.boxart_url:
+                        break
+
             if not sources_used:
                 return False, f"Nessun risultato: {game['title']}"
 
@@ -1944,6 +2075,26 @@ class ScraperManager:
                 merged.merge_missing(res)
                 if merged.has_text() and merged.has_media():
                     break
+
+            if not merged.boxart_url:
+                lang = self.config.get("metadata_language", "it")
+                q_base = clean_title(game["title"]) or game["title"]
+                for alt_title in _resolve_multilang_fallbacks(self.session, q_base, lang=lang):
+                    for fb_name in ("libretro", "launchbox"):
+                        sc_fb = registry.get(fb_name)
+                        if not sc_fb:
+                            continue
+                        try:
+                            res_fb = sc_fb.search(alt_title, platform["name"])
+                        except Exception:
+                            continue
+                        if res_fb is not None:
+                            merged.merge_missing(res_fb)
+                            sources_used.append(fb_name)
+                            if merged.boxart_url:
+                                break
+                    if merged.boxart_url:
+                        break
 
             if not sources_used:
                 return False, f"Nessun risultato: {game['title']}"
