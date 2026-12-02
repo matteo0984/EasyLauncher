@@ -211,6 +211,9 @@ def _build_title_candidates(cleaned: str) -> list[str]:
         no_brand = re.sub(r"^[A-Za-z0-9 .&-]+['’]s\s+", "", cand).strip()
         if no_brand != cand and len(no_brand.split()) >= 2 and no_brand not in out:
             out.append(no_brand)
+        ocr_roman = re.sub(r"([a-z]{3,})u'\s*", r"\1 II' ", cand, flags=re.I).strip()
+        if ocr_roman != cand and ocr_roman not in out:
+            out.append(ocr_roman)
     return out
 
 
@@ -1318,6 +1321,14 @@ class LaunchBoxScraper(BaseScraper):
                         best_href = chref
                         best_score = 3.0
                         break
+            if not best_href and len(clean_low) >= 6:
+                try:
+                    rp = self.session.get(f"https://gamesdb.launchbox-app.com{plat_cards[0][0]}", headers=headers, timeout=6)
+                    if rp.ok and clean_low in rp.text.lower():
+                        best_href = plat_cards[0][0]
+                        best_score = 3.0
+                except requests.RequestException:
+                    pass
 
         if not best_href or best_score < 2.0:
             return None
