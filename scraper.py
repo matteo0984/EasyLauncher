@@ -198,9 +198,16 @@ def _build_title_candidates(cleaned: str) -> list[str]:
             swapped = re.sub(r"\bSoccer\b", "Football", cand, flags=re.I)
             if swapped not in out:
                 out.append(swapped)
-        no_short_year = re.sub(r"\s+'?(?:9[0-9]|0[0-9])$", "", cand).strip()
+        no_short_year = re.sub(r"\s+'?(?:9[0-9]|0[0-9])\b", "", cand).strip()
         if no_short_year and no_short_year != cand and no_short_year not in out:
             out.append(no_short_year)
+        if re.search(r"\bEd$", cand, re.I):
+            ed_exp = re.sub(r"\bEd$", "Edition", cand, flags=re.I)
+            if ed_exp not in out:
+                out.append(ed_exp)
+            ed_no_year = re.sub(r"\s+'?(?:9[0-9]|0[0-9])\b", "", ed_exp).strip()
+            if ed_no_year and ed_no_year != ed_exp and ed_no_year not in out:
+                out.append(ed_no_year)
         no_brand = re.sub(r"^[A-Za-z0-9 .&-]+['’]s\s+", "", cand).strip()
         if no_brand != cand and len(no_brand.split()) >= 2 and no_brand not in out:
             out.append(no_brand)
@@ -1007,6 +1014,7 @@ def _norm_title(text: str) -> str:
     t = t.lower()
     t = re.sub(r"([a-z])\.([a-z])", r"\1\2", t)
     t = re.sub(r"([a-z])-(\d)", r"\1\2", t)
+    t = re.sub(r"([a-z]{3,})(\d+)", r"\1 \2", t)
     t = re.sub(r"[^a-z0-9]+", " ", t).strip()
     return t
 
@@ -1298,7 +1306,10 @@ class LaunchBoxScraper(BaseScraper):
                 best_score = sc
                 best_href = href
 
-        if not best_href and 1 <= len(plat_cards) <= 2:
+        if not best_href and len(plat_cards) == 1:
+            best_href = plat_cards[0][0]
+            best_score = 3.0
+        elif not best_href and len(plat_cards) == 2:
             q_words = [w for w in norm_clean.split() if len(w) >= 5]
             if q_words:
                 for chref, cntl in plat_cards:
@@ -2180,6 +2191,22 @@ class ScraperManager:
                     continue
                 if res_fb is not None and res_fb.boxart_url:
                     return fb_name, res_fb
+
+        if ("mega drive" in platform_name.lower() or "genesis" in platform_name.lower()) and re.search(
+            r"\b32x\b", f"{q_base} {rom_file}", re.I
+        ):
+            base32x = re.sub(r"\s+", " ", re.sub(r"\b32x\b", "", q_base, flags=re.I)).strip()
+            if base32x:
+                for fb_name in ("libretro", "launchbox"):
+                    sc_fb = registry.get(fb_name)
+                    if not sc_fb:
+                        continue
+                    try:
+                        res_fb = sc_fb.search(base32x, "Sega 32X")
+                    except Exception:
+                        continue
+                    if res_fb is not None and res_fb.boxart_url:
+                        return fb_name, res_fb
 
         if "3ds" in platform_name.lower():
             raw_stem = rom_file or title
