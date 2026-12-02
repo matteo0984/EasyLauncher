@@ -94,6 +94,96 @@ def _parse_year(value: object) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+_LOCALIZED_PHRASES_TO_EN: tuple[tuple[str, str], ...] = (
+    ("rosso fuoco", "firered"),
+    ("verde foglia", "leafgreen"),
+    ("oro heartgold", "heartgold"),
+    ("argento soulsilver", "soulsilver"),
+    ("la leggenda di", "the legend of"),
+    ("il re leone", "the lion king"),
+    ("la sirenetta", "the little mermaid"),
+    ("alla ricerca di", "finding"),
+    ("rouge feu", "firered"),
+    ("vert feuille", "leafgreen"),
+    ("le roi lion", "the lion king"),
+    ("la petite sirene", "the little mermaid"),
+    ("rojo fuego", "firered"),
+    ("verde hoja", "leafgreen"),
+    ("el rey leon", "the lion king"),
+    ("la sirenita", "the little mermaid"),
+    ("feuerrot", "firered"),
+    ("blattgrun", "leafgreen"),
+    ("der konig der lowen", "the lion king"),
+)
+
+_LOCALIZED_WORDS_TO_EN: dict[str, str] = {
+    "rosso": "red", "rossa": "red", "blu": "blue", "verde": "green",
+    "giallo": "yellow", "gialla": "yellow", "oro": "gold", "argento": "silver",
+    "cristallo": "crystal", "rubino": "ruby", "zaffiro": "sapphire", "smeraldo": "emerald",
+    "diamante": "diamond", "perla": "pearl", "platino": "platinum",
+    "nero": "black", "nera": "black", "bianco": "white", "bianca": "white",
+    "spada": "sword", "scudo": "shield", "sole": "sun", "luna": "moon",
+    "edizione": "version", "versione": "version", "fratelli": "brothers",
+    "mondo": "world", "avventura": "adventure", "avventure": "adventures",
+    "storia": "story", "cronache": "chronicles", "fuoco": "fire",
+    "acqua": "water", "ghiaccio": "ice", "terra": "earth", "cielo": "sky",
+    "stella": "star", "stelle": "stars", "re": "king", "regina": "queen",
+    "principe": "prince", "principessa": "princess", "drago": "dragon", "draghi": "dragons",
+    "cavaliere": "knight", "guerriero": "warrior", "leggenda": "legend",
+    "mistero": "mystery", "segreto": "secret", "isola": "island",
+    "castello": "castle", "torre": "tower", "foresta": "forest", "tempio": "temple",
+    "guerra": "war", "battaglia": "battle", "calcio": "soccer", "campionato": "championship",
+    "parte": "part", "capitolo": "chapter",
+    "rouge": "red", "bleu": "blue", "bleue": "blue", "vert": "green", "verte": "green",
+    "jaune": "yellow", "or": "gold", "argent": "silver", "cristal": "crystal",
+    "rubis": "ruby", "saphir": "sapphire", "emeraude": "emerald",
+    "diamant": "diamond", "perle": "pearl", "platine": "platinum",
+    "noir": "black", "noire": "black", "blanc": "white", "blanche": "white",
+    "epee": "sword", "bouclier": "shield", "soleil": "sun", "lune": "moon",
+    "legende": "legend", "monde": "world", "aventure": "adventure",
+    "rojo": "red", "roja": "red", "azul": "blue", "amarillo": "yellow", "amarilla": "yellow",
+    "plata": "silver", "rubi": "ruby", "zafiro": "sapphire", "esmeralda": "emerald",
+    "negro": "black", "negra": "black", "blanco": "white", "blanca": "white",
+    "espada": "sword", "escudo": "shield", "sol": "sun", "edicion": "version",
+    "leyenda": "legend", "mundo": "world", "aventura": "adventure",
+    "rot": "red", "rote": "red", "blau": "blue", "blaue": "blue",
+    "grun": "green", "grune": "green", "gelb": "yellow", "gelbe": "yellow",
+    "silber": "silver", "kristall": "crystal", "rubin": "ruby", "smaragd": "emerald",
+    "perl": "pearl", "platin": "platinum", "schwarz": "black", "schwarze": "black",
+    "weiss": "white", "weisse": "white", "schwert": "sword", "schild": "shield",
+    "sonne": "sun", "mond": "moon", "welt": "world", "abenteuer": "adventure",
+}
+
+
+def _strip_accents(raw: str) -> str:
+    import unicodedata
+    decomposed = unicodedata.normalize("NFD", raw)
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+
+def _build_title_candidates(cleaned: str) -> list[str]:
+    out: list[str] = []
+    if cleaned and cleaned.strip():
+        out.append(cleaned.strip())
+    base = _strip_accents(cleaned).strip()
+    if base and base not in out:
+        out.append(base)
+    translated = base.lower()
+    for loc_phrase, en_phrase in _LOCALIZED_PHRASES_TO_EN:
+        translated = re.sub(rf"\b{re.escape(loc_phrase)}\b", en_phrase, translated)
+    words = [w for w in translated.split() if w]
+    en_candidate = " ".join(_LOCALIZED_WORDS_TO_EN.get(w, w) for w in words).strip()
+    if en_candidate and en_candidate != base.lower():
+        titled = " ".join(w[:1].upper() + w[1:] if w else "" for w in en_candidate.split())
+        if titled not in out:
+            out.append(titled)
+        if "pokemon" in en_candidate and "version" not in en_candidate:
+            ver = f"{titled} Version"
+            if ver not in out:
+                out.append(ver)
+    return out
+
+
 # --------------------------------------------------------------------------
 # Classe base
 # --------------------------------------------------------------------------
@@ -777,7 +867,14 @@ class LibretroScraper(BaseScraper):
             else:
                 q_toks = rq.split()
                 c_toks = rc.split()
-                if len(c_toks) >= 3 and len(q_toks) > len(c_toks) and q_toks[: len(c_toks)] == c_toks:
+                qi = 0
+                for ct in c_toks:
+                    if qi < len(q_toks) and ct == q_toks[qi]:
+                        qi += 1
+                if q_toks and qi == len(q_toks):
+                    extra_toks = len(c_toks) - len(q_toks)
+                    score = max(0.80, 0.96 - extra_toks * 0.04)
+                elif len(c_toks) >= 3 and len(q_toks) > len(c_toks) and q_toks[: len(c_toks)] == c_toks:
                     score = 0.86
                 else:
                     score = SequenceMatcher(None, rq, rc).ratio()
@@ -790,6 +887,13 @@ class LibretroScraper(BaseScraper):
                     )
                     if hits >= 2 and hits / len(q_tokens) >= 0.65:
                         score = max(score, 0.78 + 0.10 * (hits / len(q_tokens)))
+                if score < 0.78:
+                    q_nospace = rq.replace(" ", "")
+                    c_nospace = rc.replace(" ", "")
+                    if len(q_nospace) >= 6 and c_nospace.startswith(q_nospace):
+                        score = 0.90
+                    elif len(c_nospace) >= 6 and q_nospace.startswith(c_nospace) and len(c_nospace) >= len(q_nospace) * 0.72:
+                        score = 0.85
 
             if score < 0.78:
                 continue
@@ -809,8 +913,9 @@ class LibretroScraper(BaseScraper):
         if title and title not in candidates:
             candidates.append(title)
         cleaned = clean_title(rom_file) if rom_file else ""
-        if cleaned and cleaned not in candidates:
-            candidates.append(cleaned)
+        for cand in _build_title_candidates(cleaned or title):
+            if cand and cand not in candidates:
+                candidates.append(cand)
         # Varianti comuni No-Intro ordinate in base alla lingua preferita (fallback inglese)
         region_by_lang = {
             "it": ("(Italy)", "(Europe)", "(USA)", "(World)", "(Japan)"),
@@ -851,12 +956,15 @@ class LibretroScraper(BaseScraper):
 
         # Fallback con scrematura per similarità e priorità regione sull'indice Libretro (stile Beacon)
         fuzzy_q = cleaned or clean_title(title) or title
-        if not box_url and fuzzy_q:
-            box_url = self._find_best_in_index(repo, "Named_Boxarts", fuzzy_q, regions)
-        if not shot_url and fuzzy_q:
-            shot_url = self._find_best_in_index(repo, "Named_Snaps", fuzzy_q, regions)
-        if not logo_url and fuzzy_q:
-            logo_url = self._find_best_in_index(repo, "Named_Titles", fuzzy_q, regions)
+        for fq in _build_title_candidates(fuzzy_q):
+            if not box_url:
+                box_url = self._find_best_in_index(repo, "Named_Boxarts", fq, regions)
+            if not shot_url:
+                shot_url = self._find_best_in_index(repo, "Named_Snaps", fq, regions)
+            if not logo_url:
+                logo_url = self._find_best_in_index(repo, "Named_Titles", fq, regions)
+            if box_url and shot_url and logo_url:
+                break
 
         if not box_url and not shot_url and not logo_url:
             return None
@@ -1977,6 +2085,73 @@ class ScraperManager:
             cur = self.db.get_platform(parent_id) if parent_id else None
         return get_platform_default_fields(root_name)
 
+    def _find_cover_fallbacks(
+        self,
+        title: str,
+        platform_name: str,
+        rom_file: str,
+        registry: dict[str, BaseScraper],
+    ) -> Optional[tuple[str, ScrapeResult]]:
+        """Applica i fallback avanzati (NES Conversion, multilingua Wikipedia, spazio collassato, Virtual Console 3DS)."""
+        q_base = clean_title(title) or title
+        if q_base.lower().startswith("nes conversion - "):
+            nes_title = q_base.split(" - ", 1)[1].strip()
+            if nes_title:
+                for fb_name in ("libretro", "launchbox"):
+                    sc_fb = registry.get(fb_name)
+                    if not sc_fb:
+                        continue
+                    try:
+                        res_fb = sc_fb.search(nes_title, "Nintendo Entertainment System (NES)")
+                    except Exception:
+                        continue
+                    if res_fb is not None and res_fb.boxart_url:
+                        return fb_name, res_fb
+
+        lang = self.config.get("metadata_language", "it")
+        extra_queries = _resolve_multilang_fallbacks(self.session, q_base, lang=lang)
+        if " " in q_base and q_base.count(" ") == 1:
+            collapsed = q_base.replace(" ", "")
+            if collapsed not in extra_queries:
+                extra_queries.append(collapsed)
+        for alt_title in extra_queries:
+            for fb_name in ("libretro", "launchbox"):
+                sc_fb = registry.get(fb_name)
+                if not sc_fb:
+                    continue
+                try:
+                    res_fb = sc_fb.search(alt_title, platform_name)
+                except Exception:
+                    continue
+                if res_fb is not None and res_fb.boxart_url:
+                    return fb_name, res_fb
+
+        if "3ds" in platform_name.lower():
+            raw_stem = rom_file or title
+            q_low = q_base.lower()
+            vc_plat = ""
+            if "(GBC)" in raw_stem:
+                vc_plat = "Game Boy Color"
+            elif (
+                "(GBA)" in raw_stem
+                or "(Virtual Console)" in raw_stem
+                or "wario land 4" in q_low
+                or "warioware, inc." in q_low
+            ):
+                vc_plat = "Game Boy Advance"
+            if vc_plat:
+                for fb_name in ("libretro", "launchbox"):
+                    sc_fb = registry.get(fb_name)
+                    if not sc_fb:
+                        continue
+                    try:
+                        res_fb = sc_fb.search(q_base, vc_plat, rom_file)
+                    except Exception:
+                        continue
+                    if res_fb is not None and res_fb.boxart_url:
+                        return fb_name, res_fb
+        return None
+
     def scrape_game(
         self,
         game: sqlite3.Row,
@@ -2019,25 +2194,16 @@ class ScraperManager:
                     cache[sname] = res
                     sources_used.append(sname)
 
-            if not merged.boxart_url:
-                lang = self.config.get("metadata_language", "it")
-                q_base = clean_title(game["title"]) or game["title"]
-                for alt_title in _resolve_multilang_fallbacks(self.session, q_base, lang=lang):
-                    for fb_name in ("libretro", "launchbox"):
-                        sc_fb = registry.get(fb_name)
-                        if not sc_fb:
-                            continue
-                        try:
-                            res_fb = sc_fb.search(alt_title, platform["name"])
-                        except Exception:
-                            continue
-                        if res_fb is not None:
-                            merged.merge_missing(res_fb)
-                            sources_used.append(fb_name)
-                            if merged.boxart_url:
-                                break
-                    if merged.boxart_url:
-                        break
+            if not any(r.boxart_url for r in cache.values()):
+                fb = self._find_cover_fallbacks(game["title"], platform["name"], game["rom_file"], registry)
+                if fb is not None:
+                    fb_name, res_fb = fb
+                    if fb_name in cache:
+                        cache[fb_name].merge_missing(res_fb)
+                    else:
+                        cache[fb_name] = res_fb
+                    if fb_name not in sources_used:
+                        sources_used.append(fb_name)
 
             if not sources_used:
                 return False, f"Nessun risultato: {game['title']}"
@@ -2087,24 +2253,12 @@ class ScraperManager:
                     break
 
             if not merged.boxart_url:
-                lang = self.config.get("metadata_language", "it")
-                q_base = clean_title(game["title"]) or game["title"]
-                for alt_title in _resolve_multilang_fallbacks(self.session, q_base, lang=lang):
-                    for fb_name in ("libretro", "launchbox"):
-                        sc_fb = registry.get(fb_name)
-                        if not sc_fb:
-                            continue
-                        try:
-                            res_fb = sc_fb.search(alt_title, platform["name"])
-                        except Exception:
-                            continue
-                        if res_fb is not None:
-                            merged.merge_missing(res_fb)
-                            sources_used.append(fb_name)
-                            if merged.boxart_url:
-                                break
-                    if merged.boxart_url:
-                        break
+                fb = self._find_cover_fallbacks(game["title"], platform["name"], game["rom_file"], registry)
+                if fb is not None:
+                    fb_name, res_fb = fb
+                    merged.merge_missing(res_fb)
+                    if fb_name not in sources_used:
+                        sources_used.append(fb_name)
 
             if not sources_used:
                 return False, f"Nessun risultato: {game['title']}"
