@@ -214,6 +214,10 @@ def _build_title_candidates(cleaned: str) -> list[str]:
         ocr_roman = re.sub(r"([a-z]{3,})u'\s*", r"\1 II' ", cand, flags=re.I).strip()
         if ocr_roman != cand and ocr_roman not in out:
             out.append(ocr_roman)
+        multi_cart = re.sub(r"\b(\d+)\s*in\s*1(?:\s+vol\.?\s*1)?\b", r"\1", cand, flags=re.I)
+        multi_cart = re.sub(r"\s+", " ", multi_cart).strip()
+        if multi_cart and multi_cart != cand and multi_cart not in out:
+            out.append(multi_cart)
     return out
 
 
