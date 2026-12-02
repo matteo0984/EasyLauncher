@@ -198,6 +198,12 @@ def _build_title_candidates(cleaned: str) -> list[str]:
             swapped = re.sub(r"\bSoccer\b", "Football", cand, flags=re.I)
             if swapped not in out:
                 out.append(swapped)
+        no_short_year = re.sub(r"\s+'?(?:9[0-9]|0[0-9])$", "", cand).strip()
+        if no_short_year and no_short_year != cand and no_short_year not in out:
+            out.append(no_short_year)
+        no_brand = re.sub(r"^[A-Za-z0-9 .&-]+['’]s\s+", "", cand).strip()
+        if no_brand != cand and len(no_brand.split()) >= 2 and no_brand not in out:
+            out.append(no_brand)
     return out
 
 
@@ -998,7 +1004,10 @@ def _norm_title(text: str) -> str:
     t = re.sub(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}", " ", text)
     t = re.sub(r"^(.*?),\s*(the|a|an)\b", r"\2 \1", t.strip(), flags=re.IGNORECASE)
     t = re.sub(r"['’]s\b", "s", _strip_accents(t), flags=re.IGNORECASE)
-    t = re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+    t = t.lower()
+    t = re.sub(r"([a-z])\.([a-z])", r"\1\2", t)
+    t = re.sub(r"([a-z])-(\d)", r"\1\2", t)
+    t = re.sub(r"[^a-z0-9]+", " ", t).strip()
     return t
 
 
@@ -1259,6 +1268,8 @@ class LaunchBoxScraper(BaseScraper):
         best_href = ""
         best_score = -1.0
         clean_low = clean.lower()
+        norm_clean = _norm_title(clean)
+        plat_cards: list[tuple[str, str]] = []
         for href, body in cards[:30]:
             txt = _html.unescape(" ".join(re.sub(r"<[^>]+>", " ", body).split()))
             if not txt:
@@ -1268,8 +1279,8 @@ class LaunchBoxScraper(BaseScraper):
             if plat_aliases and not any(re.search(rf"\b{re.escape(pa)}\b", tl) for pa in plat_aliases):
                 continue
             # Verifica che il titolo della card sia coerente (confine di parola, mai sottostringhe tipo 'dr' in 'dragon')
-            norm_clean = _norm_title(clean)
             norm_tl = _norm_title(txt)
+            plat_cards.append((href, norm_tl))
             if (
                 not re.search(rf"\b{re.escape(clean_low)}\b", tl)
                 and (not norm_clean or norm_clean not in norm_tl)
@@ -1286,6 +1297,16 @@ class LaunchBoxScraper(BaseScraper):
             if sc > best_score:
                 best_score = sc
                 best_href = href
+
+        if not best_href and 1 <= len(plat_cards) <= 2:
+            q_words = [w for w in norm_clean.split() if len(w) >= 5]
+            if q_words:
+                for chref, cntl in plat_cards:
+                    ctoks = set(cntl.split())
+                    if any(qw in ctoks for qw in q_words):
+                        best_href = chref
+                        best_score = 3.0
+                        break
 
         if not best_href or best_score < 2.0:
             return None
@@ -1910,7 +1931,9 @@ def get_platform_default_fields(platform_name: str) -> dict[str, dict]:
 # Orchestratore e salvataggio locale
 # --------------------------------------------------------------------------
 
-def _resolve_multilang_fallbacks(session: requests.Session, title: str, lang: str = "it") -> list[str]:
+def _resolve_multilang_fallbacks(
+    session: requests.Session, title: str, lang: str = "it", platform_hint: str = ""
+) -> list[str]:
     """Risolve titoli alternativi tramite Wikipedia (IT/DE/FR/ES <-> EN) senza rinominare le ROM."""
     out: list[str] = []
 
@@ -1971,36 +1994,44 @@ def _resolve_multilang_fallbacks(session: requests.Session, title: str, lang: st
         except (requests.RequestException, ValueError):
             continue
 
-    try:
-        r_en = session.get(
-            "https://en.wikipedia.org/w/api.php",
-            params={
-                "action": "query",
-                "generator": "search",
-                "gsrsearch": title,
-                "gsrlimit": 1,
-                "prop": "langlinks",
-                "lllimit": 30,
-                "format": "json",
-            },
-            timeout=6,
-        )
-        if r_en.status_code == 200:
-            for p in r_en.json().get("query", {}).get("pages", {}).values():
-                p_title = re.sub(r"\s*\([^)]*\)\s*$", "", p.get("title", "")).strip()
-                if (
-                    p_title
-                    and p_title.lower() != title.lower()
-                    and not p_title.lower().startswith(("list of ", "lists of "))
-                ):
-                    _add(p_title)
-                for ll in p.get("langlinks", []):
-                    if ll.get("lang") in ("it", "de", "fr", "es"):
-                        alt = re.sub(r"\s*\([^)]*\)\s*$", "", ll.get("*", "")).strip()
-                        if alt:
-                            _add(alt)
-    except (requests.RequestException, ValueError):
-        pass
+    en_queries = [title]
+    if platform_hint:
+        m_par = re.search(r"\(([^)]+)\)", platform_hint)
+        hint_tok = m_par.group(1) if m_par else platform_hint
+        if hint_tok and f"{title} {hint_tok}" not in en_queries:
+            en_queries.append(f"{title} {hint_tok}")
+
+    for eq in en_queries:
+        try:
+            r_en = session.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrsearch": eq,
+                    "gsrlimit": 1,
+                    "prop": "langlinks",
+                    "lllimit": 30,
+                    "format": "json",
+                },
+                timeout=6,
+            )
+            if r_en.status_code == 200:
+                for p in r_en.json().get("query", {}).get("pages", {}).values():
+                    p_title = re.sub(r"\s*\([^)]*\)\s*$", "", p.get("title", "")).strip()
+                    if (
+                        p_title
+                        and p_title.lower() != title.lower()
+                        and not p_title.lower().startswith(("list of ", "lists of "))
+                    ):
+                        _add(p_title)
+                    for ll in p.get("langlinks", []):
+                        if ll.get("lang") in ("it", "de", "fr", "es"):
+                            alt = re.sub(r"\s*\([^)]*\)\s*$", "", ll.get("*", "")).strip()
+                            if alt:
+                                _add(alt)
+        except (requests.RequestException, ValueError):
+            pass
 
     return out
 
@@ -2133,7 +2164,7 @@ class ScraperManager:
                         return fb_name, res_fb
 
         lang = self.config.get("metadata_language", "it")
-        extra_queries = _resolve_multilang_fallbacks(self.session, q_base, lang=lang)
+        extra_queries = _resolve_multilang_fallbacks(self.session, q_base, lang=lang, platform_hint=platform_name)
         if " " in q_base and q_base.count(" ") == 1:
             collapsed = q_base.replace(" ", "")
             if collapsed not in extra_queries:
