@@ -2020,6 +2020,33 @@ def _resolve_multilang_fallbacks(
         except (requests.RequestException, ValueError):
             continue
 
+    if platform_hint:
+        m_par = re.search(r"\(([^)]+)\)", platform_hint)
+        hint_tok = m_par.group(1) if m_par else platform_hint
+        if hint_tok:
+            try:
+                rh = session.get(
+                    f"https://{primary}.wikipedia.org/w/api.php",
+                    params={
+                        "action": "query",
+                        "generator": "search",
+                        "gsrsearch": f"{title} {hint_tok}",
+                        "gsrlimit": 2,
+                        "prop": "langlinks",
+                        "lllang": "en",
+                        "format": "json",
+                    },
+                    timeout=6,
+                )
+                if rh.status_code == 200:
+                    for p in rh.json().get("query", {}).get("pages", {}).values():
+                        for ll in p.get("langlinks", []):
+                            raw_en = re.sub(r"\s*\([^)]*\)\s*$", "", ll.get("*", "")).strip()
+                            if raw_en and not raw_en.lower().startswith(("list of ", "lists of ")):
+                                _add(raw_en)
+            except (requests.RequestException, ValueError):
+                pass
+
     en_queries = [title]
     if platform_hint:
         m_par = re.search(r"\(([^)]+)\)", platform_hint)
