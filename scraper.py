@@ -181,6 +181,23 @@ def _build_title_candidates(cleaned: str) -> list[str]:
             ver = f"{titled} Version"
             if ver not in out:
                 out.append(ver)
+    for cand in list(out):
+        camel_split = re.sub(r"([a-z])([A-Z])", r"\1 \2", cand)
+        if camel_split != cand and camel_split not in out:
+            out.append(camel_split)
+        for c2 in (cand, camel_split):
+            if c2.lower().endswith(" 3d") and len(c2) > 3:
+                flipped = f"3D {c2[:-3].strip()}"
+                if flipped not in out:
+                    out.append(flipped)
+        if re.search(r"\bFootball\b", cand, re.I):
+            swapped = re.sub(r"\bFootball\b", "Soccer", cand, flags=re.I)
+            if swapped not in out:
+                out.append(swapped)
+        elif re.search(r"\bSoccer\b", cand, re.I):
+            swapped = re.sub(r"\bSoccer\b", "Football", cand, flags=re.I)
+            if swapped not in out:
+                out.append(swapped)
     return out
 
 
@@ -980,6 +997,7 @@ class LibretroScraper(BaseScraper):
 def _norm_title(text: str) -> str:
     t = re.sub(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}", " ", text)
     t = re.sub(r"^(.*?),\s*(the|a|an)\b", r"\2 \1", t.strip(), flags=re.IGNORECASE)
+    t = re.sub(r"['’]s\b", "s", _strip_accents(t), flags=re.IGNORECASE)
     t = re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
     return t
 
@@ -1226,8 +1244,7 @@ class LaunchBoxScraper(BaseScraper):
             return None
         headers = {"User-Agent": self._WEB_UA}
         r = self.session.get(
-            "https://gamesdb.launchbox-app.com/games/results",
-            params={"title": clean},
+            f"https://gamesdb.launchbox-app.com/games/results/{quote(clean)}",
             headers=headers,
             timeout=8,
         )
@@ -1243,7 +1260,7 @@ class LaunchBoxScraper(BaseScraper):
         best_score = -1.0
         clean_low = clean.lower()
         for href, body in cards[:30]:
-            txt = " ".join(re.sub(r"<[^>]+>", " ", body).split())
+            txt = _html.unescape(" ".join(re.sub(r"<[^>]+>", " ", body).split()))
             if not txt:
                 continue
             tl = txt.lower()
@@ -1970,6 +1987,13 @@ def _resolve_multilang_fallbacks(session: requests.Session, title: str, lang: st
         )
         if r_en.status_code == 200:
             for p in r_en.json().get("query", {}).get("pages", {}).values():
+                p_title = re.sub(r"\s*\([^)]*\)\s*$", "", p.get("title", "")).strip()
+                if (
+                    p_title
+                    and p_title.lower() != title.lower()
+                    and not p_title.lower().startswith(("list of ", "lists of "))
+                ):
+                    _add(p_title)
                 for ll in p.get("langlinks", []):
                     if ll.get("lang") in ("it", "de", "fr", "es"):
                         alt = re.sub(r"\s*\([^)]*\)\s*$", "", ll.get("*", "")).strip()

@@ -141,6 +141,10 @@ def clean_title(file_name: str) -> str:
     if m:
         art = m.group("art")
         title = f"{art if art.endswith(chr(39)) else art + ' '}{m.group('main')}".replace("' ", "'")
+    else:
+        m2 = re.match(r"^(.+?),\s*(?P<art>the|a|an)(?P<rest>\s+-\s+.*)$", title, flags=re.IGNORECASE)
+        if m2:
+            title = f"{m2.group('art')} {m2.group(1)}{m2.group('rest')}"
     return title or stem
 
 
