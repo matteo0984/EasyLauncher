@@ -134,6 +134,8 @@ def clean_title(file_name: str) -> str:
     root_n, ext_n = os.path.splitext(base)
     stem = root_n if re.fullmatch(r"\.[A-Za-z0-9]{1,7}", ext_n) else base
     title = _TAGS.sub("", stem).replace("_", " ")
+    title = re.sub(r"\b(?:Decrypted|Encrypted|Trimmed)\b", " ", title, flags=re.IGNORECASE)
+    title = re.sub(r"\bv\d+(?:\.\d+)*\b", " ", title, flags=re.IGNORECASE)
     title = _SPACES.sub(" ", title).strip(" -")
     m = _ARTICLE.match(title)
     if m:

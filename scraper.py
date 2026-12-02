@@ -1831,6 +1831,16 @@ def _resolve_multilang_fallbacks(session: requests.Session, title: str, lang: st
                             for sub in rest.split(" and "):
                                 if sub.strip():
                                     _add(f"{prefix.strip()}: {sub.strip()}")
+                        elif " and " in raw_en and raw_en.lower().startswith("pok"):
+                            base, rest = raw_en.split(" ", 1)
+                            t_low = title.lower()
+                            parts = [f"{base} {sub.strip()}" for sub in rest.split(" and ") if sub.strip()]
+                            if "rubino" in t_low or "omega" in t_low:
+                                parts = [x for x in parts if "omega" in x.lower() or "ruby" in x.lower()] or parts
+                            elif "zaffiro" in t_low or "alpha" in t_low:
+                                parts = [x for x in parts if "alpha" in x.lower() or "sapphire" in x.lower()] or parts
+                            for x in parts:
+                                _add(x)
             if found_en:
                 break
         except (requests.RequestException, ValueError):
