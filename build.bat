@@ -10,7 +10,7 @@ for %%D in (data emulators media roms) do (
     if exist "dist\EasyLauncher\%%D" move /y "dist\EasyLauncher\%%D" "_dist_bak\%%D" >nul
 )
 
-pyinstaller --noconfirm --onedir --windowed --name EasyLauncher main.py
+pyinstaller --noconfirm --onedir --windowed --icon "icons\app_icon.ico" --name EasyLauncher main.py
 
 if exist "icons" xcopy /e /i /y "icons" "dist\EasyLauncher\icons" >nul
 if exist "docs" xcopy /e /i /y "docs" "dist\EasyLauncher\docs" >nul
