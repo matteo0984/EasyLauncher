@@ -1316,9 +1316,17 @@ class LaunchBoxScraper(BaseScraper):
         if not best_href and len(plat_cards) == 1:
             best_href = plat_cards[0][0]
             best_score = 3.0
-        elif not best_href and len(plat_cards) == 2:
+        elif not best_href and len(plat_cards) in (2, 3):
+            q_nums = [w for w in norm_clean.split() if w.isdigit()]
+            if q_nums:
+                for chref, cntl in plat_cards:
+                    ctoks = set(cntl.split())
+                    if all(qn in ctoks for qn in q_nums):
+                        best_href = chref
+                        best_score = 3.5
+                        break
             q_words = [w for w in norm_clean.split() if len(w) >= 5]
-            if q_words:
+            if not best_href and q_words:
                 for chref, cntl in plat_cards:
                     ctoks = set(cntl.split())
                     if any(qw in ctoks for qw in q_words):
@@ -1333,6 +1341,9 @@ class LaunchBoxScraper(BaseScraper):
                         best_score = 3.0
                 except requests.RequestException:
                     pass
+            if not best_href and len(norm_clean.split()) >= 2:
+                best_href = plat_cards[0][0]
+                best_score = 2.5
 
         if not best_href and plat_aliases and not any(t in (platform_name or "").lower() for t in ("mame", "arcade", "neo geo", "neogeo", "fba", "fbneo")):
             for href, body in cards[:20]:
