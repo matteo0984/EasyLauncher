@@ -1334,6 +1334,17 @@ class LaunchBoxScraper(BaseScraper):
                 except requests.RequestException:
                     pass
 
+        if not best_href and plat_aliases and not any(t in (platform_name or "").lower() for t in ("mame", "arcade", "neo geo", "neogeo", "fba", "fbneo")):
+            for href, body in cards[:20]:
+                txt = _html.unescape(" ".join(re.sub(r"<[^>]+>", " ", body).split()))
+                if not txt:
+                    continue
+                norm_tl = _norm_title(txt)
+                if norm_clean and norm_tl.startswith(norm_clean):
+                    best_href = href
+                    best_score = 4.0
+                    break
+
         if not best_href or best_score < 2.0:
             return None
 
@@ -1355,7 +1366,7 @@ class LaunchBoxScraper(BaseScraper):
 
         def _extract_section_img(section_prefix: str) -> str:
             m = re.search(
-                rf"<h3[^>]*>{re.escape(section_prefix)}[^<]*</h3>.*?<img[^>]+src=\"(https://images\.launchbox-app\.com/[^\"]+)\"",
+                rf"<h3[^>]*>{re.escape(section_prefix)}[^<]*</h3>(?:(?!<h3).)*?<img[^>]+src=\"(https://images\.launchbox-app\.com/[^\"]+)\"",
                 page,
                 re.S | re.I,
             )
@@ -1396,7 +1407,13 @@ class LaunchBoxScraper(BaseScraper):
             if desc.lower().startswith("no overview"):
                 desc = ""
 
-        box_url = _extract_section_img("Box - Front")
+        box_url = (
+            _extract_section_img("Box - Front")
+            or _extract_section_img("Box - 3D")
+            or _extract_section_img("Fanart - Box - Front")
+            or _extract_section_img("Banner")
+            or _extract_section_img("Clear Logo")
+        )
         logo_url = _extract_section_img("Clear Logo")
         snap_urls = _extract_section_imgs("Screenshot")
         snap_url = snap_urls[0] if snap_urls else ""
