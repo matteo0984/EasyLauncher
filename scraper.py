@@ -2379,6 +2379,24 @@ class ScraperManager:
         r.raise_for_status()
         if not r.content:
             return ""
+        def _is_valid_img(b: bytes) -> bool:
+            return (
+                b[:8] == b"\x89PNG\r\n\x1a\n"
+                or b[:2] == b"\xff\xd8"
+                or (b[:4] == b"RIFF" and b[8:12] == b"WEBP")
+                or b[:4] == b"GIF8"
+            )
+        if not _is_valid_img(r.content) and len(r.content) < 512:
+            # raw.githubusercontent.com restituisce il testo del symlink (es. "Ikari (Japan).png")
+            sym = r.content.decode("utf-8", "ignore").strip().splitlines()[0].strip() if r.content else ""
+            if sym.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                base_dir = (raw_url if "raw_url" in locals() else url).rsplit("/", 1)[0]
+                sym_name = sym.lstrip("./").rsplit("/", 1)[-1]
+                r2 = self.session.get(f"{base_dir}/{quote(sym_name)}", timeout=TIMEOUT)
+                if r2.ok and r2.content and _is_valid_img(r2.content):
+                    r = r2
+        if not _is_valid_img(r.content):
+            return ""
         if seen_hashes is not None:
             digest = hashlib.sha256(r.content).hexdigest()
             if digest in seen_hashes:
