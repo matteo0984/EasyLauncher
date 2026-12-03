@@ -950,9 +950,31 @@ class Database:
         _re_upd_word = re.compile(
             r"(?i)(?:\b(?:updates?|dlcs?|patch(?:es)?|aggiornament[oi])\b|\[(?:upd|dlc)\])"
         )
+        _mame_bios_stems = {
+            "aleck64", "alg_bios", "aristmk5", "aristmk6", "atomiswave", "awbios",
+            "bubsys", "cchip", "chihiro", "cpzn1", "cpzn2", "cvs",
+            "deco_mlc", "decocass", "f355bios", "hikaru", "hng64", "isgsm",
+            "kaneko16", "konamigv", "konamigx", "lindbergh", "macsbios", "maxaflex",
+            "megaplay", "megatech", "namco50", "namco51", "namco52", "namco53",
+            "namco54", "namcoc67", "namcoc68", "namcoc69", "namcoc70", "namcoc74",
+            "namcoc75", "namcoc76", "naomi", "naomi2", "naomigd", "neogeo", "nss",
+            "pgm", "playch10", "qsound", "skns", "stvbios", "sys246", "sys256",
+            "sys573", "taitofx1", "taitogn", "tps", "triforce", "v4bios", "ym2608",
+        }
+        _arcade_kw = ("arcade", "mame", "fbneo", "fba", "capcom", "konami", "namco", "taito", "neo geo", "neogeo", "classici")
+        _is_arcade_plat = any(k in (plat["name"] or "").lower() for k in _arcade_kw)
+        if not _is_arcade_plat:
+            cur_p = plat
+            while cur_p is not None and "parent_id" in cur_p.keys() and cur_p["parent_id"]:
+                cur_p = self.get_platform(cur_p["parent_id"])
+                if cur_p is not None and any(k in (cur_p["name"] or "").lower() for k in _arcade_kw):
+                    _is_arcade_plat = True
+                    break
 
         def _is_update_or_dlc(filepath: str) -> bool:
             fname = os.path.basename(filepath)
+            if _is_arcade_plat and os.path.splitext(fname)[0].lower() in _mame_bios_stems:
+                return True
             m = _re_tid.search(fname)
             if m:
                 return m.group(1)[-3:].upper() != "000"
