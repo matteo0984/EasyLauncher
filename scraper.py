@@ -2007,6 +2007,14 @@ def _resolve_multilang_fallbacks(
         _add(re.sub(r"\bSurf Designs?\b", "Surf Designs - Wood & Water Rage", tc_exp, flags=re.I))
     if re.search(r"\bDai\s+Sakusen\b", title, re.I):
         _add(re.sub(r"\bDai\s+Sakusen\b", "Daisakusen", title, flags=re.I))
+    if title.count(".") >= 2:
+        dotted = re.sub(r"\s*·.*$", "", title.replace(".", " "))
+        dotted = " ".join(dotted.split()).strip()
+        if dotted:
+            _add(dotted)
+    no_scene = re.sub(r"^[A-Za-z0-9]{2,3}-(?=[A-Za-z]{3,})", "", title).strip()
+    if no_scene != title and len(no_scene) >= 3:
+        _add(no_scene)
 
     primary = lang.lower() if lang.lower() in ("it", "de", "fr", "es") else "it"
     langs = list(dict.fromkeys([primary, "it", "de", "fr", "es"]))
