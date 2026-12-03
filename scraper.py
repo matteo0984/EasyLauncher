@@ -2112,6 +2112,50 @@ class ScraperManager:
         self.config = config
         self.session = requests.Session()
         self.session.headers.setdefault("User-Agent", USER_AGENT)
+        self._mame_dat_map: Optional[dict[str, str]] = None
+
+    def _resolve_mame_title(self, platform_name: str, rom_file: str, title: str) -> str:
+        pname = (platform_name or "").lower()
+        if not any(t in pname for t in ("mame", "arcade", "neo geo", "neogeo", "fba", "fbneo")):
+            return title
+        if self._mame_dat_map is None:
+            mame_map: dict[str, str] = {}
+            try:
+                r = self.session.get(
+                    "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/mame/MAME.dat",
+                    timeout=20,
+                )
+                if r.ok:
+                    in_game = False
+                    cur_name = ""
+                    cur_rom = ""
+                    for raw_line in r.text.splitlines():
+                        line = raw_line.strip()
+                        if line in ("game (", "game("):
+                            in_game = True
+                            cur_name = ""
+                            cur_rom = ""
+                        elif in_game and line == ")":
+                            if cur_name and cur_rom and cur_rom not in mame_map:
+                                mame_map[cur_rom] = cur_name
+                            in_game = False
+                        elif in_game:
+                            if line.startswith('name "') and line.endswith('"') and len(line) > 7:
+                                cur_name = line[6:-1].strip()
+                            elif line.startswith("rom (") and not cur_rom:
+                                idx = line.find("name ")
+                                if idx >= 0:
+                                    rest = line[idx + 5:].lstrip()
+                                    rname = rest.split(" ", 1)[0].lower()
+                                    if rname.endswith(".zip"):
+                                        cur_rom = rname[:-4]
+            except Exception:
+                pass
+            self._mame_dat_map = mame_map
+        stem = os.path.splitext(os.path.basename(rom_file or ""))[0].strip().lower()
+        if stem and stem in self._mame_dat_map:
+            return self._mame_dat_map[stem]
+        return title
 
     def _build_registry(self) -> dict[str, BaseScraper]:
         keys = self.config.get("api_keys", {})
@@ -2292,6 +2336,7 @@ class ScraperManager:
         field_prefs = self._resolve_field_prefs(platform)
         registry = self._build_registry()
         rom_abs = self.db.resolve(game["rom_path"]) if game["rom_path"] else ""
+        query_title = self._resolve_mame_title(platform["name"], game["rom_file"], game["title"])
 
         if field_prefs:
             # Raccoglie solo gli scraper configurati effettivamente richiesti da almeno un campo abilitato
@@ -2309,9 +2354,9 @@ class ScraperManager:
                 try:
                     sc_obj = registry[sname]
                     if isinstance(sc_obj, ScreenScraper):
-                        res = sc_obj.search(game["title"], platform["name"], game["rom_file"], rom_path=rom_abs)
+                        res = sc_obj.search(query_title, platform["name"], game["rom_file"], rom_path=rom_abs)
                     else:
-                        res = sc_obj.search(game["title"], platform["name"], game["rom_file"])
+                        res = sc_obj.search(query_title, platform["name"], game["rom_file"])
                 except Exception:
                     continue
                 if res is not None:
@@ -2319,7 +2364,7 @@ class ScraperManager:
                     sources_used.append(sname)
 
             if not any(r.boxart_url for r in cache.values()):
-                fb = self._find_cover_fallbacks(game["title"], platform["name"], game["rom_file"], registry)
+                fb = self._find_cover_fallbacks(query_title, platform["name"], game["rom_file"], registry)
                 if fb is not None:
                     fb_name, res_fb = fb
                     if fb_name in cache:
