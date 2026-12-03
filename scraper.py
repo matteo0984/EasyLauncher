@@ -844,16 +844,21 @@ class LibretroScraper(BaseScraper):
             return ""
         t = re.sub(r"\bwo\b", "o", t)
         t = re.sub(r"\bgameboy\b", "game boy", t)
+        t = re.sub(r"\bkurabu\b", "club", t)
+        t = re.sub(r"\bariimaa\b", "arremer", t)
+        t = re.sub(r"\bkureyon\b", "crayon", t)
+        t = re.sub(r"\bshinchan\b", "shin chan", t)
+        t = re.sub(r"\bdoomtroopers\b", "doom troopers", t)
+        t = re.sub(r"\byokho\b", "yohko", t)
+        t = re.sub(r"\bthree\b", "3", t)
         t = t.replace("ou", "o").replace("oo", "o").replace("uu", "u")
         t = t.replace("sy", "sh").replace("ty", "ch").replace("tu", "tsu")
         t = t.replace("si", "shi").replace("ti", "chi").replace("hu", "fu")
-        t = re.sub(r"\bkurabu\b", "club", t)
-        t = re.sub(r"\bariimaa\b", "arremer", t)
         return t
 
     @staticmethod
     def _installment_numbers(norm_text: str) -> set[str]:
-        roman = {"ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8", "ix": "9"}
+        roman = {"ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8", "ix": "9", "three": "3"}
         nums: set[str] = set()
         toks = norm_text.split()
         for idx, tok in enumerate(toks):
@@ -937,6 +942,12 @@ class LibretroScraper(BaseScraper):
                     score = max(0.80, 0.96 - extra_toks * 0.04)
                 elif len(c_toks) >= 3 and len(q_toks) > len(c_toks) and q_toks[: len(c_toks)] == c_toks:
                     score = 0.86
+                elif (
+                    len(c_toks) >= 2
+                    and len(q_toks) > len(c_toks)
+                    and any(q_toks[i : i + len(c_toks)] == c_toks for i in range(len(q_toks) - len(c_toks) + 1))
+                ):
+                    score = 0.85
                 else:
                     score = SequenceMatcher(None, rq, rc).ratio()
                 if score < 0.78 and len(q_tokens) >= 2:
@@ -2381,6 +2392,31 @@ class ScraperManager:
             f.write(r.content)
         return self.db.store(dest)
 
+    @staticmethod
+    def _extract_megadrive_header_title(rom_abs: str) -> str:
+        """Estrae il titolo interno (0x120..0x150) dall'header di una ROM Sega Mega Drive."""
+        if not rom_abs or not os.path.isfile(rom_abs):
+            return ""
+        try:
+            import zipfile
+            hdr = b""
+            if rom_abs.lower().endswith(".zip"):
+                with zipfile.ZipFile(rom_abs, "r") as zf:
+                    infos = [i for i in zf.infolist() if not i.is_dir() and i.file_size <= 16 * 1024 * 1024]
+                    if infos:
+                        hdr = zf.read(infos[0].filename)[:0x190]
+            elif os.path.getsize(rom_abs) <= 16 * 1024 * 1024:
+                with open(rom_abs, "rb") as fh:
+                    hdr = fh.read(0x190)
+            if len(hdr) >= 0x180 and hdr[0x100:0x104] == b"SEGA":
+                dom = hdr[0x120:0x150].split(b"\x00", 1)[0].decode("ascii", "ignore").strip()
+                dom = re.sub(r"\s+", " ", dom)
+                if len(dom) >= 4:
+                    return dom
+        except Exception:
+            pass
+        return ""
+
     def _resolve_field_prefs(self, platform: sqlite3.Row) -> dict:
         """Restituisce le priorita' per campo personalizzate per piattaforma (con fallback al profilo ottimale della piattaforma)."""
         by_plat = self.config.get("metadata_fields_by_platform", {})
@@ -2424,6 +2460,30 @@ class ScraperManager:
             no_sd = q_base[3:].strip()
             if no_sd and no_sd not in extra_queries:
                 extra_queries.insert(0, no_sd)
+        m_by = re.match(r"^(.+?)\s+by\s+\S+", q_base, re.I)
+        if m_by:
+            before_by = m_by.group(1).strip()
+            if len(before_by) >= 4 and before_by not in extra_queries:
+                extra_queries.insert(0, before_by)
+        if "yokho" in q_base.lower():
+            extra_queries.insert(0, re.sub(r"\byokho\b", "Yohko", q_base, flags=re.I))
+        if "mega drive" in platform_name.lower() or "genesis" in platform_name.lower():
+            m_pack = re.match(r"^(\d+)\s+in\s+1\s+cart\s+pack(?:\s+vol\.?\s*(\d+))?$", q_base, re.I)
+            if m_pack:
+                cnt, vol = m_pack.group(1), m_pack.group(2) or "1"
+                if cnt == "3":
+                    extra_queries.insert(0, f"Mega Games {'I' if vol == '1' else vol}")
+                elif cnt == "4":
+                    extra_queries.insert(0, "Classic Collection")
+                elif cnt == "6":
+                    extra_queries.insert(0, "Mega Games 6" if vol == "1" else f"Mega Games 6 Vol. {vol}")
+            _md_aliases = {
+                "nobunaga iii": "Nobunaga no Yabou - Bushou Fuuunroku",
+                "war history in bahamut": "Bahamut Senki",
+                "warehouse boy": "Shove It! ...The Warehouse Game",
+            }
+            if q_base.lower() in _md_aliases:
+                extra_queries.insert(0, _md_aliases[q_base.lower()])
         if " " in q_base and q_base.count(" ") == 1:
             collapsed = q_base.replace(" ", "")
             if collapsed not in extra_queries:
@@ -2541,6 +2601,33 @@ class ScraperManager:
                         cache[fb_name] = res_fb
                     if fb_name not in sources_used:
                         sources_used.append(fb_name)
+            if not any(r.boxart_url for r in cache.values()) and (
+                "mega drive" in platform["name"].lower() or "genesis" in platform["name"].lower()
+            ):
+                hdr_title = self._extract_megadrive_header_title(rom_abs)
+                if hdr_title and hdr_title.lower() != game["title"].lower():
+                    fb_hdr = None
+                    for fb_name in ("libretro", "launchbox"):
+                        sc_fb = registry.get(fb_name)
+                        if not sc_fb:
+                            continue
+                        try:
+                            res_h = sc_fb.search(hdr_title, platform["name"])
+                        except Exception:
+                            continue
+                        if res_h is not None and res_h.boxart_url:
+                            fb_hdr = (fb_name, res_h)
+                            break
+                    if fb_hdr is None:
+                        fb_hdr = self._find_cover_fallbacks(hdr_title, platform["name"], "", registry)
+                    if fb_hdr is not None:
+                        fb_name, res_fb = fb_hdr
+                        if fb_name in cache:
+                            cache[fb_name].merge_missing(res_fb)
+                        else:
+                            cache[fb_name] = res_fb
+                        if fb_name not in sources_used:
+                            sources_used.append(fb_name)
 
             if not sources_used:
                 return False, f"Nessun risultato: {game['title']}"
