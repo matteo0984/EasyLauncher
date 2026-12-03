@@ -1327,6 +1327,7 @@ class LaunchBoxScraper(BaseScraper):
         clean_low = clean.lower()
         norm_clean = _norm_title(clean)
         plat_cards: list[tuple[str, str]] = []
+        q_inst = LibretroScraper._installment_numbers(norm_clean)
         for href, body in cards[:30]:
             txt = _html.unescape(" ".join(re.sub(r"<[^>]+>", " ", body).split()))
             if not txt:
@@ -1337,6 +1338,9 @@ class LaunchBoxScraper(BaseScraper):
                 continue
             # Verifica che il titolo della card sia coerente (confine di parola, mai sottostringhe tipo 'dr' in 'dragon')
             norm_tl = _norm_title(txt)
+            c_inst = LibretroScraper._installment_numbers(norm_tl)
+            if (q_inst and not q_inst.issubset(c_inst)) or ((c_inst - q_inst) & {"2", "3", "4", "5", "6"}):
+                continue
             plat_cards.append((href, norm_tl))
             if (
                 not re.search(rf"\b{re.escape(clean_low)}\b", tl)
