@@ -2481,6 +2481,8 @@ class ScraperManager:
                 "nobunaga iii": "Nobunaga no Yabou - Bushou Fuuunroku",
                 "war history in bahamut": "Bahamut Senki",
                 "warehouse boy": "Shove It! ...The Warehouse Game",
+                "revenge of fu man chiu from the dead": "Ling Huan Daoshi",
+                "sixteen mahjong": "16 Zhang Mahjong",
             }
             if q_base.lower() in _md_aliases:
                 extra_queries.insert(0, _md_aliases[q_base.lower()])
