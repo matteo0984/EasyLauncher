@@ -2169,6 +2169,60 @@ class ScraperManager:
         self.session = requests.Session()
         self.session.headers.setdefault("User-Agent", USER_AGENT)
         self._mame_dat_map: Optional[dict[str, str]] = None
+        self._crc_dat_cache: dict[str, dict[str, str]] = {}
+
+    def _resolve_nointro_by_crc(self, platform_name: str, rom_abs: str) -> str:
+        if not rom_abs or not os.path.isfile(rom_abs):
+            return ""
+        repo = LibretroScraper._resolve_repo(platform_name)
+        if not repo or repo == "MAME":
+            return ""
+        if repo not in self._crc_dat_cache:
+            crc_map: dict[str, str] = {}
+            repo_q = quote(repo)
+            for kind in ("releaseyear", "developer"):
+                try:
+                    r = self.session.get(
+                        f"https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/{kind}/{repo_q}.dat",
+                        timeout=15,
+                    )
+                    if not r.ok:
+                        continue
+                    for m in re.finditer(r"game\s*\((.*?)\r?\n\)", r.text, re.S):
+                        blk = m.group(1)
+                        cm = re.search(r'comment\s+"([^"]+)"', blk)
+                        rm = re.search(r"\bcrc\s+([0-9a-fA-F]{8})\b", blk)
+                        if cm and rm:
+                            crc_map.setdefault(rm.group(1).upper(), cm.group(1).strip())
+                except Exception:
+                    pass
+            self._crc_dat_cache[repo] = crc_map
+        crc_map = self._crc_dat_cache.get(repo, {})
+        if not crc_map:
+            return ""
+        try:
+            import zipfile, zlib
+            if rom_abs.lower().endswith(".zip"):
+                with zipfile.ZipFile(rom_abs, "r") as zf:
+                    infos = [i for i in zf.infolist() if not i.is_dir()]
+                    if not infos:
+                        return ""
+                    crc_hex = f"{infos[0].CRC:08X}"
+                    if crc_hex in crc_map:
+                        return crc_map[crc_hex]
+            elif os.path.getsize(rom_abs) <= 64 * 1024 * 1024:
+                with open(rom_abs, "rb") as fh:
+                    data = fh.read()
+                crc_hex = f"{zlib.crc32(data):08X}"
+                if crc_hex in crc_map:
+                    return crc_map[crc_hex]
+                if len(data) % 1024 == 512:
+                    crc_nh = f"{zlib.crc32(data[512:]):08X}"
+                    if crc_nh in crc_map:
+                        return crc_map[crc_nh]
+        except Exception:
+            pass
+        return ""
 
     def _resolve_mame_title(self, platform_name: str, rom_file: str, title: str) -> str:
         pname = (platform_name or "").lower()
@@ -2392,7 +2446,13 @@ class ScraperManager:
         field_prefs = self._resolve_field_prefs(platform)
         registry = self._build_registry()
         rom_abs = self.db.resolve(game["rom_path"]) if game["rom_path"] else ""
-        query_title = self._resolve_mame_title(platform["name"], game["rom_file"], game["title"])
+        effective_rom_file = game["rom_file"]
+        query_title = self._resolve_mame_title(platform["name"], effective_rom_file, game["title"])
+        if not game["boxart_path"] and rom_abs:
+            crc_name = self._resolve_nointro_by_crc(platform["name"], rom_abs)
+            if crc_name:
+                effective_rom_file = f"{crc_name}.zip"
+                query_title = clean_title(crc_name) or query_title
 
         if field_prefs:
             # Raccoglie solo gli scraper configurati effettivamente richiesti da almeno un campo abilitato
@@ -2410,9 +2470,9 @@ class ScraperManager:
                 try:
                     sc_obj = registry[sname]
                     if isinstance(sc_obj, ScreenScraper):
-                        res = sc_obj.search(query_title, platform["name"], game["rom_file"], rom_path=rom_abs)
+                        res = sc_obj.search(query_title, platform["name"], effective_rom_file, rom_path=rom_abs)
                     else:
-                        res = sc_obj.search(query_title, platform["name"], game["rom_file"])
+                        res = sc_obj.search(query_title, platform["name"], effective_rom_file)
                 except Exception:
                     continue
                 if res is not None:
@@ -2420,7 +2480,7 @@ class ScraperManager:
                     sources_used.append(sname)
 
             if not any(r.boxart_url for r in cache.values()):
-                fb = self._find_cover_fallbacks(query_title, platform["name"], game["rom_file"], registry)
+                fb = self._find_cover_fallbacks(query_title, platform["name"], effective_rom_file, registry)
                 if fb is not None:
                     fb_name, res_fb = fb
                     if fb_name in cache:
