@@ -1989,6 +1989,24 @@ def _resolve_multilang_fallbacks(
         for part in title.split(" - "):
             if len(part.strip()) >= 4:
                 _add(part)
+    if title.lower().endswith(" the") and len(title) > 4:
+        base_the = title[:-4].strip().rstrip(",")
+        if base_the:
+            _add(f"{base_the}, The")
+            _add(f"The {base_the}")
+    no_apos = re.sub(r"(['’])\s+", r"\1", title).strip()
+    if no_apos != title:
+        _add(no_apos)
+    if re.search(r"\bAD&D\b", title, re.I):
+        add_exp = re.sub(r"\bAD&D\b", "Advanced Dungeons & Dragons", title, flags=re.I)
+        _add(add_exp)
+        _add(re.sub(r"Dragon\s+Strike", "DragonStrike", add_exp, flags=re.I))
+    if re.search(r"\bT&C\b", title, re.I):
+        tc_exp = re.sub(r"\bT&C\b", "Town & Country", title, flags=re.I)
+        _add(tc_exp)
+        _add(re.sub(r"\bSurf Designs?\b", "Surf Designs - Wood & Water Rage", tc_exp, flags=re.I))
+    if re.search(r"\bDai\s+Sakusen\b", title, re.I):
+        _add(re.sub(r"\bDai\s+Sakusen\b", "Daisakusen", title, flags=re.I))
 
     primary = lang.lower() if lang.lower() in ("it", "de", "fr", "es") else "it"
     langs = list(dict.fromkeys([primary, "it", "de", "fr", "es"]))
