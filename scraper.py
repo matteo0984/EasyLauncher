@@ -724,6 +724,7 @@ class LibretroScraper(BaseScraper):
     def __init__(self, session: requests.Session, lang: str = "en"):
         super().__init__(session, lang=lang)
         self._dir_cache: dict[tuple[str, str], list[str]] = {}
+        self._dat_only_keys: set[tuple[str, str]] = set()
 
     def is_configured(self) -> bool:
         return True
@@ -815,6 +816,24 @@ class LibretroScraper(BaseScraper):
                         files.append(raw)
         except requests.RequestException:
             pass
+        if not files and repo != "MAME":
+            for dat_kind in ("no-intro", "releaseyear"):
+                try:
+                    dat_url = f"https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/{dat_kind}/{quote(repo)}.dat"
+                    rd = self.session.get(dat_url, timeout=15)
+                    if rd.status_code == 200 and rd.text:
+                        seen_c: set[str] = set()
+                        for cm in re.finditer(r'(?:comment|name)\s+"([^"]+)"', rd.text):
+                            c = cm.group(1).strip()
+                            if c and c not in seen_c:
+                                seen_c.add(c)
+                                safe_c = re.sub(r'[&*/:`<>?\\|"]', "_", c)
+                                files.append(f"{safe_c}.png")
+                        if files:
+                            self._dat_only_keys.add(key)
+                            break
+                except requests.RequestException:
+                    pass
         self._dir_cache[key] = files
         return files
 
@@ -824,9 +843,12 @@ class LibretroScraper(BaseScraper):
         if not t:
             return ""
         t = re.sub(r"\bwo\b", "o", t)
+        t = re.sub(r"\bgameboy\b", "game boy", t)
         t = t.replace("ou", "o").replace("oo", "o").replace("uu", "u")
         t = t.replace("sy", "sh").replace("ty", "ch").replace("tu", "tsu")
         t = t.replace("si", "shi").replace("ti", "chi").replace("hu", "fu")
+        t = re.sub(r"\bkurabu\b", "club", t)
+        t = re.sub(r"\bariimaa\b", "arremer", t)
         return t
 
     @staticmethod
@@ -851,8 +873,10 @@ class LibretroScraper(BaseScraper):
     ) -> str:
         from difflib import SequenceMatcher
 
+        _roman_map = {"ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8", "ix": "9"}
+        _roman_re = re.compile(r"\b(ii|iii|iv|vi|vii|viii|ix)\b")
         nq = _norm_title(query)
-        rq = self._romaji_norm(query)
+        rq = _roman_re.sub(lambda m: _roman_map[m.group(1)], self._romaji_norm(query))
         if not nq:
             return ""
         files = self._list_folder_pngs(repo, folder)
@@ -885,7 +909,7 @@ class LibretroScraper(BaseScraper):
         for fname in files:
             stem = fname[:-4] if fname.lower().endswith(".png") else fname
             nc = _norm_title(stem)
-            rc = self._romaji_norm(stem)
+            rc = _roman_re.sub(lambda m: _roman_map[m.group(1)], self._romaji_norm(stem))
             if not nc:
                 continue
 
@@ -940,7 +964,14 @@ class LibretroScraper(BaseScraper):
                 best_file = fname
         if not best_file:
             return ""
-        return f"{self.BASE}/{quote(repo)}/{folder}/{quote(best_file)}"
+        url = f"{self.BASE}/{quote(repo)}/{folder}/{quote(best_file)}"
+        if (repo, folder) in self._dat_only_keys and not self._exists(url):
+            gh_repo = repo.replace(" ", "_").replace("&", "_")
+            raw_url = f"https://raw.githubusercontent.com/libretro-thumbnails/{quote(gh_repo, safe='_-')}/master/{folder}/{quote(best_file)}"
+            if not self._exists(raw_url):
+                return ""
+            return raw_url
+        return url
 
     def search(self, title: str, platform_name: str, rom_file: str = "") -> Optional[ScrapeResult]:
         repo = self._resolve_repo(platform_name)
@@ -2180,7 +2211,7 @@ class ScraperManager:
         if repo not in self._crc_dat_cache:
             crc_map: dict[str, str] = {}
             repo_q = quote(repo)
-            for kind in ("releaseyear", "developer"):
+            for kind in ("no-intro", "releaseyear", "developer"):
                 try:
                     r = self.session.get(
                         f"https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/{kind}/{repo_q}.dat",
@@ -2190,7 +2221,7 @@ class ScraperManager:
                         continue
                     for m in re.finditer(r"game\s*\((.*?)\r?\n\)", r.text, re.S):
                         blk = m.group(1)
-                        cm = re.search(r'comment\s+"([^"]+)"', blk)
+                        cm = re.search(r'(?:comment|name)\s+"([^"]+)"', blk)
                         rm = re.search(r"\bcrc\s+([0-9a-fA-F]{8})\b", blk)
                         if cm and rm:
                             crc_map.setdefault(rm.group(1).upper(), cm.group(1).strip())
@@ -2210,6 +2241,16 @@ class ScraperManager:
                     crc_hex = f"{infos[0].CRC:08X}"
                     if crc_hex in crc_map:
                         return crc_map[crc_hex]
+                    if infos[0].file_size <= 16 * 1024 * 1024:
+                        data = zf.read(infos[0].filename)
+                        if data[:4] == b"NES\x1a" and len(data) > 16:
+                            crc_nes = f"{zlib.crc32(data[16:]):08X}"
+                            if crc_nes in crc_map:
+                                return crc_map[crc_nes]
+                        elif len(data) % 1024 == 512 and len(data) > 512:
+                            crc_nh = f"{zlib.crc32(data[512:]):08X}"
+                            if crc_nh in crc_map:
+                                return crc_map[crc_nh]
             elif os.path.getsize(rom_abs) <= 64 * 1024 * 1024:
                 with open(rom_abs, "rb") as fh:
                     data = fh.read()
@@ -2317,6 +2358,13 @@ class ScraperManager:
         if not url:
             return ""
         r = self.session.get(url, timeout=TIMEOUT)
+        if not r.ok and url.startswith("https://thumbnails.libretro.com/"):
+            rel = url[len("https://thumbnails.libretro.com/"):]
+            if "/" in rel:
+                repo_part, rest = rel.split("/", 1)
+                gh_repo = unquote(repo_part).replace(" ", "_").replace("&", "_")
+                raw_url = f"https://raw.githubusercontent.com/libretro-thumbnails/{quote(gh_repo, safe='_-')}/master/{rest}"
+                r = self.session.get(raw_url, timeout=TIMEOUT)
         r.raise_for_status()
         if not r.content:
             return ""
@@ -2372,6 +2420,10 @@ class ScraperManager:
 
         lang = self.config.get("metadata_language", "it")
         extra_queries = _resolve_multilang_fallbacks(self.session, q_base, lang=lang, platform_hint=platform_name)
+        if q_base.lower().startswith("sd ") and len(q_base) > 4:
+            no_sd = q_base[3:].strip()
+            if no_sd and no_sd not in extra_queries:
+                extra_queries.insert(0, no_sd)
         if " " in q_base and q_base.count(" ") == 1:
             collapsed = q_base.replace(" ", "")
             if collapsed not in extra_queries:
@@ -2519,6 +2571,17 @@ class ScraperManager:
                 screenshot_url=_pick("screenshot", "screenshot_url") or "",
                 logo_url=_pick("logo", "logo_url") or "",
             )
+            if not merged.boxart_url and query_title != game["title"]:
+                fb_orig = self._find_cover_fallbacks(game["title"], platform["name"], game["rom_file"], registry)
+                if fb_orig is not None:
+                    fb_name, res_fb = fb_orig
+                    merged.boxart_url = res_fb.boxart_url
+                    if not merged.screenshot_url and res_fb.screenshot_url:
+                        merged.screenshot_url = res_fb.screenshot_url
+                    if not merged.logo_url and res_fb.logo_url:
+                        merged.logo_url = res_fb.logo_url
+                    if fb_name not in sources_used:
+                        sources_used.append(fb_name)
         else:
             merged = ScrapeResult()
             sources_used = []
