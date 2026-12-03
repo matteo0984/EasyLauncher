@@ -2026,6 +2026,8 @@ def _resolve_multilang_fallbacks(
     no_scene = re.sub(r"^[A-Za-z0-9]{2,3}-(?=[A-Za-z]{3,})", "", title).strip()
     if no_scene != title and len(no_scene) >= 3:
         _add(no_scene)
+    if re.search(r"\b2\s*in\s*1\s+Cart\s+Pack\b", title, re.I):
+        _add(re.sub(r"\b2\s*in\s*1\s+Cart\s+Pack\b", "Double Header", title, flags=re.I))
 
     primary = lang.lower() if lang.lower() in ("it", "de", "fr", "es") else "it"
     langs = list(dict.fromkeys([primary, "it", "de", "fr", "es"]))
