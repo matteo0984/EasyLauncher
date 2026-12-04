@@ -1774,6 +1774,7 @@ class MainWindow(QMainWindow):
         self._dynamic_blur_timer.timeout.connect(self._refresh_dynamic_blur)
         self._bg_scrape_worker = None
         self._bg_scrape_last: tuple[int, int, str] = (0, 0, "")
+        self._bg_scrape_logs: list[str] = []
 
         self.thumb_cache = ThumbnailCache(max_items=2400)
         self.thumb_cache.signals.loaded.connect(self._on_thumb_loaded)
@@ -4355,12 +4356,14 @@ class MainWindow(QMainWindow):
             self.bg_bar_w.setVisible(False)
             self.statusBar().setVisible(False)
             idx, total, msg = self._bg_scrape_last
-            dlg.attach_running_worker(worker, idx, total, msg)
+            dlg.attach_running_worker(worker, idx, total, msg, logs=self._bg_scrape_logs)
 
         dlg.exec()
         if getattr(dlg, "continued_in_background", False) and dlg.worker is not None:
+            self._bg_scrape_logs = dlg.get_log_lines()
             self._attach_bg_scrape(dlg.worker)
         elif dlg.updated_any or (self._bg_scrape_last[0] > 0):
+            self._bg_scrape_logs = []
             self.thumb_cache.clear()
             self.reload_games()
 
@@ -4383,6 +4386,7 @@ class MainWindow(QMainWindow):
 
     def _on_bg_scrape_progress(self, idx: int, total: int, msg: str) -> None:
         self._bg_scrape_last = (idx, total, msg)
+        self._bg_scrape_logs.append(f"[{idx}/{total}] {msg}")
         self.bg_scrape_pbar.setMaximum(max(total, 1))
         self.bg_scrape_pbar.setValue(idx)
         self.bg_scrape_lbl.setText(f"Metadati: {idx}/{total}")

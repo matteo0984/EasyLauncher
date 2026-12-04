@@ -3993,7 +3993,18 @@ class ScrapeBatchDialog(QDialog):
         bottom_bar.addWidget(QSizeGrip(self), 0, Qt.AlignBottom | Qt.AlignRight)
         root_lay.addLayout(bottom_bar)
 
-    def attach_running_worker(self, worker: BatchScrapeWorker, idx: int = 0, total: int = 0, last_msg: str = "") -> None:
+    def get_log_lines(self) -> list[str]:
+        txt = self.log.toPlainText()
+        return txt.splitlines() if txt else []
+
+    def attach_running_worker(
+        self,
+        worker: BatchScrapeWorker,
+        idx: int = 0,
+        total: int = 0,
+        last_msg: str = "",
+        logs: Optional[list[str]] = None,
+    ) -> None:
         """Riaggancia un download già avviato in background per seguirlo nella finestra."""
         self.worker = worker
         self.continued_in_background = False
@@ -4004,7 +4015,12 @@ class ScrapeBatchDialog(QDialog):
         if total > 0:
             self.pbar.setMaximum(total)
             self.pbar.setValue(idx)
-        if last_msg:
+        if logs:
+            self.log.setPlainText("\n".join(logs))
+            sb = self.log.verticalScrollBar()
+            if sb is not None:
+                sb.setValue(sb.maximum())
+        elif last_msg:
             self.log.appendPlainText(f"[{idx}/{total}] {last_msg}")
         worker.progress.connect(self._on_progress)
         worker.completed.connect(self._on_completed)
@@ -4069,14 +4085,15 @@ class ScrapeBatchDialog(QDialog):
     def _start(self) -> None:
         pid = self.plat_cb.currentData()
         if self.clear_before_chk.isChecked():
-            reply = QMessageBox.warning(
-                self,
-                "Conferma cancellazione metadati",
-                "Attenzione: proseguendo tutti i metadati verranno cancellati prima di eseguire la scansione.",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
-            )
-            if reply != QMessageBox.Yes:
+            mb = QMessageBox(self)
+            mb.setIcon(QMessageBox.Warning)
+            mb.setWindowTitle(t("scrape_clear_confirm_title"))
+            mb.setText(t("scrape_clear_confirm_msg"))
+            yes_btn = mb.addButton(t("btn_yes"), QMessageBox.YesRole)
+            no_btn = mb.addButton(t("btn_no"), QMessageBox.NoRole)
+            mb.setDefaultButton(no_btn)
+            mb.exec()
+            if mb.clickedButton() is not yes_btn:
                 return
             cleared = self.db.clear_platform_metadata(pid)
             self.updated_any = True
