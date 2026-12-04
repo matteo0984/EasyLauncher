@@ -1019,7 +1019,7 @@ class LibretroScraper(BaseScraper):
                 return self._meta_cache[repo]
             out: dict[str, dict[str, str]] = {}
             repo_q = quote(repo)
-            for kind in ("developer", "publisher", "genre", "releaseyear"):
+            for kind in ("developer", "publisher", "genre", "releaseyear", "maxusers"):
                 try:
                     r = self.session.get(
                         f"https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/{kind}/{repo_q}.dat",
@@ -1027,16 +1027,18 @@ class LibretroScraper(BaseScraper):
                     )
                     if not r.ok:
                         continue
+                    pat = r'\busers\s+(\d+)' if kind == "maxusers" else rf'\b{kind}\s+"([^"]+)"'
+                    dest_key = "players" if kind == "maxusers" else kind
                     for m in re.finditer(r"game\s*\((.*?)\r?\n\)", r.text, re.S):
                         blk = m.group(1)
                         cm = re.search(r'(?:comment|name)\s+"([^"]+)"', blk)
-                        vm = re.search(rf'\b{kind}\s+"([^"]+)"', blk)
+                        vm = re.search(pat, blk)
                         if not cm or not vm:
                             continue
                         nk = _norm_title(cm.group(1).strip())
                         val = vm.group(1).strip()
                         if nk and val:
-                            out.setdefault(nk, {}).setdefault(kind, val)
+                            out.setdefault(nk, {}).setdefault(dest_key, val)
                 except Exception:
                     pass
             self._meta_cache[repo] = out
@@ -1121,6 +1123,7 @@ class LibretroScraper(BaseScraper):
             release_year=ry,
             developer=meta_hit.get("developer", ""),
             publisher=meta_hit.get("publisher", ""),
+            players=meta_hit.get("players", ""),
             boxart_url=box_url,
             screenshot_url=shot_url,
             logo_url=logo_url,
@@ -1298,12 +1301,15 @@ class WikipediaScraper(BaseScraper):
     """Scraper pubblico Wikipedia (nessuna API key richiesta)."""
 
     name = "wikipedia"
+    _WIKI_HEADERS = {"User-Agent": "EasyLauncher/1.0 (https://github.com/matteo0984/EasyLauncher)"}
 
     def is_configured(self) -> bool:
         return True
 
     def search(self, title: str, platform_name: str, rom_file: str = "") -> Optional[ScrapeResult]:
         clean = clean_title(title)
+        if not clean:
+            return None
         hosts = [f"{self.lang}.wikipedia.org", "en.wikipedia.org"] if self.lang != "en" else ["en.wikipedia.org"]
         for host in hosts:
             suffix = "videogioco" if host.startswith("it.") else "video game"
@@ -1313,20 +1319,27 @@ class WikipediaScraper(BaseScraper):
                     "action": "query",
                     "list": "search",
                     "srsearch": f"{clean} {suffix}",
-                    "srlimit": "1",
+                    "srlimit": "5",
                     "format": "json",
                 },
+                headers=self._WIKI_HEADERS,
                 timeout=TIMEOUT,
             )
             if not r.ok:
                 continue
             hits = r.json().get("query", {}).get("search") or []
-            best_hit = _best_title_match(clean, hits, lambda x: x.get("title", ""), min_ratio=0.72)
+            best_hit = _best_title_match(
+                clean,
+                hits,
+                lambda x: re.sub(r"\s*\([^)]*\)\s*$", "", x.get("title", "")),
+                min_ratio=0.72,
+            )
             if not best_hit:
                 continue
             page_title = best_hit["title"]
             rs = self.session.get(
                 f"https://{host}/api/rest_v1/page/summary/{quote(page_title.replace(' ', '_'))}",
+                headers=self._WIKI_HEADERS,
                 timeout=TIMEOUT,
             )
             if not rs.ok:
@@ -1384,22 +1397,27 @@ class LaunchBoxScraper(BaseScraper):
         headers = {"User-Agent": self._WEB_UA}
 
         def _lb_get(url: str):
-            for attempt in range(3):
+            resp = None
+            for attempt in range(4):
                 with LaunchBoxScraper._req_lock:
                     now = time.monotonic()
-                    wait = 0.35 - (now - LaunchBoxScraper._last_req_ts)
+                    wait = 0.55 - (now - LaunchBoxScraper._last_req_ts)
                     if wait > 0:
                         time.sleep(wait)
                     LaunchBoxScraper._last_req_ts = time.monotonic()
-                resp = self.session.get(url, headers=headers, timeout=10)
-                if resp.status_code in (429, 503):
-                    time.sleep(1.2 * (attempt + 1))
+                try:
+                    resp = self.session.get(url, headers=headers, timeout=12)
+                except requests.RequestException:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                if resp.status_code in (429, 503, 403):
+                    time.sleep(1.5 * (attempt + 1))
                     continue
                 return resp
             return resp
 
         r = _lb_get(f"https://gamesdb.launchbox-app.com/games/results/{quote(clean)}")
-        if not r.ok:
+        if resp_bad := (r is None or not r.ok):
             return None
 
         cards = re.findall(r'<a[^>]+href="(/games/details/[^"]+)"[^>]*>(.*?)</a>', r.text, re.S)
@@ -1701,6 +1719,7 @@ class WikidataScraper(BaseScraper):
 
     name = "wikidata"
     API = "https://www.wikidata.org/w/api.php"
+    _WIKI_HEADERS = {"User-Agent": "EasyLauncher/1.0 (https://github.com/matteo0984/EasyLauncher)"}
 
     def is_configured(self) -> bool:
         return True
@@ -1736,6 +1755,7 @@ class WikidataScraper(BaseScraper):
                 "format": "json",
                 "limit": "6",
             },
+            headers=self._WIKI_HEADERS,
             timeout=8,
         )
         if not r.ok:
@@ -1759,6 +1779,7 @@ class WikidataScraper(BaseScraper):
                 "languages": f"{self.lang}|en",
                 "format": "json",
             },
+            headers=self._WIKI_HEADERS,
             timeout=8,
         )
         if not re_ent.ok:
@@ -1799,6 +1820,7 @@ class WikidataScraper(BaseScraper):
                     "languages": f"{self.lang}|en",
                     "format": "json",
                 },
+                headers=self._WIKI_HEADERS,
                 timeout=8,
             )
             if rr.ok:
@@ -1956,11 +1978,11 @@ _PROF_NINTENDO_MODERN = _make_profile(
 
 _PROF_NINTENDO_DS_WII = _make_profile(
     title=["screenscraper", "nintendo", "launchbox", "igdb", "thegamesdb"],
-    genre=["igdb", "nintendo", "launchbox", "screenscraper", "thegamesdb", "libretro"],
-    release_year=["nintendo", "igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
-    developer=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
-    publisher=["nintendo", "igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
-    players=["nintendo", "screenscraper", "launchbox", "thegamesdb"],
+    genre=["igdb", "nintendo", "launchbox", "screenscraper", "thegamesdb", "libretro", "wikidata"],
+    release_year=["nintendo", "igdb", "screenscraper", "launchbox", "thegamesdb", "libretro", "wikidata"],
+    developer=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro", "wikidata"],
+    publisher=["nintendo", "igdb", "screenscraper", "launchbox", "thegamesdb", "libretro", "wikidata"],
+    players=["nintendo", "screenscraper", "launchbox", "thegamesdb", "libretro"],
     description=["nintendo", "screenscraper", "igdb", "launchbox", "thegamesdb", "wikipedia", "wikidata"],
     rating=["igdb", "screenscraper"],
     boxart=["libretro", "screenscraper", "launchbox", "thegamesdb", "nintendo"],
@@ -1970,11 +1992,11 @@ _PROF_NINTENDO_DS_WII = _make_profile(
 
 _PROF_NINTENDO_RETRO = _make_profile(
     title=["screenscraper", "launchbox", "igdb", "thegamesdb", "nintendo"],
-    genre=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo", "libretro"],
-    release_year=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo", "libretro"],
-    developer=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
-    publisher=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo", "libretro"],
-    players=["screenscraper", "launchbox", "thegamesdb", "nintendo"],
+    genre=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo", "libretro", "wikidata"],
+    release_year=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo", "libretro", "wikidata"],
+    developer=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro", "wikidata"],
+    publisher=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo", "libretro", "wikidata"],
+    players=["screenscraper", "launchbox", "thegamesdb", "nintendo", "libretro"],
     description=["screenscraper", "igdb", "launchbox", "thegamesdb", "nintendo", "wikipedia", "wikidata"],
     rating=["igdb", "screenscraper"],
     boxart=["libretro", "screenscraper", "launchbox", "thegamesdb"],
@@ -1984,11 +2006,11 @@ _PROF_NINTENDO_RETRO = _make_profile(
 
 _PROF_CONSOLE_RETRO = _make_profile(
     title=["screenscraper", "launchbox", "igdb", "thegamesdb"],
-    genre=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
-    release_year=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
-    developer=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
-    publisher=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
-    players=["screenscraper", "launchbox", "thegamesdb"],
+    genre=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro", "wikidata"],
+    release_year=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro", "wikidata"],
+    developer=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro", "wikidata"],
+    publisher=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro", "wikidata"],
+    players=["screenscraper", "launchbox", "thegamesdb", "libretro"],
     description=["screenscraper", "igdb", "launchbox", "thegamesdb", "wikipedia", "wikidata"],
     rating=["igdb", "screenscraper"],
     boxart=["libretro", "screenscraper", "launchbox", "thegamesdb"],
