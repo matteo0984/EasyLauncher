@@ -727,6 +727,8 @@ class LibretroScraper(BaseScraper):
         super().__init__(session, lang=lang)
         self._dir_cache: dict[tuple[str, str], list[str]] = {}
         self._dat_only_keys: set[tuple[str, str]] = set()
+        self._meta_cache: dict[str, dict[str, dict[str, str]]] = {}
+        self._meta_lock = threading.Lock()
 
     def is_configured(self) -> bool:
         return True
@@ -1006,6 +1008,39 @@ class LibretroScraper(BaseScraper):
             return ""
         return f"{self.BASE}/{quote(repo)}/{folder}/{quote(best_file)}"
 
+    def _load_metadat(self, repo: str) -> dict[str, dict[str, str]]:
+        if not repo or repo == "MAME":
+            return {}
+        if repo in self._meta_cache:
+            return self._meta_cache[repo]
+        with self._meta_lock:
+            if repo in self._meta_cache:
+                return self._meta_cache[repo]
+            out: dict[str, dict[str, str]] = {}
+            repo_q = quote(repo)
+            for kind in ("developer", "publisher", "genre", "releaseyear"):
+                try:
+                    r = self.session.get(
+                        f"https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/{kind}/{repo_q}.dat",
+                        timeout=15,
+                    )
+                    if not r.ok:
+                        continue
+                    for m in re.finditer(r"game\s*\((.*?)\r?\n\)", r.text, re.S):
+                        blk = m.group(1)
+                        cm = re.search(r'(?:comment|name)\s+"([^"]+)"', blk)
+                        vm = re.search(rf'\b{kind}\s+"([^"]+)"', blk)
+                        if not cm or not vm:
+                            continue
+                        nk = _norm_title(cm.group(1).strip())
+                        val = vm.group(1).strip()
+                        if nk and val:
+                            out.setdefault(nk, {}).setdefault(kind, val)
+                except Exception:
+                    pass
+            self._meta_cache[repo] = out
+            return out
+
     def search(self, title: str, platform_name: str, rom_file: str = "") -> Optional[ScrapeResult]:
         repo = self._resolve_repo(platform_name)
         candidates = []
@@ -1067,11 +1102,24 @@ class LibretroScraper(BaseScraper):
             if box_url and shot_url and logo_url:
                 break
 
-        if not box_url and not shot_url and not logo_url:
+        meta_map = self._load_metadat(repo)
+        meta_hit: dict[str, str] = {}
+        for mq in [cleaned, clean_title(title), title, fuzzy_q]:
+            nk = _norm_title(mq or "")
+            if nk and nk in meta_map:
+                meta_hit = meta_map[nk]
+                break
+
+        if not box_url and not shot_url and not logo_url and not meta_hit:
             return None
 
+        ry = _parse_year(meta_hit.get("releaseyear", "")) if meta_hit.get("releaseyear") else None
         return ScrapeResult(
             source=self.name,
+            genre=meta_hit.get("genre", ""),
+            release_year=ry,
+            developer=meta_hit.get("developer", ""),
+            publisher=meta_hit.get("publisher", ""),
             boxart_url=box_url,
             screenshot_url=shot_url,
             logo_url=logo_url,
@@ -1472,19 +1520,22 @@ class LaunchBoxScraper(BaseScraper):
         found_title = _html.unescape(" ".join(re.sub(r"<[^>]+>", " ", m_h1.group(1)).split())) if m_h1 else clean
         rel_txt = _extract_dd("Release Date")
         year = _parse_year(rel_txt)
-        devs = _extract_dd("Developers")
-        pubs = _extract_dd("Publishers")
-        genres = _extract_dd("Genres")
+        devs = _extract_dd("Developers") or _extract_dd("Developer")
+        pubs = _extract_dd("Publishers") or _extract_dd("Publisher")
+        genres = _extract_dd("Genre") or _extract_dd("Genres")
         players = _extract_dd("Max Players")
 
         m_ov = re.search(
-            r"<dt[^>]*>\s*Overview\s*</dt>\s*<dd[^>]*>(.*?)</dd>|<div[^>]+class=\"[^\"]*overview[^\"]*\"[^>]*>(.*?)</div>",
+            r"<dt[^>]*>\s*Overview\s*</dt>\s*<dd[^>]*>(.*?)</dd>"
+            r"|<div[^>]+class=\"[^\"]*overview[^\"]*\"[^>]*>(.*?)</div>"
+            r"|Overview\s*</h2>(.*?)(?=<h2|<section|<dl|\Z)",
             page,
             re.S | re.I,
         )
         desc = ""
         if m_ov:
-            raw_ov = m_ov.group(1) or m_ov.group(2) or ""
+            raw_ov = m_ov.group(1) or m_ov.group(2) or m_ov.group(3) or ""
+            raw_ov = re.sub(r"<button[^>]*>.*?</button>", " ", raw_ov, flags=re.S | re.I)
             desc = _html.unescape(" ".join(re.sub(r"<[^>]+>", " ", raw_ov).split()))
             if desc.lower().startswith("no overview"):
                 desc = ""
@@ -1890,12 +1941,12 @@ _PROF_NINTENDO_MODERN = _make_profile(
 
 _PROF_NINTENDO_DS_WII = _make_profile(
     title=["screenscraper", "nintendo", "launchbox", "igdb", "thegamesdb"],
-    genre=["igdb", "nintendo", "launchbox", "screenscraper", "thegamesdb"],
-    release_year=["nintendo", "igdb", "screenscraper", "launchbox", "thegamesdb"],
-    developer=["igdb", "screenscraper", "launchbox", "thegamesdb"],
-    publisher=["nintendo", "igdb", "screenscraper", "launchbox", "thegamesdb"],
+    genre=["igdb", "nintendo", "launchbox", "screenscraper", "thegamesdb", "libretro"],
+    release_year=["nintendo", "igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
+    developer=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
+    publisher=["nintendo", "igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
     players=["nintendo", "screenscraper", "launchbox", "thegamesdb"],
-    description=["nintendo", "screenscraper", "igdb", "launchbox", "thegamesdb"],
+    description=["nintendo", "screenscraper", "igdb", "launchbox", "thegamesdb", "wikipedia", "wikidata"],
     rating=["igdb", "screenscraper"],
     boxart=["libretro", "screenscraper", "launchbox", "thegamesdb", "nintendo"],
     logo=["libretro", "launchbox", "screenscraper", "thegamesdb", "steamgriddb", "igdb"],
@@ -1904,12 +1955,12 @@ _PROF_NINTENDO_DS_WII = _make_profile(
 
 _PROF_NINTENDO_RETRO = _make_profile(
     title=["screenscraper", "launchbox", "igdb", "thegamesdb", "nintendo"],
-    genre=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo"],
-    release_year=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo"],
-    developer=["igdb", "screenscraper", "launchbox", "thegamesdb"],
-    publisher=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo"],
+    genre=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo", "libretro"],
+    release_year=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo", "libretro"],
+    developer=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
+    publisher=["igdb", "screenscraper", "launchbox", "thegamesdb", "nintendo", "libretro"],
     players=["screenscraper", "launchbox", "thegamesdb", "nintendo"],
-    description=["screenscraper", "igdb", "launchbox", "thegamesdb", "nintendo"],
+    description=["screenscraper", "igdb", "launchbox", "thegamesdb", "nintendo", "wikipedia", "wikidata"],
     rating=["igdb", "screenscraper"],
     boxart=["libretro", "screenscraper", "launchbox", "thegamesdb"],
     logo=["libretro", "launchbox", "screenscraper", "thegamesdb", "steamgriddb", "igdb"],
@@ -1918,12 +1969,12 @@ _PROF_NINTENDO_RETRO = _make_profile(
 
 _PROF_CONSOLE_RETRO = _make_profile(
     title=["screenscraper", "launchbox", "igdb", "thegamesdb"],
-    genre=["igdb", "screenscraper", "launchbox", "thegamesdb"],
-    release_year=["igdb", "screenscraper", "launchbox", "thegamesdb"],
-    developer=["igdb", "screenscraper", "launchbox", "thegamesdb"],
-    publisher=["igdb", "screenscraper", "launchbox", "thegamesdb"],
+    genre=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
+    release_year=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
+    developer=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
+    publisher=["igdb", "screenscraper", "launchbox", "thegamesdb", "libretro"],
     players=["screenscraper", "launchbox", "thegamesdb"],
-    description=["screenscraper", "igdb", "launchbox", "thegamesdb"],
+    description=["screenscraper", "igdb", "launchbox", "thegamesdb", "wikipedia", "wikidata"],
     rating=["igdb", "screenscraper"],
     boxart=["libretro", "screenscraper", "launchbox", "thegamesdb"],
     logo=["libretro", "launchbox", "screenscraper", "thegamesdb", "steamgriddb", "igdb"],
