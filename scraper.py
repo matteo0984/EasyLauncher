@@ -19,9 +19,11 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import zipfile
 import zlib
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 from urllib.parse import quote, unquote
@@ -2235,10 +2237,22 @@ class ScraperManager:
     def __init__(self, db: Database, config: Config):
         self.db = db
         self.config = config
-        self.session = requests.Session()
-        self.session.headers.setdefault("User-Agent", USER_AGENT)
+        self._local = threading.local()
+        self._cache_lock = threading.Lock()
+        self._db_write_lock = threading.Lock()
         self._mame_dat_map: Optional[dict[str, str]] = None
         self._crc_dat_cache: dict[str, dict[str, str]] = {}
+        self._shared_dir_cache: dict[tuple[str, str], list[str]] = {}
+        self._shared_dat_only_keys: set[tuple[str, str]] = set()
+
+    @property
+    def session(self) -> requests.Session:
+        s = getattr(self._local, "session", None)
+        if s is None:
+            s = requests.Session()
+            s.headers.setdefault("User-Agent", USER_AGENT)
+            self._local.session = s
+        return s
 
     def _resolve_nointro_by_crc(self, platform_name: str, rom_abs: str) -> str:
         if not rom_abs or not os.path.isfile(rom_abs):
@@ -2247,25 +2261,27 @@ class ScraperManager:
         if not repo or repo == "MAME":
             return ""
         if repo not in self._crc_dat_cache:
-            crc_map: dict[str, str] = {}
-            repo_q = quote(repo)
-            for kind in ("no-intro", "releaseyear", "developer"):
-                try:
-                    r = self.session.get(
-                        f"https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/{kind}/{repo_q}.dat",
-                        timeout=15,
-                    )
-                    if not r.ok:
-                        continue
-                    for m in re.finditer(r"game\s*\((.*?)\r?\n\)", r.text, re.S):
-                        blk = m.group(1)
-                        cm = re.search(r'(?:comment|name)\s+"([^"]+)"', blk)
-                        rm = re.search(r"\bcrc\s+([0-9a-fA-F]{8})\b", blk)
-                        if cm and rm:
-                            crc_map.setdefault(rm.group(1).upper(), cm.group(1).strip())
-                except Exception:
-                    pass
-            self._crc_dat_cache[repo] = crc_map
+            with self._cache_lock:
+                if repo not in self._crc_dat_cache:
+                    crc_map: dict[str, str] = {}
+                    repo_q = quote(repo)
+                    for kind in ("no-intro", "releaseyear", "developer"):
+                        try:
+                            r = self.session.get(
+                                f"https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/{kind}/{repo_q}.dat",
+                                timeout=15,
+                            )
+                            if not r.ok:
+                                continue
+                            for m in re.finditer(r"game\s*\((.*?)\r?\n\)", r.text, re.S):
+                                blk = m.group(1)
+                                cm = re.search(r'(?:comment|name)\s+"([^"]+)"', blk)
+                                rm = re.search(r"\bcrc\s+([0-9a-fA-F]{8})\b", blk)
+                                if cm and rm:
+                                    crc_map.setdefault(rm.group(1).upper(), cm.group(1).strip())
+                        except Exception:
+                            pass
+                    self._crc_dat_cache[repo] = crc_map
         crc_map = self._crc_dat_cache.get(repo, {})
         if not crc_map:
             return ""
@@ -2347,9 +2363,15 @@ class ScraperManager:
         return title
 
     def _build_registry(self) -> dict[str, BaseScraper]:
+        cached_reg = getattr(self._local, "registry", None)
+        if cached_reg is not None:
+            return cached_reg
         keys = self.config.get("api_keys", {})
         lang = self.config.get("metadata_language", "it")
-        return {
+        ls = LibretroScraper(self.session, lang=lang)
+        ls._dir_cache = self._shared_dir_cache
+        ls._dat_only_keys = self._shared_dat_only_keys
+        reg = {
             "thegamesdb": TheGamesDBScraper(keys.get("thegamesdb", ""), self.session, lang=lang),
             "screenscraper": ScreenScraper(
                 keys.get("screenscraper_user", ""),
@@ -2371,8 +2393,10 @@ class ScraperManager:
             "gog": GOGScraper(self.session, lang=lang),
             "wikipedia": WikipediaScraper(self.session, lang=lang),
             "wikidata": WikidataScraper(self.session, lang=lang),
-            "libretro": LibretroScraper(self.session, lang=lang),
+            "libretro": ls,
         }
+        self._local.registry = reg
+        return reg
 
     def _build_scrapers(self) -> list[BaseScraper]:
         registry = self._build_registry()
@@ -2868,7 +2892,8 @@ class ScraperManager:
                     slot += 1
             updates["extra_screenshots"] = json.dumps(extra_stored[:extra_target])
 
-        self.db.update_game(game["id"], **updates)
+        with self._db_write_lock:
+            self.db.update_game(game["id"], **updates)
         return True, f"Aggiornato ({', '.join(sources_used)}): {game['title']}"
 
     def scrape_platform(
@@ -2931,30 +2956,87 @@ class ScraperManager:
         missing_counts: dict[str, int] = {k: 0 for k, _ in _check_fields}
         missing_items: list[dict[str, object]] = []
 
-        for idx, g in enumerate(games, start=1):
-            if should_stop and should_stop():
-                break
-            plat = plat_cache.get(g["platform_id"])
-            if plat is None:
+        # Pre-riscalda indice Libretro e cache CRC32 una sola volta prima dei worker paralleli
+        reg_warm = self._build_registry()
+        ls_warm = reg_warm.get("libretro")
+        seen_warm_plats: set[str] = set()
+        for g in games:
+            pl = plat_cache.get(g["platform_id"])
+            if pl is None or pl["name"] in seen_warm_plats:
                 continue
-            ok, msg = self.scrape_game(g, plat, overwrite_manual=not only_missing)
-            if ok:
-                ok_count += 1
-            else:
-                fail_count += 1
-            cur_g = self.db.get_game(g["id"]) or g
+            seen_warm_plats.add(pl["name"])
+            if isinstance(ls_warm, LibretroScraper):
+                repo_w = LibretroScraper._resolve_repo(pl["name"])
+                if repo_w:
+                    for fld in ("Named_Boxarts", "Named_Snaps", "Named_Titles"):
+                        ls_warm._list_folder_pngs(repo_w, fld)
+            if not g["boxart_path"] and g["rom_path"]:
+                self._resolve_nointro_by_crc(pl["name"], self.db.resolve(g["rom_path"]))
+
+        def _process_one(g_row: sqlite3.Row, plat_row: sqlite3.Row) -> tuple[bool, str, dict, list[str]]:
+            if should_stop and should_stop():
+                return False, "", {}, []
+            ok, msg = self.scrape_game(g_row, plat_row, overwrite_manual=not only_missing)
+            cur_g = self.db.get_game(g_row["id"]) or g_row
             miss_keys = [k for k, col in _check_fields if not cur_g[col]]
-            if miss_keys:
-                for mk in miss_keys:
-                    missing_counts[mk] += 1
-                missing_items.append({
-                    "platform": plat["name"],
-                    "title": cur_g["title"],
-                    "rom_file": cur_g["rom_file"],
-                    "missing": miss_keys,
-                })
-            if on_progress:
-                on_progress(idx, total, msg)
+            item = {
+                "platform": plat_row["name"],
+                "title": cur_g["title"],
+                "rom_file": cur_g["rom_file"],
+                "missing": miss_keys,
+            } if miss_keys else {}
+            return ok, msg, item, miss_keys
+
+        if total <= 1:
+            for idx, g in enumerate(games, start=1):
+                if should_stop and should_stop():
+                    break
+                plat = plat_cache.get(g["platform_id"])
+                if plat is None:
+                    continue
+                ok, msg, item, miss_keys = _process_one(g, plat)
+                if ok:
+                    ok_count += 1
+                else:
+                    fail_count += 1
+                if miss_keys:
+                    for mk in miss_keys:
+                        missing_counts[mk] += 1
+                    missing_items.append(item)
+                if on_progress:
+                    on_progress(idx, total, msg)
+        else:
+            workers = min(6, total)
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = []
+                for g in games:
+                    if should_stop and should_stop():
+                        break
+                    plat = plat_cache.get(g["platform_id"])
+                    if plat is None:
+                        continue
+                    futs.append(ex.submit(_process_one, g, plat))
+                done_idx = 0
+                for fut in as_completed(futs):
+                    if should_stop and should_stop():
+                        for rem_f in futs:
+                            rem_f.cancel()
+                        break
+                    done_idx += 1
+                    try:
+                        ok, msg, item, miss_keys = fut.result()
+                    except Exception as exc:
+                        ok, msg, item, miss_keys = False, f"Errore: {exc}", {}, []
+                    if ok:
+                        ok_count += 1
+                    else:
+                        fail_count += 1
+                    if miss_keys:
+                        for mk in miss_keys:
+                            missing_counts[mk] += 1
+                        missing_items.append(item)
+                    if on_progress and msg:
+                        on_progress(done_idx, total, msg)
 
         return {
             "total": total,

@@ -1775,6 +1775,7 @@ class MainWindow(QMainWindow):
         self._bg_scrape_worker = None
         self._bg_scrape_last: tuple[int, int, str] = (0, 0, "")
         self._bg_scrape_logs: list[str] = []
+        self._bg_scrape_start_ts: float = 0.0
 
         self.thumb_cache = ThumbnailCache(max_items=2400)
         self.thumb_cache.signals.loaded.connect(self._on_thumb_loaded)
@@ -4356,11 +4357,12 @@ class MainWindow(QMainWindow):
             self.bg_bar_w.setVisible(False)
             self.statusBar().setVisible(False)
             idx, total, msg = self._bg_scrape_last
-            dlg.attach_running_worker(worker, idx, total, msg, logs=self._bg_scrape_logs)
+            dlg.attach_running_worker(worker, idx, total, msg, logs=self._bg_scrape_logs, start_ts=self._bg_scrape_start_ts)
 
         dlg.exec()
         if getattr(dlg, "continued_in_background", False) and dlg.worker is not None:
             self._bg_scrape_logs = dlg.get_log_lines()
+            self._bg_scrape_start_ts = getattr(dlg, "_start_ts", 0.0) or time.monotonic()
             self._attach_bg_scrape(dlg.worker)
         elif dlg.updated_any or (self._bg_scrape_last[0] > 0):
             self._bg_scrape_logs = []
@@ -4389,7 +4391,8 @@ class MainWindow(QMainWindow):
         self._bg_scrape_logs.append(f"[{idx}/{total}] {msg}")
         self.bg_scrape_pbar.setMaximum(max(total, 1))
         self.bg_scrape_pbar.setValue(idx)
-        self.bg_scrape_lbl.setText(f"Metadati: {idx}/{total}")
+        eta = ScrapeBatchDialog._format_eta(time.monotonic() - self._bg_scrape_start_ts, idx, total) if self._bg_scrape_start_ts else ""
+        self.bg_scrape_lbl.setText(f"Metadati: {idx}/{total} ({eta})" if eta else f"Metadati: {idx}/{total}")
 
     def _stop_bg_scrape(self) -> None:
         if self._bg_scrape_worker and self._bg_scrape_worker.isRunning():

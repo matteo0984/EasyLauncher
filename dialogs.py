@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 from typing import Optional
 
 import requests
@@ -3882,6 +3883,7 @@ class ScrapeBatchDialog(QDialog):
         self.updated_any = False
         self.continued_in_background = False
         self._missing_report: Optional[dict] = None
+        self._start_ts: float = 0.0
         self.setWindowTitle("Scarica Metadati e Copertine")
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -3952,6 +3954,9 @@ class ScrapeBatchDialog(QDialog):
         self.pbar = QProgressBar()
         self.pbar.setValue(0)
         lay.addWidget(self.pbar)
+        self.eta_lbl = QLabel("")
+        self.eta_lbl.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        lay.addWidget(self.eta_lbl)
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -4003,6 +4008,17 @@ class ScrapeBatchDialog(QDialog):
         txt = self.log.toPlainText()
         return txt.splitlines() if txt else []
 
+    @staticmethod
+    def _format_eta(elapsed_s: float, done: int, total: int) -> str:
+        if done < 3 or total <= done or elapsed_s <= 0:
+            return ""
+        rem = int((elapsed_s / done) * (total - done))
+        if rem >= 3600:
+            return f"~{rem // 3600}h {(rem % 3600) // 60}m"
+        if rem >= 60:
+            return f"~{rem // 60}m {rem % 60}s"
+        return f"~{max(1, rem)}s"
+
     def attach_running_worker(
         self,
         worker: BatchScrapeWorker,
@@ -4010,10 +4026,12 @@ class ScrapeBatchDialog(QDialog):
         total: int = 0,
         last_msg: str = "",
         logs: Optional[list[str]] = None,
+        start_ts: float = 0.0,
     ) -> None:
         """Riaggancia un download già avviato in background per seguirlo nella finestra."""
         self.worker = worker
         self.continued_in_background = False
+        self._start_ts = start_ts or time.monotonic()
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.bg_btn.setEnabled(True)
@@ -4021,6 +4039,8 @@ class ScrapeBatchDialog(QDialog):
         if total > 0:
             self.pbar.setMaximum(total)
             self.pbar.setValue(idx)
+            eta = self._format_eta(time.monotonic() - self._start_ts, idx, total)
+            self.eta_lbl.setText(f"{idx} / {total}  •  {t('scrape_eta', eta=eta)}" if eta else f"{idx} / {total}")
         if logs:
             self.log.setPlainText("\n".join(logs))
             sb = self.log.verticalScrollBar()
@@ -4113,6 +4133,8 @@ class ScrapeBatchDialog(QDialog):
         self._missing_report = None
         self.export_btn.setEnabled(False)
         self.export_btn.setVisible(False)
+        self._start_ts = time.monotonic()
+        self.eta_lbl.setText("")
         self.pbar.setValue(0)
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
@@ -4148,6 +4170,8 @@ class ScrapeBatchDialog(QDialog):
     def _on_progress(self, idx: int, total: int, msg: str) -> None:
         self.pbar.setMaximum(max(total, 1))
         self.pbar.setValue(idx)
+        eta = self._format_eta(time.monotonic() - self._start_ts, idx, total) if self._start_ts else ""
+        self.eta_lbl.setText(f"{idx} / {total}  •  {t('scrape_eta', eta=eta)}" if eta else f"{idx} / {total}")
         self.log.appendPlainText(f"[{idx}/{total}] {msg}")
 
     def _on_completed(self, stats: dict) -> None:
@@ -4155,6 +4179,7 @@ class ScrapeBatchDialog(QDialog):
         self.stop_btn.setEnabled(False)
         self.bg_btn.setEnabled(False)
         self.close_btn.setEnabled(True)
+        self.eta_lbl.setText("")
         if stats.get("updated", 0) > 0:
             self.updated_any = True
         self.log.appendPlainText(
