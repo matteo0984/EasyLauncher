@@ -851,6 +851,9 @@ class LibretroScraper(BaseScraper):
         t = re.sub(r"\bdoomtroopers\b", "doom troopers", t)
         t = re.sub(r"\byokho\b", "yohko", t)
         t = re.sub(r"\bthree\b", "3", t)
+        t = re.sub(r"\blipp?le\b", "ripple", t)
+        t = re.sub(r"\bbattlecity\b", "battle city", t)
+        t = re.sub(r"\bshi\s*kin\s*jou\b", "shikinjo", t)
         t = t.replace("ou", "o").replace("oo", "o").replace("uu", "u")
         t = t.replace("sy", "sh").replace("ty", "ch").replace("tu", "tsu")
         t = t.replace("si", "shi").replace("ti", "chi").replace("hu", "fu")
@@ -897,20 +900,24 @@ class LibretroScraper(BaseScraper):
         q_tokens = list(dict.fromkeys(t for t in rq.split() if t not in _stop))
 
         def region_rank(fname: str) -> int:
+            fl = fname.lower()
+            comp_pen = -5 if any(k in fl for k in ("namcot collection", "namco museum", "virtual console", "switch online", "evercade", "classic mini")) else 0
             for idx, reg in enumerate(regions):
                 reg_word = reg.strip("()")
                 if reg in fname or re.search(rf"\([^)]*\b{re.escape(reg_word)}\b[^)]*\)", fname):
-                    return len(regions) - idx
+                    return (len(regions) - idx) + comp_pen
             if "USA" in fname:
-                return 3
+                return 3 + comp_pen
             if "Europe" in fname:
-                return 2
+                return 2 + comp_pen
             if "World" in fname:
-                return 1
-            return 0
+                return 1 + comp_pen
+            return 0 + comp_pen
 
         best_file = ""
         best_key = (0.0, -1)
+        dat_candidates: list[tuple[tuple[float, int], str]] = []
+        is_dat_only = (repo, folder) in self._dat_only_keys
         for fname in files:
             stem = fname[:-4] if fname.lower().endswith(".png") else fname
             nc = _norm_title(stem)
@@ -970,19 +977,32 @@ class LibretroScraper(BaseScraper):
             if score < 0.78:
                 continue
             score_key = (round(score, 3), region_rank(fname))
+            if is_dat_only:
+                dat_candidates.append((score_key, fname))
             if score_key > best_key:
                 best_key = score_key
                 best_file = fname
+        if is_dat_only and dat_candidates:
+            dat_candidates.sort(key=lambda x: x[0], reverse=True)
+            gh_repo = repo.replace(" ", "_").replace("&", "_")
+            for _sk, cand_f in dat_candidates[:5]:
+                u = f"{self.BASE}/{quote(repo)}/{folder}/{quote(cand_f)}"
+                if self._exists(u):
+                    return u
+                ru = f"https://raw.githubusercontent.com/libretro-thumbnails/{quote(gh_repo, safe='_-')}/master/{folder}/{quote(cand_f)}"
+                if self._exists(ru):
+                    return ru
+            base_q = clean_title(query)
+            if base_q:
+                for reg_suf in ("(USA)", "(Europe)", "(Japan)", "(World)", "(Japan) (Unl)", "(USA) (Unl)"):
+                    cand_f2 = f"{base_q} {reg_suf}.png"
+                    ru2 = f"https://raw.githubusercontent.com/libretro-thumbnails/{quote(gh_repo, safe='_-')}/master/{folder}/{quote(cand_f2)}"
+                    if self._exists(ru2):
+                        return ru2
+            return ""
         if not best_file:
             return ""
-        url = f"{self.BASE}/{quote(repo)}/{folder}/{quote(best_file)}"
-        if (repo, folder) in self._dat_only_keys and not self._exists(url):
-            gh_repo = repo.replace(" ", "_").replace("&", "_")
-            raw_url = f"https://raw.githubusercontent.com/libretro-thumbnails/{quote(gh_repo, safe='_-')}/master/{folder}/{quote(best_file)}"
-            if not self._exists(raw_url):
-                return ""
-            return raw_url
-        return url
+        return f"{self.BASE}/{quote(repo)}/{folder}/{quote(best_file)}"
 
     def search(self, title: str, platform_name: str, rom_file: str = "") -> Optional[ScrapeResult]:
         repo = self._resolve_repo(platform_name)
@@ -2511,6 +2531,14 @@ class ScraperManager:
             }
             if q_base.lower() in _md_aliases:
                 extra_queries.insert(0, _md_aliases[q_base.lower()])
+        if "nes" in platform_name.lower() or "famicom" in platform_name.lower() or "nintendo entertainment" in platform_name.lower():
+            _nes_aliases = {
+                "raf world": "Journey to Silius",
+                "rough world": "Journey to Silius",
+                "jj - tobidase daisakusen part 2": "Tobidase Daisakusen",
+            }
+            if q_base.lower() in _nes_aliases:
+                extra_queries.insert(0, _nes_aliases[q_base.lower()])
         if " " in q_base and q_base.count(" ") == 1:
             collapsed = q_base.replace(" ", "")
             if collapsed not in extra_queries:
