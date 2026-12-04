@@ -1774,8 +1774,17 @@ class MainWindow(QMainWindow):
         self._bg_scrape_worker = None
         self._bg_scrape_last: tuple[int, int, str] = (0, 0, "")
 
-        self.thumb_cache = ThumbnailCache()
+        self.thumb_cache = ThumbnailCache(max_items=2400)
         self.thumb_cache.signals.loaded.connect(self._on_thumb_loaded)
+        self._header_logo_cache: dict[str, Optional[QPixmap]] = {}
+        self._thumb_repaint_timer = QTimer(self)
+        self._thumb_repaint_timer.setSingleShot(True)
+        self._thumb_repaint_timer.setInterval(25)
+        self._thumb_repaint_timer.timeout.connect(lambda: self.grid.viewport().update())
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(140)
+        self._search_timer.timeout.connect(self.reload_games)
 
         self.model = GameListModel(self.db)
         self.delegate = BoxArtDelegate(self.thumb_cache, self)
@@ -2054,7 +2063,7 @@ class MainWindow(QMainWindow):
         self.search_ed.setFixedHeight(34)
         self.search_ed.setMinimumWidth(200)
         self.search_ed.setMaximumWidth(280)
-        self.search_ed.textChanged.connect(lambda _: self.reload_games())
+        self.search_ed.textChanged.connect(lambda _: self._search_timer.start())
         self._title_bar._tools_slot.addWidget(self.search_ed)
 
         self.sort_cb = QComboBox()
@@ -2308,6 +2317,8 @@ class MainWindow(QMainWindow):
         self.grid.setResizeMode(QListView.Adjust)
         self.grid.setMovement(QListView.Static)
         self.grid.setUniformItemSizes(True)
+        self.grid.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.grid.verticalScrollBar().setSingleStep(36)
         self.grid.setSpacing(6)
         self.grid.setMouseTracking(True)
         self.grid.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -2976,7 +2987,9 @@ class MainWindow(QMainWindow):
                 cur_p = self.db.get_platform(pid_up) if pid_up else None
             if raw_logo:
                 lp = self.db.resolve(raw_logo)
-                if lp and os.path.isfile(lp):
+                if lp in self._header_logo_cache:
+                    logo_pix = self._header_logo_cache[lp]
+                elif lp and os.path.isfile(lp):
                     im = QImage(lp)
                     if not im.isNull():
                         if max(im.width(), im.height()) > 600:
@@ -3005,6 +3018,7 @@ class MainWindow(QMainWindow):
                         logo_pix = QPixmap.fromImage(im).scaled(
                             420, 56, Qt.KeepAspectRatio, Qt.SmoothTransformation
                         )
+                    self._header_logo_cache[lp] = logo_pix
         self.center_title_lbl.setText(plat_title)
         if logo_pix is not None:
             self.center_header.clear()
@@ -3085,7 +3099,8 @@ class MainWindow(QMainWindow):
 
     def _on_thumb_loaded(self, abs_path: str, width: int, image: QImage) -> None:
         self.thumb_cache.store(abs_path, width, image)
-        self.grid.viewport().update()
+        if not self._thumb_repaint_timer.isActive():
+            self._thumb_repaint_timer.start()
 
     def _on_grid_selected(self, current: QModelIndex, _prev: QModelIndex) -> None:
         gid = current.data(ROLE_GAME_ID) if current.isValid() else None

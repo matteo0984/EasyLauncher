@@ -1360,8 +1360,11 @@ class LaunchBoxScraper(BaseScraper):
                 best_href = href
 
         if not best_href and len(plat_cards) == 1:
-            best_href = plat_cards[0][0]
-            best_score = 3.0
+            c_toks = set(plat_cards[0][1].split())
+            q_sig = [w for w in norm_clean.split() if len(w) >= 4]
+            if (q_sig and any(qw in c_toks for qw in q_sig)) or SequenceMatcher(None, norm_clean, plat_cards[0][1]).ratio() >= 0.65:
+                best_href = plat_cards[0][0]
+                best_score = 3.0
         elif not best_href and len(plat_cards) in (2, 3):
             q_nums = [w for w in norm_clean.split() if w.isdigit()]
             if q_nums:
@@ -1844,7 +1847,7 @@ _PROF_GENERIC = _make_profile(
     players=["screenscraper", "launchbox", "thegamesdb", "nintendo", "adb"],
     description=["screenscraper", "igdb", "launchbox", "thegamesdb", "nintendo", "adb", "steam", "gog", "wikipedia", "wikidata"],
     rating=["igdb", "screenscraper"],
-    boxart=["libretro", "launchbox", "screenscraper", "thegamesdb", "igdb", "steamgriddb", "nintendo", "adb", "steam", "gog", "wikipedia", "wikidata"],
+    boxart=["libretro", "launchbox", "screenscraper", "thegamesdb", "igdb", "adb"],
     logo=["libretro", "launchbox", "steamgriddb", "screenscraper", "thegamesdb", "igdb", "adb", "steam", "gog", "wikipedia", "wikidata"],
     screenshot=["libretro", "screenscraper", "launchbox", "igdb", "thegamesdb", "adb", "steam", "gog"],
 )
