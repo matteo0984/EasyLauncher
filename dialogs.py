@@ -3913,10 +3913,36 @@ class ScrapeBatchDialog(QDialog):
 
         self.plat_cb = QComboBox()
         self.plat_cb.addItem(t("all_platforms"), None)
-        for p in db.list_platforms():
-            self.plat_cb.addItem(f"{p['name']} ({p['game_count']})", p["id"])
+        all_plats = db.list_platforms()
+        plat_by_id = {p["id"]: p for p in all_plats}
+        children_map: dict[int, list[int]] = {}
+        for p in all_plats:
+            pid_up = p["parent_id"] if "parent_id" in p.keys() else None
+            if pid_up:
+                children_map.setdefault(pid_up, []).append(p["id"])
+
+        def _family_count(root_id: int) -> int:
+            tot = 0
+            q = [root_id]
+            seen: set[int] = set()
+            while q:
+                cid = q.pop(0)
+                if cid in seen or cid not in plat_by_id:
+                    continue
+                seen.add(cid)
+                tot += int(plat_by_id[cid]["game_count"] or 0)
+                q.extend(children_map.get(cid, []))
+            return tot
+
+        for p in all_plats:
+            if "parent_id" in p.keys() and p["parent_id"]:
+                continue
+            self.plat_cb.addItem(f"{p['name']} ({_family_count(p['id'])})", p["id"])
         if default_platform_id is not None:
-            idx = self.plat_cb.findData(default_platform_id)
+            root_sel = default_platform_id
+            while root_sel in plat_by_id and ("parent_id" in plat_by_id[root_sel].keys()) and plat_by_id[root_sel]["parent_id"]:
+                root_sel = plat_by_id[root_sel]["parent_id"]
+            idx = self.plat_cb.findData(root_sel)
             if idx >= 0:
                 self.plat_cb.setCurrentIndex(idx)
 
