@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import sqlite3
 import threading
 import zipfile
@@ -1348,6 +1349,8 @@ class LaunchBoxScraper(BaseScraper):
 
     name = "launchbox"
     _WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    _req_lock = threading.Lock()
+    _last_req_ts = 0.0
 
     def is_configured(self) -> bool:
         return True
@@ -1379,11 +1382,23 @@ class LaunchBoxScraper(BaseScraper):
         if not clean:
             return None
         headers = {"User-Agent": self._WEB_UA}
-        r = self.session.get(
-            f"https://gamesdb.launchbox-app.com/games/results/{quote(clean)}",
-            headers=headers,
-            timeout=8,
-        )
+
+        def _lb_get(url: str):
+            for attempt in range(3):
+                with LaunchBoxScraper._req_lock:
+                    now = time.monotonic()
+                    wait = 0.35 - (now - LaunchBoxScraper._last_req_ts)
+                    if wait > 0:
+                        time.sleep(wait)
+                    LaunchBoxScraper._last_req_ts = time.monotonic()
+                resp = self.session.get(url, headers=headers, timeout=10)
+                if resp.status_code in (429, 503):
+                    time.sleep(1.2 * (attempt + 1))
+                    continue
+                return resp
+            return resp
+
+        r = _lb_get(f"https://gamesdb.launchbox-app.com/games/results/{quote(clean)}")
         if not r.ok:
             return None
 
@@ -1478,8 +1493,8 @@ class LaunchBoxScraper(BaseScraper):
         if not best_href or best_score < 2.0:
             return None
 
-        rd = self.session.get(f"https://gamesdb.launchbox-app.com{best_href}", headers=headers, timeout=8)
-        if not rd.ok:
+        rd = _lb_get(f"https://gamesdb.launchbox-app.com{best_href}")
+        if rd is None or not rd.ok:
             return None
         page = rd.text
 
@@ -2295,6 +2310,7 @@ class ScraperManager:
         self._crc_dat_cache: dict[str, dict[str, str]] = {}
         self._shared_dir_cache: dict[tuple[str, str], list[str]] = {}
         self._shared_dat_only_keys: set[tuple[str, str]] = set()
+        self._shared_meta_cache: dict[str, dict[str, dict[str, str]]] = {}
 
     @property
     def session(self) -> requests.Session:
@@ -2422,6 +2438,7 @@ class ScraperManager:
         ls = LibretroScraper(self.session, lang=lang)
         ls._dir_cache = self._shared_dir_cache
         ls._dat_only_keys = self._shared_dat_only_keys
+        ls._meta_cache = self._shared_meta_cache
         reg = {
             "thegamesdb": TheGamesDBScraper(keys.get("thegamesdb", ""), self.session, lang=lang),
             "screenscraper": ScreenScraper(
@@ -2546,7 +2563,18 @@ class ScraperManager:
             pid_key = str(cur["id"])
             root_name = cur["name"]
             if by_plat and pid_key in by_plat and by_plat[pid_key]:
-                return by_plat[pid_key]
+                saved = {k: dict(v) for k, v in by_plat[pid_key].items()}
+                defaults = get_platform_default_fields(root_name)
+                for fk, dv in defaults.items():
+                    if fk in saved:
+                        cur_srcs = list(saved[fk].get("sources") or [])
+                        for ds in dv.get("sources", []):
+                            if ds not in cur_srcs and ds in ("libretro", "wikipedia", "wikidata"):
+                                cur_srcs.append(ds)
+                        saved[fk]["sources"] = cur_srcs
+                    else:
+                        saved[fk] = dict(dv)
+                return saved
             parent_id = cur["parent_id"] if "parent_id" in cur.keys() else None
             cur = self.db.get_platform(parent_id) if parent_id else None
         return get_platform_default_fields(root_name)
@@ -3021,6 +3049,7 @@ class ScraperManager:
                 if repo_w:
                     for fld in ("Named_Boxarts", "Named_Snaps", "Named_Titles"):
                         ls_warm._list_folder_pngs(repo_w, fld)
+                    ls_warm._load_metadat(repo_w)
             if not g["boxart_path"] and g["rom_path"]:
                 self._resolve_nointro_by_crc(pl["name"], self.db.resolve(g["rom_path"]))
 
