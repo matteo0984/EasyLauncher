@@ -1472,6 +1472,32 @@ class BoxArtDelegate(QStyledItemDelegate):
 # Finestra Principale
 # --------------------------------------------------------------------------
 
+_LANG_STOPWORDS: dict[str, set[str]] = {
+    "it": {"il", "lo", "la", "le", "gli", "di", "del", "della", "delle", "degli", "che", "per", "con", "una", "uno", "un", "nel", "nella", "sul", "sulla", "sono", "più", "anche", "gioco", "giocatore", "livelli", "mondo", "può"},
+    "en": {"the", "and", "of", "to", "in", "is", "you", "that", "with", "for", "are", "this", "from", "your", "his", "her", "game", "player", "players", "world", "must", "can", "will"},
+    "fr": {"le", "la", "les", "de", "des", "du", "un", "une", "et", "est", "dans", "pour", "avec", "qui", "que", "sur", "vous", "jeu", "joueur", "monde", "sont", "plus"},
+    "es": {"el", "la", "los", "las", "de", "del", "un", "una", "y", "es", "en", "para", "con", "que", "por", "su", "juego", "jugador", "mundo", "como", "más"},
+    "de": {"der", "die", "das", "und", "in", "zu", "den", "von", "mit", "ist", "ein", "eine", "auf", "für", "des", "dem", "sich", "spiel", "spieler", "welt", "man"},
+}
+
+
+def _is_text_in_lang(text: str, target_lang: str) -> bool:
+    t_lang = (target_lang or "en").lower().split("-")[0]
+    if t_lang not in _LANG_STOPWORDS:
+        return False
+    tokens = re.findall(r"[a-zàáâäèéêëìíîïòóôöùúûüñß]+", (text or "").lower())
+    if len(tokens) < 3:
+        return False
+    scores = {code: sum(1 for tok in tokens if tok in words) for code, words in _LANG_STOPWORDS.items()}
+    best_code = max(scores, key=lambda c: scores[c])
+    best_score = scores[best_code]
+    min_hits = 1 if len(tokens) < 8 else 2
+    if best_code != t_lang or best_score < min_hits:
+        return False
+    second_best = max((v for k, v in scores.items() if k != best_code), default=0)
+    return best_score > second_best
+
+
 class _TranslateSignals(QObject):
     done = Signal(int, str, str)  # game_id, orig, translated
     failed = Signal(int, str)     # game_id, error
@@ -2048,6 +2074,10 @@ class MainWindow(QMainWindow):
         if hasattr(self, "translate_btn"):
             self.translate_btn.setText(t("btn_original") if self._showing_translated else t("btn_translate"))
             self.translate_btn.setToolTip(t("btn_translate_tip"))
+            if not self._showing_translated and hasattr(self, "d_desc"):
+                cur_desc = self.d_desc.text().strip()
+                has_real = bool(cur_desc) and cur_desc != t("no_desc")
+                self.translate_btn.setEnabled(has_real and not _is_text_in_lang(cur_desc, get_lang()))
         self.statusBar().showMessage(t("portable_status", root=self.db.root))
 
     # ----- Costruzione interfaccia a 3 colonne -----
@@ -2562,7 +2592,10 @@ class MainWindow(QMainWindow):
         self.desc_hdr.setObjectName("DetailCardHdr")
         self.translate_btn = QPushButton(t("btn_translate"))
         self.translate_btn.setToolTip(t("btn_translate_tip"))
-        self.translate_btn.setStyleSheet("padding: 3px 8px; font-size: 11px;")
+        self.translate_btn.setStyleSheet(
+            "QPushButton { padding: 3px 8px; font-size: 11px; }"
+            "QPushButton:disabled { color: #777777; border: 1px solid #444444; background: transparent; }"
+        )
         self.translate_btn.setEnabled(False)
         self.translate_btn.clicked.connect(self._toggle_or_translate_desc)
         desc_row.addWidget(self.desc_hdr)
@@ -3218,7 +3251,7 @@ class MainWindow(QMainWindow):
         desc_txt = (g["description"] or "").strip()
         self._showing_translated = False
         self.translate_btn.setText(t("btn_translate"))
-        self.translate_btn.setEnabled(bool(desc_txt))
+        self.translate_btn.setEnabled(bool(desc_txt) and not _is_text_in_lang(desc_txt, get_lang()))
         self.d_desc.setText(desc_txt or t("no_desc"))
 
         # Anteprima HD: preferisce lo screenshot, altrimenti la copertina
