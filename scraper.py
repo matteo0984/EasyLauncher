@@ -1135,6 +1135,9 @@ def _norm_title(text: str) -> str:
     t = re.sub(r"^(.*?),\s*(the|a|an)\b", r"\2 \1", t.strip(), flags=re.IGNORECASE)
     t = re.sub(r"['’]s\b", "s", _strip_accents(t), flags=re.IGNORECASE)
     t = t.lower()
+    t = re.sub(r"\bnibun\s+no\s+ichi\b", "1 2", t)
+    t = re.sub(r"\b(\d+)\s*in\s*(\d+)\b", r"\1 in \2", t)
+    t = re.sub(r"\bvol\.?\s*(\d+)\b", r"vol \1", t)
     t = re.sub(r"([a-z])\.([a-z])", r"\1\2", t)
     t = re.sub(r"([a-z])-(\d)", r"\1\2", t)
     t = re.sub(r"([a-z]{3,})(\d+)", r"\1 \2", t)
@@ -2984,9 +2987,39 @@ class ScraperManager:
                     if sname not in needed_sources and sname in registry and registry[sname].is_configured():
                         needed_sources.append(sname)
 
+            # Esegui prima le fonti locali/veloci (launchbox XML, libretro DAT/PNG) così da saltare
+            # le chiamate HTTP esterne (wikipedia, wikidata, nintendo, ecc.) se tutti i campi sono già coperti.
+            _fast_first = [s for s in ("launchbox", "libretro") if s in needed_sources]
+            needed_sources = _fast_first + [s for s in needed_sources if s not in _fast_first]
+
+            _attr_map = {"boxart": "boxart_url", "screenshot": "screenshot_url", "logo": "logo_url"}
+
+            def _source_still_needed(sname: str) -> bool:
+                for fkey, fcfg in field_prefs.items():
+                    if not fcfg.get("enabled", True):
+                        continue
+                    srcs = fcfg.get("sources") or []
+                    if sname not in srcs:
+                        continue
+                    attr = _attr_map.get(fkey, fkey)
+                    idx = srcs.index(sname)
+                    already_covered = False
+                    for prev_s in srcs[:idx]:
+                        prev_res = cache.get(prev_s)
+                        if prev_res is not None:
+                            val = getattr(prev_res, attr, None)
+                            if val is not None and val != "":
+                                already_covered = True
+                                break
+                    if not already_covered:
+                        return True
+                return False
+
             cache: dict[str, ScrapeResult] = {}
             sources_used: list[str] = []
             for sname in needed_sources:
+                if sname not in ("launchbox", "libretro") and not _source_still_needed(sname):
+                    continue
                 try:
                     sc_obj = registry[sname]
                     if isinstance(sc_obj, ScreenScraper):
