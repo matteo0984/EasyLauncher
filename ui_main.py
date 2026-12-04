@@ -1156,11 +1156,12 @@ class _RomDropGrid(QListView):
 
     def _update_center_margins(self) -> None:
         d = self.itemDelegate()
+        base_w = max(0, self.width() - 2 * self.frameWidth())
         if getattr(d, "list_mode", False):
             sp = 6
             sb = self.verticalScrollBar()
             sb_w = sb.width() if (sb is not None and sb.isVisible()) else 14
-            avail_w = max(240, self.contentsRect().width() - sb_w - 4)
+            avail_w = max(240, base_w - sb_w - 4)
             cols = 3
             while cols > 1 and (avail_w - (cols + 1) * sp) // cols < 160:
                 cols -= 1
@@ -1177,8 +1178,8 @@ class _RomDropGrid(QListView):
         item_w = (d.cell_width + 8) if hasattr(d, "cell_width") else 168
         min_sp = 10
         sb = self.verticalScrollBar()
-        sb_w = sb.width() if (sb is not None and sb.isVisible()) else 0
-        avail_w = max(0, self.contentsRect().width() - sb_w)
+        sb_w = max(12, sb.sizeHint().width()) if sb is not None else 14
+        avail_w = max(0, base_w - sb_w)
         if avail_w <= item_w + 2 * min_sp:
             sp = min_sp
             target = (0, 0)
