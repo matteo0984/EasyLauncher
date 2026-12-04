@@ -946,9 +946,13 @@ class Database:
         scan_subdirs = bool(plat["scan_subdirs"]) if "scan_subdirs" in pkeys else True
         keep_structure = bool(plat["keep_structure"]) if "keep_structure" in pkeys else False
 
+        _modern_upd_kw = ("switch", "3ds", "wii u", "wiiu", "ps3", "playstation 3", "ps4", "playstation 4", "vita", "xbox")
+        _is_modern_upd_plat = any(k in (plat["name"] or "").lower() for k in _modern_upd_kw)
         _re_tid = re.compile(r"\[([0-9A-Fa-f]{16})\]")
         _re_upd_word = re.compile(
-            r"(?i)(?:\b(?:updates?|dlcs?|patch(?:es)?|aggiornament[oi])\b|\[(?:upd|dlc)\])"
+            r"(?i)(?:\b(?:updates?|dlcs?|patch(?:es)?|aggiornament[oi])\b|\[(?:upd|dlc|patch)\])"
+            if _is_modern_upd_plat
+            else r"(?i)(?:\b(?:updates?|dlcs?|aggiornament[oi])\b|\[(?:upd|dlc)\])"
         )
         _mame_bios_stems = {
             "aleck64", "alg_bios", "aristmk5", "aristmk6", "atomiswave", "awbios",
