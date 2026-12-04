@@ -3252,7 +3252,15 @@ class ScraperManager:
                 if stored:
                     extra_stored.append(stored)
                     slot += 1
-            updates["extra_screenshots"] = json.dumps(extra_stored[:extra_target])
+            if extra_stored != old_extra_list or overwrite_manual:
+                updates["extra_screenshots"] = json.dumps(extra_stored[:extra_target])
+
+        has_real_changes = any(k != "scraped" for k in updates)
+        if not overwrite_manual and not has_real_changes:
+            if not game["scraped"]:
+                with self._db_write_lock:
+                    self.db.update_game(game["id"], scraped=1)
+            return False, f"Nessun nuovo dato: {game['title']}"
 
         with self._db_write_lock:
             self.db.update_game(game["id"], **updates)
