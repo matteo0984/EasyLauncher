@@ -1311,9 +1311,24 @@ class WikipediaScraper(BaseScraper):
         if not clean:
             return None
         hosts = [f"{self.lang}.wikipedia.org", "en.wikipedia.org"] if self.lang != "en" else ["en.wikipedia.org"]
+
+        def _wiki_get(url: str, params: dict | None = None):
+            resp = None
+            for attempt in range(3):
+                try:
+                    resp = self.session.get(url, params=params, headers=self._WIKI_HEADERS, timeout=TIMEOUT)
+                except requests.RequestException:
+                    time.sleep(0.7 * (attempt + 1))
+                    continue
+                if resp.status_code in (429, 503):
+                    time.sleep(0.8 * (attempt + 1))
+                    continue
+                return resp
+            return resp
+
         for host in hosts:
             suffix = "videogioco" if host.startswith("it.") else "video game"
-            r = self.session.get(
+            r = _wiki_get(
                 f"https://{host}/w/api.php",
                 params={
                     "action": "query",
@@ -1322,10 +1337,8 @@ class WikipediaScraper(BaseScraper):
                     "srlimit": "5",
                     "format": "json",
                 },
-                headers=self._WIKI_HEADERS,
-                timeout=TIMEOUT,
             )
-            if not r.ok:
+            if r is None or not r.ok:
                 continue
             hits = r.json().get("query", {}).get("search") or []
             best_hit = _best_title_match(
@@ -1337,12 +1350,8 @@ class WikipediaScraper(BaseScraper):
             if not best_hit:
                 continue
             page_title = best_hit["title"]
-            rs = self.session.get(
-                f"https://{host}/api/rest_v1/page/summary/{quote(page_title.replace(' ', '_'))}",
-                headers=self._WIKI_HEADERS,
-                timeout=TIMEOUT,
-            )
-            if not rs.ok:
+            rs = _wiki_get(f"https://{host}/api/rest_v1/page/summary/{quote(page_title.replace(' ', '_'))}")
+            if rs is None or not rs.ok:
                 continue
             data = rs.json()
             desc = (data.get("extract") or "").strip()
@@ -1364,9 +1373,199 @@ class LaunchBoxScraper(BaseScraper):
     _WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     _req_lock = threading.Lock()
     _last_req_ts = 0.0
+    _xml_lock = threading.Lock()
+    _xml_local = threading.local()
+    _plat_rows_cache: dict[tuple[str, ...], list[tuple]] = {}
+    _cache_dir = ""
 
     def is_configured(self) -> bool:
         return True
+
+    def _ensure_xml_db(self) -> str:
+        if not self._cache_dir:
+            return ""
+        db_path = os.path.join(self._cache_dir, "launchbox_meta.db")
+        try:
+            if os.path.isfile(db_path) and os.path.getsize(db_path) > 100_000:
+                if (time.time() - os.path.getmtime(db_path)) < 30 * 86400:
+                    return db_path
+        except OSError:
+            pass
+        with LaunchBoxScraper._xml_lock:
+            try:
+                if os.path.isfile(db_path) and os.path.getsize(db_path) > 100_000:
+                    if (time.time() - os.path.getmtime(db_path)) < 30 * 86400:
+                        return db_path
+            except OSError:
+                pass
+            zip_tmp = db_path + ".zip.tmp"
+            db_tmp = db_path + ".tmp"
+            try:
+                import zipfile
+                import xml.etree.ElementTree as ET
+
+                os.makedirs(self._cache_dir, exist_ok=True)
+                r = self.session.get(
+                    "https://gamesdb.launchbox-app.com/Metadata.zip",
+                    headers={"User-Agent": self._WEB_UA},
+                    stream=True,
+                    timeout=60,
+                )
+                if not r.ok:
+                    return db_path if os.path.isfile(db_path) else ""
+                with open(zip_tmp, "wb") as f:
+                    for ch in r.iter_content(1048576):
+                        if ch:
+                            f.write(ch)
+                if os.path.exists(db_tmp):
+                    os.remove(db_tmp)
+                conn = sqlite3.connect(db_tmp)
+                conn.execute("PRAGMA journal_mode=OFF")
+                conn.execute("PRAGMA synchronous=OFF")
+                conn.execute(
+                    "CREATE TABLE games (id INTEGER PRIMARY KEY, platform TEXT, name TEXT, norm TEXT, "
+                    "overview TEXT, genres TEXT, release_year INTEGER, developer TEXT, publisher TEXT, "
+                    "players TEXT, rating REAL)"
+                )
+                conn.execute("CREATE TABLE alt_names (game_id INTEGER, norm TEXT, name TEXT)")
+                games_batch: list[tuple] = []
+                alts_batch: list[tuple] = []
+                with zipfile.ZipFile(zip_tmp) as zf, zf.open("Metadata.xml") as xf:
+                    for _, el in ET.iterparse(xf, events=("end",)):
+                        if el.tag == "Game":
+                            did = el.findtext("DatabaseID")
+                            plat = (el.findtext("Platform") or "").strip()
+                            name = (el.findtext("Name") or "").strip()
+                            if did and plat and name:
+                                ry = _parse_year(el.findtext("ReleaseYear") or el.findtext("ReleaseDate") or "")
+                                genres = ", ".join(g.strip() for g in (el.findtext("Genres") or "").split(";") if g.strip())
+                                cr_raw = (el.findtext("CommunityRating") or "").strip()
+                                rating = None
+                                if cr_raw:
+                                    try:
+                                        rating = round(float(cr_raw) * 20.0, 1)
+                                    except ValueError:
+                                        rating = None
+                                games_batch.append((
+                                    int(did),
+                                    plat,
+                                    name,
+                                    _norm_title(name),
+                                    (el.findtext("Overview") or "").strip(),
+                                    genres,
+                                    ry,
+                                    (el.findtext("Developer") or "").strip(),
+                                    (el.findtext("Publisher") or "").strip(),
+                                    (el.findtext("MaxPlayers") or "").strip(),
+                                    rating,
+                                ))
+                                if len(games_batch) >= 5000:
+                                    conn.executemany(
+                                        "INSERT OR REPLACE INTO games VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                        games_batch,
+                                    )
+                                    games_batch.clear()
+                            el.clear()
+                        elif el.tag == "GameAlternateName":
+                            did = el.findtext("DatabaseID")
+                            aname = (el.findtext("AlternateName") or "").strip()
+                            if did and aname:
+                                anorm = _norm_title(aname)
+                                if anorm:
+                                    alts_batch.append((int(did), anorm, aname))
+                                    if len(alts_batch) >= 5000:
+                                        conn.executemany("INSERT INTO alt_names VALUES (?,?,?)", alts_batch)
+                                        alts_batch.clear()
+                            el.clear()
+                if games_batch:
+                    conn.executemany("INSERT OR REPLACE INTO games VALUES (?,?,?,?,?,?,?,?,?,?,?)", games_batch)
+                if alts_batch:
+                    conn.executemany("INSERT INTO alt_names VALUES (?,?,?)", alts_batch)
+                conn.execute("CREATE INDEX idx_lb_plat_norm ON games(LOWER(platform), norm)")
+                conn.execute("CREATE INDEX idx_lb_plat ON games(LOWER(platform))")
+                conn.execute("CREATE INDEX idx_lb_alt_norm ON alt_names(norm)")
+                conn.commit()
+                conn.close()
+                os.replace(db_tmp, db_path)
+                LaunchBoxScraper._plat_rows_cache.clear()
+                return db_path
+            except Exception:
+                return db_path if os.path.isfile(db_path) else ""
+            finally:
+                for p in (zip_tmp, db_tmp):
+                    try:
+                        if os.path.exists(p):
+                            os.remove(p)
+                    except OSError:
+                        pass
+
+    def _search_xml_db(self, clean: str, platform_name: str) -> Optional[ScrapeResult]:
+        db_path = self._ensure_xml_db()
+        if not db_path:
+            return None
+        aliases = tuple(self._lb_platform_aliases(platform_name))
+        if not aliases:
+            return None
+        conn = getattr(LaunchBoxScraper._xml_local, "conn", None)
+        conn_path = getattr(LaunchBoxScraper._xml_local, "path", "")
+        if conn is None or conn_path != db_path:
+            conn = sqlite3.connect(db_path, check_same_thread=False)
+            LaunchBoxScraper._xml_local.conn = conn
+            LaunchBoxScraper._xml_local.path = db_path
+
+        ph = ",".join("?" for _ in aliases)
+        cands = [_norm_title(c) for c in _build_title_candidates(clean) if _norm_title(c)]
+        row = None
+        for nc in cands:
+            row = conn.execute(
+                f"SELECT name, overview, genres, release_year, developer, publisher, players, rating "
+                f"FROM games WHERE LOWER(platform) IN ({ph}) AND norm = ? LIMIT 1",
+                (*aliases, nc),
+            ).fetchone()
+            if row is not None:
+                break
+            row = conn.execute(
+                f"SELECT g.name, g.overview, g.genres, g.release_year, g.developer, g.publisher, g.players, g.rating "
+                f"FROM alt_names a JOIN games g ON g.id = a.game_id "
+                f"WHERE LOWER(g.platform) IN ({ph}) AND a.norm = ? LIMIT 1",
+                (*aliases, nc),
+            ).fetchone()
+            if row is not None:
+                break
+
+        if row is None:
+            plat_rows = LaunchBoxScraper._plat_rows_cache.get(aliases)
+            if plat_rows is None:
+                plat_rows = conn.execute(
+                    f"SELECT name, overview, genres, release_year, developer, publisher, players, rating "
+                    f"FROM games WHERE LOWER(platform) IN ({ph})",
+                    aliases,
+                ).fetchall()
+                LaunchBoxScraper._plat_rows_cache[aliases] = plat_rows
+            q_inst = LibretroScraper._installment_numbers(_norm_title(clean))
+            best = _best_title_match(
+                clean,
+                [r for r in plat_rows if not q_inst or LibretroScraper._installment_numbers(_norm_title(r[0])) == q_inst],
+                lambda r: r[0],
+                min_ratio=0.84,
+            )
+            if best is not None:
+                row = best
+
+        if row is None:
+            return None
+        name, overview, genres, ry, dev, pub, players, rating = row
+        return ScrapeResult(
+            source=self.name,
+            title=name or "",
+            description=overview or "",
+            genre=genres or "",
+            release_year=ry,
+            developer=dev or "",
+            publisher=pub or "",
+            players=players or "",
+            rating=rating,
+        )
 
     @staticmethod
     def _lb_platform_aliases(platform_name: str) -> list[str]:
@@ -1374,7 +1573,23 @@ class LaunchBoxScraper(BaseScraper):
         aliases = {
             "nintendo entertainment system (nes)": ["nintendo entertainment system"],
             "super nintendo (snes)": ["super nintendo entertainment system", "super nintendo"],
+            "nintendo 64": ["nintendo 64"],
+            "nintendo ds": ["nintendo ds"],
+            "nintendo 3ds": ["nintendo 3ds"],
+            "nintendo gamecube": ["nintendo gamecube"],
+            "nintendo switch": ["nintendo switch"],
+            "nintendo wii": ["nintendo wii"],
+            "nintendo wii u": ["nintendo wii u"],
+            "game boy": ["nintendo game boy"],
+            "game boy color": ["nintendo game boy color"],
+            "game boy advance": ["nintendo game boy advance"],
+            "sega master system": ["sega master system"],
             "sega mega drive": ["sega genesis", "sega mega drive"],
+            "sega game gear": ["sega game gear"],
+            "sega saturn": ["sega saturn"],
+            "sega dreamcast": ["sega dreamcast"],
+            "sega cd": ["sega cd"],
+            "sega 32x": ["sega 32x"],
             "arcade (mame)": ["arcade"],
             "dos": ["ms-dos", "dos"],
             "nec pc engine": ["nec turbografx-16", "pc engine"],
@@ -1394,6 +1609,9 @@ class LaunchBoxScraper(BaseScraper):
         clean = clean_title(title)
         if not clean:
             return None
+        xml_res = self._search_xml_db(clean, platform_name)
+        if xml_res is not None:
+            return xml_res
         headers = {"User-Agent": self._WEB_UA}
 
         def _lb_get(url: str):
@@ -1830,10 +2048,18 @@ class WikidataScraper(BaseScraper):
                     if val:
                         ref_labels[rid] = val
 
+        clean_wd_desc = loc_desc.strip()
+        if len(clean_wd_desc) < 60 or re.match(
+            r"^(?:\d{4}\s+)?(?:[a-z]+\s+){0,2}(?:video|arcade|computer)\s+game\b",
+            clean_wd_desc,
+            re.IGNORECASE,
+        ):
+            clean_wd_desc = ""
+
         return ScrapeResult(
             source=self.name,
             title=loc_title or clean,
-            description=loc_desc,
+            description=clean_wd_desc,
             genre=", ".join(ref_labels[i] for i in gen_ids if i in ref_labels),
             release_year=year,
             developer=", ".join(ref_labels[i] for i in dev_ids if i in ref_labels),
@@ -2461,6 +2687,8 @@ class ScraperManager:
         ls._dir_cache = self._shared_dir_cache
         ls._dat_only_keys = self._shared_dat_only_keys
         ls._meta_cache = self._shared_meta_cache
+        lb = LaunchBoxScraper(self.session, lang=lang)
+        lb._cache_dir = os.path.join(self.db.root, "data")
         reg = {
             "thegamesdb": TheGamesDBScraper(keys.get("thegamesdb", ""), self.session, lang=lang),
             "screenscraper": ScreenScraper(
@@ -2475,7 +2703,7 @@ class ScraperManager:
                 self.session,
                 lang=lang,
             ),
-            "launchbox": LaunchBoxScraper(self.session, lang=lang),
+            "launchbox": lb,
             "nintendo": NintendoScraper(self.session, lang=lang),
             "adb": ArcadeDBScraper(self.session, lang=lang),
             "steamgriddb": SteamGridDBScraper(keys.get("steamgriddb", ""), self.session, lang=lang),
@@ -3034,6 +3262,7 @@ class ScraperManager:
                     or not g["release_year"]
                     or not g["developer"]
                     or not g["publisher"]
+                    or not g["players"]
                     or not g["boxart_path"]
                     or not g["screenshot_path"]
                     or _needs_extra(g)
@@ -3057,8 +3286,11 @@ class ScraperManager:
         missing_counts: dict[str, int] = {k: 0 for k, _ in _check_fields}
         missing_items: list[dict[str, object]] = []
 
-        # Pre-riscalda indice Libretro e cache CRC32 una sola volta prima dei worker paralleli
+        # Pre-riscalda indice Libretro, DB locale LaunchBox XML e cache CRC32 una sola volta prima dei worker paralleli
         reg_warm = self._build_registry()
+        lb_warm = reg_warm.get("launchbox")
+        if isinstance(lb_warm, LaunchBoxScraper):
+            lb_warm._ensure_xml_db()
         ls_warm = reg_warm.get("libretro")
         seen_warm_plats: set[str] = set()
         for g in games:
