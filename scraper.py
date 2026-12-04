@@ -2917,6 +2917,19 @@ class ScraperManager:
         total = len(games)
         ok_count = 0
         fail_count = 0
+        _check_fields = (
+            ("boxart", "boxart_path"),
+            ("logo", "logo_path"),
+            ("screenshot", "screenshot_path"),
+            ("description", "description"),
+            ("developer", "developer"),
+            ("publisher", "publisher"),
+            ("release_year", "release_year"),
+            ("genre", "genre"),
+            ("players", "players"),
+        )
+        missing_counts: dict[str, int] = {k: 0 for k, _ in _check_fields}
+        missing_items: list[dict[str, object]] = []
 
         for idx, g in enumerate(games, start=1):
             if should_stop and should_stop():
@@ -2929,7 +2942,24 @@ class ScraperManager:
                 ok_count += 1
             else:
                 fail_count += 1
+            cur_g = self.db.get_game(g["id"]) or g
+            miss_keys = [k for k, col in _check_fields if not cur_g[col]]
+            if miss_keys:
+                for mk in miss_keys:
+                    missing_counts[mk] += 1
+                missing_items.append({
+                    "platform": plat["name"],
+                    "title": cur_g["title"],
+                    "rom_file": cur_g["rom_file"],
+                    "missing": miss_keys,
+                })
             if on_progress:
                 on_progress(idx, total, msg)
 
-        return {"total": total, "updated": ok_count, "missed": fail_count}
+        return {
+            "total": total,
+            "updated": ok_count,
+            "missed": fail_count,
+            "missing_counts": missing_counts,
+            "missing_items": missing_items,
+        }

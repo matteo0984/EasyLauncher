@@ -3881,6 +3881,7 @@ class ScrapeBatchDialog(QDialog):
         self.worker: Optional[BatchScrapeWorker] = None
         self.updated_any = False
         self.continued_in_background = False
+        self._missing_report: Optional[dict] = None
         self.setWindowTitle("Scarica Metadati e Copertine")
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -3963,8 +3964,13 @@ class ScrapeBatchDialog(QDialog):
         self.stop_btn = QPushButton("Interrompi")
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self._stop)
+        self.export_btn = QPushButton(t("scrape_export_missing_btn"))
+        self.export_btn.setEnabled(False)
+        self.export_btn.setVisible(False)
+        self.export_btn.clicked.connect(self._export_missing_report)
         btns.addWidget(self.start_btn)
         btns.addWidget(self.stop_btn)
+        btns.addWidget(self.export_btn)
         btns.addStretch(1)
         lay.addLayout(btns)
 
@@ -4104,6 +4110,9 @@ class ScrapeBatchDialog(QDialog):
 
         # Salva automaticamente eventuali modifiche fatte nella tab Impostazione Metadati prima di avviare
         self.settings_w.save_to_config()
+        self._missing_report = None
+        self.export_btn.setEnabled(False)
+        self.export_btn.setVisible(False)
         self.pbar.setValue(0)
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
@@ -4152,6 +4161,64 @@ class ScrapeBatchDialog(QDialog):
             f"\nCompletato — Analizzati: {stats.get('total', 0)}, "
             f"Aggiornati: {stats.get('updated', 0)}, Non trovati: {stats.get('missed', 0)}"
         )
+        m_counts = stats.get("missing_counts") or {}
+        m_items = stats.get("missing_items") or []
+        if m_items:
+            self._missing_report = {"counts": m_counts, "items": m_items}
+            self.export_btn.setVisible(True)
+            self.export_btn.setEnabled(True)
+            self.log.appendPlainText(f"\n{t('scrape_summary_header')}")
+            for fk in ("boxart", "logo", "screenshot", "description", "developer", "publisher", "release_year", "genre", "players"):
+                cnt = int(m_counts.get(fk, 0) or 0)
+                if cnt > 0:
+                    self.log.appendPlainText(f"  • {t(f'mf_{fk}')}: {cnt}")
+        else:
+            self._missing_report = None
+            self.export_btn.setVisible(False)
+            self.export_btn.setEnabled(False)
+            self.log.appendPlainText(f"\n{t('scrape_summary_all_ok')}")
+
+    def _export_missing_report(self) -> None:
+        if not self._missing_report:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            t("scrape_export_missing_btn"),
+            "missing_metadata_report.txt",
+            "Text files (*.txt);;CSV files (*.csv)",
+        )
+        if not path:
+            return
+        counts = self._missing_report.get("counts") or {}
+        items = self._missing_report.get("items") or []
+        field_order = ("boxart", "logo", "screenshot", "description", "developer", "publisher", "release_year", "genre", "players")
+        if path.lower().endswith(".csv"):
+            import csv
+            with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+                w = csv.writer(fh)
+                w.writerow(["Platform", "Title", "ROM", "Missing"])
+                for it in items:
+                    miss_lbls = ", ".join(t(f"mf_{k}") for k in it.get("missing", []))
+                    w.writerow([it.get("platform", ""), it.get("title", ""), it.get("rom_file", ""), miss_lbls])
+        else:
+            lines = [t("scrape_summary_header"), ""]
+            for fk in field_order:
+                cnt = int(counts.get(fk, 0) or 0)
+                if cnt > 0:
+                    lines.append(f"- {t(f'mf_{fk}')}: {cnt}")
+            lines.extend(["", f"Dettaglio giochi ({len(items)}):", ""])
+            for it in items:
+                miss_lbls = ", ".join(t(f"mf_{k}") for k in it.get("missing", []))
+                lines.append(f"[{it.get('platform', '')}] {it.get('title', '')} ({it.get('rom_file', '')}) -> {miss_lbls}")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines))
+        QMessageBox.information(self, t("scrape_export_missing_btn"), t("scrape_export_saved", path=path))
+
+    def done(self, r: int) -> None:
+        if not self.continued_in_background:
+            self._missing_report = None
+            self.log.clear()
+        super().done(r)
 
 
 class SettingsDialog(QDialog):
