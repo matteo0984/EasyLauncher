@@ -101,22 +101,35 @@ def main() -> int:
         if config.get("start_fullscreen", False):
             QTimer.singleShot(0, win._open_bigscreen)
 
+    _shown_excs: set[str] = set()
+    _in_excepthook = False
+
     def _global_excepthook(exc_type, exc_value, exc_tb) -> None:
-        import traceback
-        msg = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        nonlocal _in_excepthook
+        if _in_excepthook:
+            return
+        _in_excepthook = True
         try:
-            crash_path = os.path.join(root, "data", "crash.log")
-            with open(crash_path, "a", encoding="utf-8") as cf:
-                cf.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n{msg}\n")
-        except OSError:
-            pass
-        try:
-            from PySide6.QtWidgets import QMessageBox
-            if QApplication.instance() is not None:
-                QMessageBox.critical(None, "EasyLauncher - Errore", str(exc_value))
-        except Exception:
-            pass
-        sys.__excepthook__(exc_type, exc_value, exc_tb)
+            import traceback
+            msg = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+            try:
+                crash_path = os.path.join(root, "data", "crash.log")
+                with open(crash_path, "a", encoding="utf-8") as cf:
+                    cf.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n{msg}\n")
+            except OSError:
+                pass
+            key = f"{exc_type.__name__}:{exc_value}"
+            if key not in _shown_excs:
+                _shown_excs.add(key)
+                try:
+                    from PySide6.QtWidgets import QMessageBox
+                    if QApplication.instance() is not None:
+                        QMessageBox.critical(None, "EasyLauncher - Errore", str(exc_value))
+                except Exception:
+                    pass
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+        finally:
+            _in_excepthook = False
 
     sys.excepthook = _global_excepthook
 
