@@ -314,6 +314,15 @@ class GameEditDialog(QDialog):
         self.rating_sp = QDoubleSpinBox()
         self.rating_sp.setRange(0.0, 5.0)
         self.rating_sp.setSingleStep(0.5)
+        self.status_cb = QComboBox()
+        for code, lbl_key in (
+            ("", "status_none"),
+            ("backlog", "status_backlog"),
+            ("playing", "status_playing"),
+            ("completed", "status_completed"),
+            ("dropped", "status_dropped"),
+        ):
+            self.status_cb.addItem(t(lbl_key), code)
         self.fav_chk = QCheckBox("Segna come preferito")
 
         self.desc_ed = QPlainTextEdit()
@@ -327,6 +336,7 @@ class GameEditDialog(QDialog):
         form.addRow("Publisher:", self.pub_ed)
         form.addRow("Giocatori:", self.players_ed)
         form.addRow("Valutazione (0-5):", self.rating_sp)
+        form.addRow(t("lbl_status") + ":", self.status_cb)
         form.addRow("", self.fav_chk)
         form.addRow("Descrizione / Trama:", self.desc_ed)
         tabs.addTab(gen_tab, "Generale")
@@ -531,6 +541,9 @@ class GameEditDialog(QDialog):
         self.pub_ed.setText(g["publisher"])
         self.players_ed.setText(g["players"])
         self.rating_sp.setValue(float(g["rating"] or 0.0))
+        st_val = (g["completion_status"] if "completion_status" in g.keys() else "") or ""
+        st_idx = self.status_cb.findData(st_val)
+        self.status_cb.setCurrentIndex(st_idx if st_idx >= 0 else 0)
         self.fav_chk.setChecked(bool(g["favorite"]))
         self._loading_fields = True
         try:
@@ -720,6 +733,7 @@ class GameEditDialog(QDialog):
             publisher=self.pub_ed.text().strip(),
             players=self.players_ed.text().strip(),
             rating=self.rating_sp.value() if self.rating_sp.value() > 0 else None,
+            completion_status=self.status_cb.currentData() or "",
             favorite=1 if self.fav_chk.isChecked() else 0,
             boxart_path=box_stored,
             logo_path=logo_stored,
