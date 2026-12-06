@@ -101,6 +101,26 @@ def _browse_row(parent: QWidget, initial: str, choose_dir: bool = False,
     return box, edit
 
 
+def _password_row(parent: QWidget, edit: QLineEdit) -> QWidget:
+    """Avvolge un QLineEdit segreto con il pulsante mostra/nascondi (👁)."""
+    edit.setEchoMode(QLineEdit.Password)
+    box = QWidget(parent)
+    lay = QHBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(6)
+    eye_btn = QPushButton("👁", box)
+    eye_btn.setCheckable(True)
+    eye_btn.setFixedHeight(28)
+    eye_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 2px 8px; }")
+    eye_btn.setToolTip("Mostra / Nascondi")
+    eye_btn.toggled.connect(
+        lambda checked: edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+    )
+    lay.addWidget(edit, 1)
+    lay.addWidget(eye_btn)
+    return box
+
+
 def _has_droppable_image(mime) -> bool:
     if mime is None:
         return False

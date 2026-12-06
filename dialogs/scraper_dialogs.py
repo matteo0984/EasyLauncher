@@ -66,6 +66,8 @@ from database import (
 from i18n import get_lang, t
 from scraper import ScraperManager
 
+from .media_helpers import _password_row
+
 
 class SingleScrapeWorker(QThread):
     finished_scrape = Signal(bool, str)
@@ -553,9 +555,8 @@ class MetadataSettingsWidget(QWidget):
         form3.setContentsMargins(0, 0, 0, 0)
         self.igdb_id_ed = QLineEdit(keys.get("igdb_client_id", ""))
         self.igdb_sec_ed = QLineEdit(keys.get("igdb_client_secret", ""))
-        self.igdb_sec_ed.setEchoMode(QLineEdit.Password)
         form3.addRow("Client ID:", self.igdb_id_ed)
-        form3.addRow("Client Secret:", self.igdb_sec_ed)
+        form3.addRow("Client Secret:", _password_row(self, self.igdb_sec_ed))
         lay.addLayout(form3)
 
         igdb_guide_row = QHBoxLayout()
@@ -595,9 +596,8 @@ class MetadataSettingsWidget(QWidget):
         form2.setContentsMargins(0, 0, 0, 0)
         self.ss_user_ed = QLineEdit(keys.get("screenscraper_user", ""))
         self.ss_pass_ed = QLineEdit(keys.get("screenscraper_password", ""))
-        self.ss_pass_ed.setEchoMode(QLineEdit.Password)
         form2.addRow("Utente:", self.ss_user_ed)
-        form2.addRow("Password:", self.ss_pass_ed)
+        form2.addRow("Password:", _password_row(self, self.ss_pass_ed))
         lay.addLayout(form2)
         lay.addWidget(
             make_hint(
@@ -629,8 +629,7 @@ class MetadataSettingsWidget(QWidget):
         form4.setVerticalSpacing(4)
         form4.setContentsMargins(0, 0, 0, 0)
         self.sgdb_key_ed = QLineEdit(keys.get("steamgriddb", ""))
-        self.sgdb_key_ed.setEchoMode(QLineEdit.Password)
-        form4.addRow("API Key:", self.sgdb_key_ed)
+        form4.addRow("API Key:", _password_row(self, self.sgdb_key_ed))
         lay.addLayout(form4)
         lay.addWidget(
             make_hint(

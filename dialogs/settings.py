@@ -66,6 +66,7 @@ from database import (
 from i18n import get_lang, t
 from scraper import ScraperManager
 
+from .media_helpers import _password_row
 from .scraper_dialogs import MetadataSettingsWidget
 
 
@@ -1317,10 +1318,9 @@ class RetroAchievementsDialog(QDialog):
         self.ra_user_ed = QLineEdit(keys.get("ra_username", ""))
         self.ra_user_ed.setPlaceholderText("Es. tuo_username")
         self.ra_key_ed = QLineEdit(keys.get("ra_api_key", ""))
-        self.ra_key_ed.setEchoMode(QLineEdit.Password)
         self.ra_key_ed.setPlaceholderText("Web API Key da retroachievements.org")
         form.addRow("Username:", self.ra_user_ed)
-        form.addRow("Web API Key:", self.ra_key_ed)
+        form.addRow("Web API Key:", _password_row(self, self.ra_key_ed))
         lay.addLayout(form)
 
         hint = QLabel(
