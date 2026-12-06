@@ -2771,7 +2771,13 @@ class BigScreenWindow(QWidget):
         if k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
             self._on_pad_action("a")
             return
-        if k in (Qt.Key_Escape, Qt.Key_Backspace):
+        if k == Qt.Key_Escape:
+            if self.stack.currentIndex() == 0:
+                self.close()
+            else:
+                self._on_pad_action("b")
+            return
+        if k == Qt.Key_Backspace:
             self._on_pad_action("b")
             return
         if k in (Qt.Key_Q, Qt.Key_PageUp):
