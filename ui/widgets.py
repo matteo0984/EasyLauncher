@@ -273,24 +273,40 @@ def make_star_icon(accent_color: str = "#f58a1f", size: int = 96) -> QIcon:
 
 
 def make_white_gamepad_icon(size: int = 24) -> QIcon:
-    """Genera un'icona pad bianca vettoriale nitida a qualsiasi dimensione."""
-    pm = QPixmap(size, size)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    s = size / 20.0
-    p.setBrush(QColor("#ffffff"))
-    p.setPen(Qt.NoPen)
-    p.drawRoundedRect(QRectF(3 * s, 4 * s, 14 * s, 9 * s), 4 * s, 4 * s)
-    p.drawEllipse(QRectF(1 * s, 7 * s, 6 * s, 9 * s))
-    p.drawEllipse(QRectF(13 * s, 7 * s, 6 * s, 9 * s))
-    p.setBrush(QColor("#191e29"))
-    p.drawRect(QRectF(5 * s, 8 * s, 4 * s, 1.6 * s))
-    p.drawRect(QRectF(6.2 * s, 6.8 * s, 1.6 * s, 4 * s))
-    p.drawEllipse(QRectF(12.8 * s, 7.2 * s, 1.8 * s, 1.8 * s))
-    p.drawEllipse(QRectF(14.8 * s, 8.8 * s, 1.8 * s, 1.8 * s))
-    p.end()
-    return QIcon(pm)
+    """Genera un'icona pad bianca vettoriale nitida e HiDPI a qualsiasi dimensione."""
+    icon = QIcon()
+    for scale in (1, 2, 3, 4):
+        px = size * scale
+        pm = QPixmap(px, px)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        s = px / 24.0
+        p.setBrush(QColor("#ffffff"))
+        p.setPen(Qt.NoPen)
+
+        # Corpo e impugnature ergonomiche arrotondate
+        body = QPainterPath()
+        body.addRoundedRect(QRectF(4.2 * s, 5.5 * s, 15.6 * s, 9.2 * s), 4.2 * s, 4.2 * s)
+        left_grip = QPainterPath()
+        left_grip.addEllipse(QRectF(1.6 * s, 8.2 * s, 6.8 * s, 10.2 * s))
+        right_grip = QPainterPath()
+        right_grip.addEllipse(QRectF(15.6 * s, 8.2 * s, 6.8 * s, 10.2 * s))
+        p.drawPath(body.united(left_grip).united(right_grip))
+
+        # D-pad e tasti frontali nitidi
+        p.setBrush(QColor("#191e29"))
+        p.drawRoundedRect(QRectF(5.5 * s, 9.3 * s, 4.6 * s, 1.6 * s), 0.5 * s, 0.5 * s)
+        p.drawRoundedRect(QRectF(7.0 * s, 7.8 * s, 1.6 * s, 4.6 * s), 0.5 * s, 0.5 * s)
+        p.drawEllipse(QRectF(15.2 * s, 7.7 * s, 1.7 * s, 1.7 * s))
+        p.drawEllipse(QRectF(17.1 * s, 9.5 * s, 1.7 * s, 1.7 * s))
+        p.drawEllipse(QRectF(15.2 * s, 11.3 * s, 1.7 * s, 1.7 * s))
+        p.drawEllipse(QRectF(13.3 * s, 9.5 * s, 1.7 * s, 1.7 * s))
+        p.end()
+        pm.setDevicePixelRatio(float(scale))
+        icon.addPixmap(pm)
+    return icon
 
 
 class _GripSplitterHandle(QSplitterHandle):
