@@ -101,13 +101,13 @@ def _make_abxy_icon(active: str, size: int = 24) -> QIcon:
 
 
 def _build_hints_bar(
-    items: list[tuple[Optional[str], str]],
+    items: list[tuple],
     *,
     framed: bool = True,
     font_size: int = 12,
     icon_size: int = 22,
 ) -> QFrame:
-    """Crea una barra di suggerimenti con le icone dei 4 tasti colorate."""
+    """Crea una barra di suggerimenti con le icone dei 4 tasti colorate (opzionalmente cliccabili)."""
     bar = QFrame()
     if framed:
         bar.setStyleSheet(
@@ -120,21 +120,39 @@ def _build_hints_bar(
     lay.setContentsMargins(14 if framed else 4, 6 if framed else 2, 14 if framed else 4, 6 if framed else 2)
     lay.setSpacing(8)
     lay.addStretch(1)
-    for idx, (btn_key, text) in enumerate(items):
+    for idx, entry in enumerate(items):
+        btn_key = entry[0]
+        text = entry[1]
+        cb = entry[2] if len(entry) > 2 else None
         if idx > 0:
             sep = QLabel("•")
             sep.setStyleSheet(f"color: #64748b; font-size: {font_size}px; border: none; background: transparent;")
             lay.addWidget(sep)
-        if btn_key:
-            ic_lbl = QLabel()
-            ic_lbl.setPixmap(_make_abxy_icon(btn_key, icon_size).pixmap(icon_size, icon_size))
-            ic_lbl.setStyleSheet("border: none; background: transparent;")
-            lay.addWidget(ic_lbl)
-        txt_lbl = QLabel(text)
-        txt_lbl.setStyleSheet(
-            f"color: #cbd5e1; font-size: {font_size}px; font-weight: 600; border: none; background: transparent;"
-        )
-        lay.addWidget(txt_lbl)
+        if cb is not None:
+            hb = QPushButton(text)
+            hb.setFocusPolicy(Qt.NoFocus)
+            hb.setCursor(Qt.PointingHandCursor)
+            if btn_key:
+                hb.setIcon(_make_abxy_icon(btn_key, icon_size))
+                hb.setIconSize(QSize(icon_size, icon_size))
+            hb.setStyleSheet(
+                f"QPushButton {{ color: #cbd5e1; font-size: {font_size}px; font-weight: 600; "
+                "border: none; background: transparent; padding: 3px 8px; border-radius: 6px; }} "
+                "QPushButton:hover { background-color: rgba(255, 255, 255, 24); color: #ffffff; }"
+            )
+            hb.clicked.connect(cb)
+            lay.addWidget(hb)
+        else:
+            if btn_key:
+                ic_lbl = QLabel()
+                ic_lbl.setPixmap(_make_abxy_icon(btn_key, icon_size).pixmap(icon_size, icon_size))
+                ic_lbl.setStyleSheet("border: none; background: transparent;")
+                lay.addWidget(ic_lbl)
+            txt_lbl = QLabel(text)
+            txt_lbl.setStyleSheet(
+                f"color: #cbd5e1; font-size: {font_size}px; font-weight: 600; border: none; background: transparent;"
+            )
+            lay.addWidget(txt_lbl)
     lay.addStretch(1)
     return bar
 
@@ -1603,7 +1621,6 @@ class BigScreenWindow(QWidget):
         for s_key, s_cap in (
             ("plays", t("lbl_plays")),
             ("play_time", t("lbl_playtime")),
-            ("ra", t("ra_title")),
         ):
             s_box = QFrame()
             s_box.setStyleSheet(
@@ -1621,9 +1638,54 @@ class BigScreenWindow(QWidget):
             sl.addWidget(sk)
             sl.addStretch(1)
             sl.addWidget(sv)
-            stats_row.addWidget(s_box, 1 if s_key != "ra" else 2)
+            stats_row.addWidget(s_box, 1)
             self._detail_meta_vals[s_key] = sv
         mc_lay.addLayout(stats_row)
+
+        ra_box = QFrame()
+        ra_box.setStyleSheet(
+            "QFrame { background-color: rgba(16, 20, 30, 160); "
+            "border: 1px solid rgba(255, 255, 255, 18); border-radius: 8px; }"
+        )
+        ra_lay = QHBoxLayout(ra_box)
+        ra_lay.setContentsMargins(10, 5, 10, 5)
+        ra_lay.setSpacing(8)
+        ra_sk = QLabel(t("ra_title"))
+        ra_sk.setStyleSheet("font-size: 12px; font-weight: 600; color: #9aa4b8; border: none; background: transparent;")
+        ra_sv = QLabel("—")
+        ra_sv.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        ra_sv.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {self._accent}; border: none; background: transparent;")
+        self._detail_meta_vals["ra"] = ra_sv
+
+        pill_btn_ss = (
+            "QPushButton { background-color: #181d2a; color: #eef1f7; "
+            "border: 1px solid #475569; border-radius: 7px; "
+            "padding: 3px 11px; font-size: 12px; font-weight: bold; outline: none; } "
+            f"QPushButton:hover:enabled {{ border: 1px solid {self._accent}; color: #ffffff; }} "
+            'QPushButton[navActive="true"]:enabled { border: 2px solid #ffffff; } '
+            "QPushButton:disabled { background-color: rgba(24, 29, 42, 80); color: rgba(154, 164, 184, 90); "
+            "border: 1px solid rgba(255, 255, 255, 18); }"
+        )
+        self.detail_ra_sync_btn = QPushButton(t("ra_sync"))
+        self.detail_ra_sync_btn.setFocusPolicy(Qt.NoFocus)
+        self.detail_ra_sync_btn.setCursor(Qt.PointingHandCursor)
+        self.detail_ra_sync_btn.setFixedHeight(26)
+        self.detail_ra_sync_btn.setStyleSheet(pill_btn_ss)
+        self.detail_ra_sync_btn.clicked.connect(self._sync_detail_ra)
+
+        self.detail_ra_view_btn = QPushButton(t("ra_view"))
+        self.detail_ra_view_btn.setFocusPolicy(Qt.NoFocus)
+        self.detail_ra_view_btn.setFixedHeight(26)
+        self.detail_ra_view_btn.setStyleSheet(pill_btn_ss)
+        self.detail_ra_view_btn.setEnabled(False)
+        self.detail_ra_view_btn.clicked.connect(self._view_detail_ra)
+
+        ra_lay.addWidget(ra_sk)
+        ra_lay.addStretch(1)
+        ra_lay.addWidget(ra_sv)
+        ra_lay.addWidget(self.detail_ra_sync_btn)
+        ra_lay.addWidget(self.detail_ra_view_btn)
+        mc_lay.addWidget(ra_box)
         dl_lay.addWidget(meta_card)
 
         desc_hdr_row = QHBoxLayout()
@@ -1634,15 +1696,7 @@ class BigScreenWindow(QWidget):
         self.detail_translate_btn = QPushButton(t("btn_translate"))
         self.detail_translate_btn.setFocusPolicy(Qt.NoFocus)
         self.detail_translate_btn.setFixedHeight(28)
-        self.detail_translate_btn.setStyleSheet(
-            "QPushButton { background-color: rgba(24, 29, 42, 210); color: #eef1f7; "
-            "border: 1.5px solid rgba(255, 255, 255, 38); border-radius: 8px; "
-            "padding: 2px 12px; font-size: 12px; font-weight: bold; } "
-            f"QPushButton:hover:enabled {{ border-color: {self._accent}; }} "
-            'QPushButton[navActive="true"]:enabled { border: 2px solid #ffffff; } '
-            "QPushButton:disabled { background-color: rgba(24, 29, 42, 80); color: rgba(154, 164, 184, 90); "
-            "border: 1px solid rgba(255, 255, 255, 16); }"
-        )
+        self.detail_translate_btn.setStyleSheet(pill_btn_ss)
         self.detail_translate_btn.setEnabled(False)
         self.detail_translate_btn.clicked.connect(self._toggle_or_translate_desc)
         desc_hdr_row.addWidget(desc_hdr)
@@ -1674,54 +1728,6 @@ class BigScreenWindow(QWidget):
         )
         self.detail_play_btn.clicked.connect(self._launch_current_game)
         dl_lay.addWidget(self.detail_play_btn)
-
-        det_btn_row = QHBoxLayout()
-        det_btn_row.setSpacing(10)
-        sec_btn_ss = (
-            "QPushButton { background-color: rgba(24, 29, 42, 210); color: #eef1f7; "
-            "border: 1.5px solid rgba(255, 255, 255, 38); border-radius: 10px; font-size: 14px; font-weight: bold; } "
-            f"QPushButton:hover:enabled {{ border-color: {self._accent}; }} "
-            'QPushButton[navActive="true"]:enabled { border: 2.5px solid #ffffff; } '
-            "QPushButton:disabled { background-color: rgba(24, 29, 42, 80); color: rgba(154, 164, 184, 90); "
-            "border: 1px solid rgba(255, 255, 255, 16); }"
-        )
-        self.detail_fav_btn = QPushButton(t("btn_fav"))
-        self.detail_fav_btn.setIcon(_make_abxy_icon("x", 22))
-        self.detail_fav_btn.setIconSize(QSize(22, 22))
-        self.detail_fav_btn.setFocusPolicy(Qt.NoFocus)
-        self.detail_fav_btn.setCursor(Qt.PointingHandCursor)
-        self.detail_fav_btn.setMinimumHeight(42)
-        self.detail_fav_btn.setStyleSheet(sec_btn_ss)
-        self.detail_fav_btn.clicked.connect(self._toggle_current_favorite)
-        self.detail_back_btn = QPushButton(t("bs_btn_back"))
-        self.detail_back_btn.setIcon(_make_abxy_icon("b", 22))
-        self.detail_back_btn.setIconSize(QSize(22, 22))
-        self.detail_back_btn.setFocusPolicy(Qt.NoFocus)
-        self.detail_back_btn.setCursor(Qt.PointingHandCursor)
-        self.detail_back_btn.setMinimumHeight(42)
-        self.detail_back_btn.setStyleSheet(sec_btn_ss)
-        self.detail_back_btn.clicked.connect(self._back_from_detail)
-        det_btn_row.addWidget(self.detail_fav_btn, 1)
-        det_btn_row.addWidget(self.detail_back_btn, 1)
-        dl_lay.addLayout(det_btn_row)
-
-        det_ra_row = QHBoxLayout()
-        det_ra_row.setSpacing(10)
-        self.detail_ra_sync_btn = QPushButton(t("ra_sync"))
-        self.detail_ra_sync_btn.setFocusPolicy(Qt.NoFocus)
-        self.detail_ra_sync_btn.setCursor(Qt.PointingHandCursor)
-        self.detail_ra_sync_btn.setMinimumHeight(38)
-        self.detail_ra_sync_btn.setStyleSheet(sec_btn_ss)
-        self.detail_ra_sync_btn.clicked.connect(self._sync_detail_ra)
-        self.detail_ra_view_btn = QPushButton(t("ra_view"))
-        self.detail_ra_view_btn.setFocusPolicy(Qt.NoFocus)
-        self.detail_ra_view_btn.setMinimumHeight(38)
-        self.detail_ra_view_btn.setStyleSheet(sec_btn_ss)
-        self.detail_ra_view_btn.setEnabled(False)
-        self.detail_ra_view_btn.clicked.connect(self._view_detail_ra)
-        det_ra_row.addWidget(self.detail_ra_sync_btn, 1)
-        det_ra_row.addWidget(self.detail_ra_view_btn, 1)
-        dl_lay.addLayout(det_ra_row)
 
         det_lay.addWidget(det_left, 54)
 
@@ -1792,13 +1798,13 @@ class BigScreenWindow(QWidget):
 
         root.addWidget(self.stack, 1)
 
-        # Barra legende comandi Pad / Tastiera in basso (distinta tra schermata principale e sezioni)
+        # Barra legende comandi Pad / Tastiera / Mouse in basso (distinta tra schermata principale e sezioni)
         self.hints_main_lbl = _build_hints_bar(
             [
-                (None, t("bs_hint_move")),
-                ("a", t("bs_hint_select_play")),
-                ("b", t("bs_hint_hold_exit")),
-                ("y", t("bs_hint_search")),
+                (None, t("bs_hint_move"), None),
+                ("a", t("bs_hint_select_play"), lambda: self._on_pad_action("a")),
+                ("b", t("bs_hint_hold_exit"), self.close),
+                ("y", t("bs_hint_search"), lambda: self._on_pad_action("y")),
             ],
             framed=True,
             font_size=15,
@@ -1806,12 +1812,12 @@ class BigScreenWindow(QWidget):
         )
         self.hints_lbl = _build_hints_bar(
             [
-                (None, t("bs_hint_move")),
-                ("a", t("bs_hint_select_play")),
-                ("b", t("bs_hint_back_exit")),
-                ("y", t("bs_hint_search")),
-                ("x", t("bs_hint_fav")),
-                (None, "LB/RB Zoom"),
+                (None, t("bs_hint_move"), None),
+                ("a", t("bs_hint_select_play"), lambda: self._on_pad_action("a")),
+                ("b", t("bs_hint_back_exit"), lambda: self._on_pad_action("b")),
+                ("y", t("bs_hint_search"), lambda: self._on_pad_action("y")),
+                ("x", t("bs_hint_fav"), lambda: self._on_pad_action("x")),
+                (None, "LB/RB Zoom", None),
             ],
             framed=True,
             font_size=15,
@@ -2241,7 +2247,6 @@ class BigScreenWindow(QWidget):
         self.detail_ra_view_btn.setCursor(Qt.PointingHandCursor if ra_tot > 0 else Qt.ArrowCursor)
         self.detail_desc_lbl.setText(desc or t("no_desc"))
         self.detail_desc_scroll.verticalScrollBar().setValue(0)
-        self.detail_fav_btn.setText(t("btn_fav_remove") if g["favorite"] else t("btn_fav"))
         self._set_detail_nav_btn(self.detail_play_btn)
 
         # Logo in alto a destra (logo_path, fallback boxart_path)
@@ -2278,24 +2283,21 @@ class BigScreenWindow(QWidget):
 
     def _detail_nav_rows(self) -> list[list[QPushButton]]:
         rows: list[list[QPushButton]] = []
-        if self.detail_translate_btn.isEnabled():
-            rows.append([self.detail_translate_btn])
-        rows.append([self.detail_play_btn])
-        rows.append([self.detail_fav_btn, self.detail_back_btn])
         ra_row = [b for b in (self.detail_ra_sync_btn, self.detail_ra_view_btn) if b.isEnabled()]
         if ra_row:
             rows.append(ra_row)
+        if self.detail_translate_btn.isEnabled():
+            rows.append([self.detail_translate_btn])
+        rows.append([self.detail_play_btn])
         return rows
 
     def _set_detail_nav_btn(self, btn: Optional[QPushButton]) -> None:
         self._detail_nav_btn = btn
         all_btns = (
-            self.detail_translate_btn,
-            self.detail_play_btn,
-            self.detail_fav_btn,
-            self.detail_back_btn,
             self.detail_ra_sync_btn,
             self.detail_ra_view_btn,
+            self.detail_translate_btn,
+            self.detail_play_btn,
         )
         for b in all_btns:
             b.setProperty("navActive", b is btn)
