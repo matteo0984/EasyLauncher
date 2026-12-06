@@ -1092,8 +1092,8 @@ class _UnifiedTitleBar(QFrame):
         self.setFixedHeight(50)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 0, 0, 0)
-        lay.setSpacing(8)
+        lay.setContentsMargins(8, 0, 0, 0)
+        lay.setSpacing(4)
 
         self.icon_lbl = QLabel()
         self.icon_lbl.setFixedSize(32, 32)
@@ -1108,14 +1108,15 @@ class _UnifiedTitleBar(QFrame):
         lay.addWidget(self.icon_lbl, 0, Qt.AlignVCenter)
 
         self.menu_bar = QMenuBar(self)
+        self.menu_bar.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
         self.menu_bar.setStyleSheet(
             "QMenuBar { background: transparent; border: none; border-bottom: none; padding: 0px; }"
         )
         lay.addWidget(self.menu_bar, 0, Qt.AlignVCenter)
 
         self._tools_slot = QHBoxLayout()
-        self._tools_slot.setContentsMargins(6, 0, 0, 0)
-        self._tools_slot.setSpacing(6)
+        self._tools_slot.setContentsMargins(4, 0, 0, 0)
+        self._tools_slot.setSpacing(4)
         lay.addLayout(self._tools_slot)
 
         self._drag_spacer = QWidget(self)
@@ -1125,7 +1126,7 @@ class _UnifiedTitleBar(QFrame):
 
         self._zoom_slot = QHBoxLayout()
         self._zoom_slot.setContentsMargins(0, 0, 0, 0)
-        self._zoom_slot.setSpacing(6)
+        self._zoom_slot.setSpacing(4)
         lay.addLayout(self._zoom_slot)
 
         self._right_spacer = QWidget(self)
@@ -1138,7 +1139,7 @@ class _UnifiedTitleBar(QFrame):
         self.max_btn = QPushButton("□")
         self.close_btn = QPushButton("✕")
         for btn in (self.min_btn, self.max_btn, self.close_btn):
-            btn.setFixedSize(44, 50)
+            btn.setFixedSize(38, 50)
             btn.setFocusPolicy(Qt.NoFocus)
             lay.addWidget(btn)
 
