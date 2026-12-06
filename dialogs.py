@@ -2522,7 +2522,7 @@ class _BannerPositionPreview(QLabel):
         self._placeholder = placeholder
         self._orig_pixmap: Optional[QPixmap] = None
         self.offset_x: float = 0.5
-        self.offset_y: float = 0.5
+        self.offset_y: float = 0.0
         self._dragging: bool = False
         self._last_pos = None
         self.setAlignment(Qt.AlignCenter)
@@ -3068,7 +3068,7 @@ class GameEditDialog(QDialog):
             self.box_ed.setText(box_resolved)
             if hasattr(self, "logo_prev"):
                 ox = float(g["logo_offset_x"]) if ("logo_offset_x" in g.keys() and g["logo_offset_x"] is not None) else 0.5
-                oy = float(g["logo_offset_y"]) if ("logo_offset_y" in g.keys() and g["logo_offset_y"] is not None) else 0.5
+                oy = float(g["logo_offset_y"]) if ("logo_offset_y" in g.keys() and g["logo_offset_y"] is not None) else 0.0
                 self.logo_prev.setOffsets(ox, oy)
             self.logo_ed.setText(logo_resolved or box_resolved)
             self.shot_ed.setText(self.db.resolve(g["screenshot_path"]) if g["screenshot_path"] else "")
@@ -3241,7 +3241,7 @@ class GameEditDialog(QDialog):
             boxart_path=box_stored,
             logo_path=logo_stored,
             logo_offset_x=self.logo_prev.offset_x if (logo_stored and hasattr(self, "logo_prev")) else 0.5,
-            logo_offset_y=self.logo_prev.offset_y if (logo_stored and hasattr(self, "logo_prev")) else 0.5,
+            logo_offset_y=self.logo_prev.offset_y if (logo_stored and hasattr(self, "logo_prev")) else 0.0,
             screenshot_path=shot_stored,
             extra_screenshots=json.dumps(extra_stored),
             description=self.desc_ed.toPlainText().strip(),

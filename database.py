@@ -252,7 +252,7 @@ class Config:
 # Database SQLite
 # --------------------------------------------------------------------------
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _SCHEMA_V1 = """
 CREATE TABLE emulators (
@@ -304,7 +304,7 @@ CREATE TABLE games (
     extra_screenshots TEXT NOT NULL DEFAULT '[]',
     logo_path       TEXT NOT NULL DEFAULT '',
     logo_offset_x   REAL NOT NULL DEFAULT 0.5,
-    logo_offset_y   REAL NOT NULL DEFAULT 0.5,
+    logo_offset_y   REAL NOT NULL DEFAULT 0.0,
     video_path      TEXT NOT NULL DEFAULT '',
     favorite        INTEGER NOT NULL DEFAULT 0,
     play_count      INTEGER NOT NULL DEFAULT 0,
@@ -471,6 +471,13 @@ class Database:
                 except sqlite3.OperationalError:
                     pass
                 conn.execute("PRAGMA user_version = 9")
+        if version < 10:
+            with conn:
+                try:
+                    conn.execute("UPDATE games SET logo_offset_y = 0.0 WHERE ABS(logo_offset_y - 0.5) < 1e-6")
+                except sqlite3.OperationalError:
+                    pass
+                conn.execute("PRAGMA user_version = 10")
 
     # ----- percorsi -----
     def store(self, path: str) -> str:

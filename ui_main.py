@@ -2386,7 +2386,7 @@ class MainWindow(QMainWindow):
 
         self.preview_splitter = _GripSplitter(Qt.Vertical)
         self.banner_lbl = QLabel("")
-        self.banner_lbl.setAlignment(Qt.AlignCenter)
+        self.banner_lbl.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
         self.banner_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.banner_lbl.setMinimumHeight(60)
         self.banner_lbl.setVisible(False)
@@ -3282,9 +3282,9 @@ class MainWindow(QMainWindow):
         except (TypeError, ValueError):
             ox = 0.5
         try:
-            oy = float(g["logo_offset_y"]) if ("logo_offset_y" in g.keys() and g["logo_offset_y"] is not None) else 0.5
+            oy = float(g["logo_offset_y"]) if ("logo_offset_y" in g.keys() and g["logo_offset_y"] is not None) else 0.0
         except (TypeError, ValueError):
-            oy = 0.5
+            oy = 0.0
         self._banner_offset = (max(0.0, min(1.0, ox)), max(0.0, min(1.0, oy)))
         shots: list[QPixmap] = []
         main_shot = _load_pix_path(g["screenshot_path"])
@@ -3558,7 +3558,7 @@ class MainWindow(QMainWindow):
         mode = Qt.FastTransformation if (src_w <= 320 and src_h <= 240 and target.width() > src_w) else Qt.SmoothTransformation
         scaled = src.scaledToWidth(target.width(), mode)
         if scaled.height() > target.height():
-            oy = getattr(self, "_banner_offset", (0.5, 0.5))[1]
+            oy = getattr(self, "_banner_offset", (0.5, 0.0))[1]
             crop_y = max(0, int(round((scaled.height() - target.height()) * oy)))
             out = scaled.copy(0, crop_y, target.width(), target.height())
         else:
