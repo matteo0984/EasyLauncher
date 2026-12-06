@@ -72,6 +72,7 @@ from dialogs import (
     LayoutLockDialog,
     PlatformDialog,
     PlatformManagerDialog,
+    RetroAchievementsDialog,
     ScrapeBatchDialog,
 )
 from i18n import LANGUAGES, get_lang, set_lang, t
@@ -286,9 +287,11 @@ class MainWindow(QMainWindow):
         self.act_emus.triggered.connect(self._open_emulators)
         self.act_scrape = QAction(t("act_scrape"), self)
         self.act_scrape.triggered.connect(self._open_batch_scrape)
+        self.act_trophies = QAction(t("act_trophies"), self)
+        self.act_trophies.triggered.connect(self._open_retroachievements)
         self.act_backup = QAction(t("act_backup"), self)
         self.act_backup.triggered.connect(self._open_backup_restore)
-        self.tools_m.addActions([self.act_plats, self.act_emus, self.act_scrape])
+        self.tools_m.addActions([self.act_plats, self.act_emus, self.act_scrape, self.act_trophies])
         self.tools_m.addSeparator()
         self.tools_m.addAction(self.act_backup)
 
@@ -352,6 +355,7 @@ class MainWindow(QMainWindow):
         self.act_plats.setText(t("act_plats"))
         self.act_emus.setText(t("act_emus"))
         self.act_scrape.setText(t("act_scrape"))
+        self.act_trophies.setText(t("act_trophies"))
         self.act_backup.setText(t("act_backup"))
 
         self.iface_m.setTitle(t("menu_interface"))
@@ -2555,6 +2559,11 @@ class MainWindow(QMainWindow):
 
     def _open_emulators(self) -> None:
         EmulatorManagerDialog(self, self.db).exec()
+
+    def _open_retroachievements(self) -> None:
+        self.config.load()
+        dlg = RetroAchievementsDialog(self, self.db, self.config)
+        dlg.exec()
 
     def _open_backup_restore(self) -> None:
         dlg = BackupRestoreDialog(self, self.db, self.config)
