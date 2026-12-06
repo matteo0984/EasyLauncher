@@ -1423,26 +1423,6 @@ class BigScreenWindow(QWidget):
         self.clock_lbl = QLabel("")
         self.clock_lbl.setStyleSheet("font-size: 18px; font-weight: bold; color: #eef1f7; background: transparent;")
         top.addWidget(self.clock_lbl)
-
-        self.search_btn = QPushButton(t("bs_btn_search"))
-        self.search_btn.setFixedHeight(42)
-        self.search_btn.setIcon(_make_abxy_icon("y", 24))
-        self.search_btn.setIconSize(QSize(24, 24))
-        self.search_btn.setFocusPolicy(Qt.NoFocus)
-        self.search_btn.setCursor(Qt.PointingHandCursor)
-        self.search_btn.setStyleSheet(top_btn_css)
-        self.search_btn.clicked.connect(self._open_search_keyboard)
-        top.addWidget(self.search_btn)
-
-        self.exit_btn = QPushButton(t("bs_btn_exit"))
-        self.exit_btn.setFixedHeight(42)
-        self.exit_btn.setIcon(_make_abxy_icon("b", 24))
-        self.exit_btn.setIconSize(QSize(24, 24))
-        self.exit_btn.setFocusPolicy(Qt.NoFocus)
-        self.exit_btn.setCursor(Qt.PointingHandCursor)
-        self.exit_btn.setStyleSheet(top_btn_css)
-        self.exit_btn.clicked.connect(self.close)
-        top.addWidget(self.exit_btn)
         root.addLayout(top)
 
         # Area centrale a 2 pagine: Piattaforme (0) / Giochi (1)
@@ -1684,9 +1664,19 @@ class BigScreenWindow(QWidget):
         self.stack.addWidget(detail_page)
 
         root.addWidget(self.stack, 1)
-        self.stack.currentChanged.connect(lambda idx: self.zoom_pill.setVisible(idx == 1))
 
-        # Barra legende comandi Pad / Tastiera in basso
+        # Barra legende comandi Pad / Tastiera in basso (distinta tra schermata principale e sezioni)
+        self.hints_main_lbl = _build_hints_bar(
+            [
+                (None, t("bs_hint_move")),
+                ("a", t("bs_hint_select_play")),
+                ("b", t("bs_hint_hold_exit")),
+                ("y", t("bs_hint_search")),
+            ],
+            framed=True,
+            font_size=15,
+            icon_size=28,
+        )
         self.hints_lbl = _build_hints_bar(
             [
                 (None, t("bs_hint_move")),
@@ -1700,7 +1690,16 @@ class BigScreenWindow(QWidget):
             font_size=15,
             icon_size=28,
         )
+        self.hints_lbl.setVisible(False)
+        root.addWidget(self.hints_main_lbl)
         root.addWidget(self.hints_lbl)
+
+        def _on_stack_page_changed(idx: int) -> None:
+            self.zoom_pill.setVisible(idx == 1)
+            self.hints_main_lbl.setVisible(idx == 0)
+            self.hints_lbl.setVisible(idx != 0)
+
+        self.stack.currentChanged.connect(_on_stack_page_changed)
 
     def _load_platforms(self) -> None:
         self._platforms.clear()
@@ -1744,7 +1743,6 @@ class BigScreenWindow(QWidget):
         self.plat_logo_lbl.setVisible(False)
         self.header_lbl.setVisible(False)
         self.sub_lbl.setVisible(False)
-        self.search_btn.setVisible(False)
         self.stack.setCurrentIndex(0)
         self.plat_list.setFocus()
 
@@ -1904,7 +1902,6 @@ class BigScreenWindow(QWidget):
         else:
             self.sub_lbl.setText(f"({n_games} giochi){q_note}")
         self.sub_lbl.setVisible(True)
-        self.search_btn.setVisible(True)
         self.stack.setCurrentIndex(1)
         self._fit_grid_columns()
         QTimer.singleShot(0, self._fit_grid_columns)
@@ -1930,7 +1927,6 @@ class BigScreenWindow(QWidget):
         self.plat_logo_lbl.setVisible(False)
         self.header_lbl.setVisible(False)
         self.sub_lbl.setVisible(False)
-        self.search_btn.setVisible(False)
         self.stack.setCurrentIndex(0)
         self.plat_list.setFocus()
         self._set_dynamic_bg("")
@@ -2310,13 +2306,13 @@ class BigScreenWindow(QWidget):
 
     def _on_b_hold_changed(self, secs: float) -> None:
         if self.stack.currentIndex() != 0 or secs <= 0.0:
-            self.exit_btn.setText("Esci (Esc / Tieni 3s)")
+            self.pad_lbl.setText("Controller connesso" if getattr(self, "_pad_connected", False) else "Tastiera / Pad pronto")
             return
         if secs >= 3.0:
             self.close()
             return
         rem = max(0.1, 3.0 - secs)
-        self.exit_btn.setText(f"Uscita tra {rem:.1f}s...")
+        self.pad_lbl.setText(f"Uscita tra {rem:.1f}s...")
 
     def _on_pad_action(self, act: str) -> None:
         if act in ("start", "back"):
