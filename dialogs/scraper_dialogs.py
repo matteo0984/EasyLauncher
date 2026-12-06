@@ -502,7 +502,9 @@ class MetadataSettingsWidget(QWidget):
         self.adv_toggle_btn.setChecked(False)
         self.adv_toggle_btn.setCursor(Qt.PointingHandCursor)
         self.adv_toggle_btn.setToolTip("Mostra o nascondi la priorità dettagliata delle fonti per ogni piattaforma e campo")
-        adv_hdr_hint = make_hint("Le fonti ottimali per ogni piattaforma sono già preimpostate automaticamente.")
+        adv_hdr_hint = make_hint(
+            "Le fonti ottimali sono già preimpostate, ma puoi personalizzare l'ordine di priorità per ogni singola piattaforma e campo."
+        )
         adv_hdr_row.addWidget(self.adv_toggle_btn)
         adv_hdr_row.addWidget(adv_hdr_hint, 1)
         lay.addLayout(adv_hdr_row)
