@@ -361,8 +361,24 @@ class MetadataSettingsWidget(QWidget):
         lay.addLayout(lang_row)
         lay.addWidget(lang_hint)
 
-        # --- 2. Matrice Fonti Metadati per Campo (stile Playnite) ---
-        lay.addWidget(make_section_title(t("meta_sources_title")))
+        # --- 2. Matrice Fonti Metadati per Campo (collassabile dietro "Impostazioni avanzate") ---
+        adv_hdr_row = QHBoxLayout()
+        adv_hdr_row.setSpacing(10)
+        self.adv_toggle_btn = QPushButton("▸ Impostazioni avanzate per piattaforma")
+        self.adv_toggle_btn.setCheckable(True)
+        self.adv_toggle_btn.setChecked(False)
+        self.adv_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.adv_toggle_btn.setToolTip("Mostra o nascondi la priorità dettagliata delle fonti per ogni piattaforma e campo")
+        adv_hdr_hint = make_hint("Le fonti ottimali per ogni piattaforma sono già preimpostate automaticamente.")
+        adv_hdr_row.addWidget(self.adv_toggle_btn)
+        adv_hdr_row.addWidget(adv_hdr_hint, 1)
+        lay.addLayout(adv_hdr_row)
+
+        self.adv_section = QWidget()
+        adv_lay = QVBoxLayout(self.adv_section)
+        adv_lay.setContentsMargins(0, 4, 0, 4)
+        adv_lay.setSpacing(8)
+        adv_lay.addWidget(make_section_title(t("meta_sources_title")))
 
         self._global_draft: dict = json.loads(json.dumps(saved_fields)) if saved_fields else {}
         raw_by_plat = config.get("metadata_fields_by_platform", {}) or {}
@@ -406,7 +422,7 @@ class MetadataSettingsWidget(QWidget):
         self.plat_scope_cb.setEnabled(self.plat_scope_cb.count() > 0)
         scope_row.addWidget(scope_lbl)
         scope_row.addWidget(self.plat_scope_cb, 1)
-        lay.addLayout(scope_row)
+        adv_lay.addLayout(scope_row)
 
         self._active_plat_key = str(self.plat_scope_cb.currentData() or "")
         from scraper import get_platform_default_fields
@@ -422,7 +438,7 @@ class MetadataSettingsWidget(QWidget):
         apply_all_btn = QPushButton("Applica")
         ctrl_row.addWidget(self.global_src_cb, 1)
         ctrl_row.addWidget(apply_all_btn)
-        lay.addLayout(ctrl_row)
+        adv_lay.addLayout(ctrl_row)
 
         ctrl_row2 = QHBoxLayout()
         ctrl_row2.setSpacing(6)
@@ -434,7 +450,7 @@ class MetadataSettingsWidget(QWidget):
         ctrl_row2.addWidget(deselect_all_btn)
         ctrl_row2.addWidget(self.reset_defaults_btn)
         ctrl_row2.addStretch(1)
-        lay.addLayout(ctrl_row2)
+        adv_lay.addLayout(ctrl_row2)
 
         matrix_frame = QFrame()
         matrix_frame.setStyleSheet(
@@ -488,7 +504,17 @@ class MetadataSettingsWidget(QWidget):
             self._field_controls[fkey] = (chk, src_combo)
 
         matrix_lay.setColumnStretch(2, 1)
-        lay.addWidget(matrix_frame)
+        adv_lay.addWidget(matrix_frame)
+        self.adv_section.setVisible(False)
+        lay.addWidget(self.adv_section)
+
+        def _on_adv_toggled(checked: bool) -> None:
+            self.adv_section.setVisible(checked)
+            self.adv_toggle_btn.setText(
+                "▾ Nascondi impostazioni avanzate" if checked else "▸ Impostazioni avanzate per piattaforma"
+            )
+
+        self.adv_toggle_btn.toggled.connect(_on_adv_toggled)
 
         def _snapshot_matrix() -> None:
             snap = self._collect_matrix_dict()
