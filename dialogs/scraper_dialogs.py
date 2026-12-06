@@ -601,6 +601,8 @@ class MetadataSettingsWidget(QWidget):
         lay.addLayout(form2)
         lay.addWidget(
             make_hint(
+                'Registrandoti gratuitamente abiliti il riconoscimento preciso delle ROM tramite '
+                '<b>CRC32 + MD5 + dimensione file</b> (con fallback per titolo). '
                 'Sito web / Crea account gratuito: '
                 '<a style="color:#f58a1f;" href="https://www.screenscraper.fr/">https://www.screenscraper.fr/</a>'
             )

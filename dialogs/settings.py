@@ -1306,8 +1306,9 @@ class RetroAchievementsDialog(QDialog):
 
         intro = QLabel(
             "<b>RetroAchievements</b> aggiunge obiettivi / trofei ai giochi retro.<br>"
-            "Inserisci il tuo Username e la Web API Key personale (gratuita) per "
-            "sincronizzare i tuoi progressi nel pannello dettagli dei giochi."
+            "Registrandoti e inserendo il tuo Username e la Web API Key personale (gratuita) "
+            "abiliti il riconoscimento automatico delle ROM tramite hash <b>MD5</b> (con fallback per titolo) "
+            "e la sincronizzazione dei progressi nei dettagli dei giochi."
         )
         intro.setWordWrap(True)
         lay.addWidget(intro)
