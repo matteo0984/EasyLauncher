@@ -361,7 +361,140 @@ class MetadataSettingsWidget(QWidget):
         lay.addLayout(lang_row)
         lay.addWidget(lang_hint)
 
-        # --- 2. Matrice Fonti Metadati per Campo (collassabile dietro "Impostazioni avanzate") ---
+        # --- 2. Account / Chiavi API (opzionali, collassabile) ---
+        api_hdr_row = QHBoxLayout()
+        api_hdr_row.setSpacing(10)
+        self.api_toggle_btn = QPushButton("▸ Chiavi API (opzionali)")
+        self.api_toggle_btn.setCheckable(True)
+        self.api_toggle_btn.setChecked(False)
+        self.api_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.api_toggle_btn.setToolTip("Mostra o nascondi i campi per IGDB, ScreenScraper.fr, TheGamesDB e SteamGridDB")
+        api_hdr_hint = make_hint(
+            "Opzionali: le fonti principali funzionano già senza chiavi; espandi per IGDB, ScreenScraper, TheGamesDB e SteamGridDB."
+        )
+        api_hdr_row.addWidget(self.api_toggle_btn)
+        api_hdr_row.addWidget(api_hdr_hint, 1)
+        lay.addLayout(api_hdr_row)
+
+        self.api_section = QWidget()
+        api_lay = QVBoxLayout(self.api_section)
+        api_lay.setContentsMargins(0, 4, 0, 4)
+        api_lay.setSpacing(6)
+        api_lay.addWidget(make_section_title("Account & Chiavi API (opzionali)"))
+        api_lay.addWidget(
+            make_hint(
+                '<b>Nintendo EU</b>, <b>LaunchBox GamesDB</b>, <b>ArcadeDB</b>, <b>Wikidata</b>, <b>Steam Store</b>, <b>GOG</b>, <b>Wikipedia</b> e <b>Libretro Thumbnails</b> '
+                'funzionano subito senza alcuna chiave API. '
+                'Inserisci qui sotto le credenziali opzionali per <b>IGDB</b>, <b>ScreenScraper.fr</b>, <b>TheGamesDB</b> e <b>SteamGridDB</b>.'
+            )
+        )
+
+        # IGDB
+        igdb_lbl = QLabel("<b>IGDB</b>  <span style='color:#9ba2b2;'>(Twitch Developer)</span>")
+        api_lay.addWidget(igdb_lbl)
+        form3 = QFormLayout()
+        form3.setVerticalSpacing(4)
+        form3.setContentsMargins(0, 0, 0, 0)
+        self.igdb_id_ed = QLineEdit(keys.get("igdb_client_id", ""))
+        self.igdb_sec_ed = QLineEdit(keys.get("igdb_client_secret", ""))
+        form3.addRow("Client ID:", self.igdb_id_ed)
+        form3.addRow("Client Secret:", _password_row(self, self.igdb_sec_ed))
+        api_lay.addLayout(form3)
+
+        igdb_guide_row = QHBoxLayout()
+        igdb_guide_row.setContentsMargins(0, 2, 0, 4)
+        igdb_guide_row.setSpacing(8)
+        self.igdb_guide_btn = QPushButton(t("meta_guide_btn"))
+        self.igdb_guide_btn.setToolTip(t("meta_guide_tip"))
+        self.igdb_guide_btn.setStyleSheet("padding: 4px 12px;")
+
+        def _open_igdb_guide() -> None:
+            lang = get_lang()
+            candidates = [f"igdb_guide_{lang}.html"] if lang != "it" else []
+            candidates.append("igdb_guide.html")
+            for base in (self.config.root, os.path.dirname(os.path.abspath(__file__))):
+                for fname in candidates:
+                    gp = os.path.join(base, "docs", fname)
+                    if os.path.isfile(gp):
+                        if not QDesktopServices.openUrl(QUrl.fromLocalFile(gp)):
+                            import webbrowser
+                            webbrowser.open(f"file:///{gp.replace(os.sep, '/')}")
+                        return
+            QMessageBox.information(self, t("meta_guide_btn"), "File guida non trovato (docs/igdb_guide.html).")
+
+        self.igdb_guide_btn.clicked.connect(_open_igdb_guide)
+        igdb_guide_hint = QLabel(t("meta_guide_hint"))
+        igdb_guide_hint.setObjectName("MutedHint")
+        igdb_guide_row.addWidget(self.igdb_guide_btn)
+        igdb_guide_row.addWidget(igdb_guide_hint)
+        igdb_guide_row.addStretch(1)
+        api_lay.addLayout(igdb_guide_row)
+
+        # ScreenScraper
+        ss_lbl = QLabel("<b>ScreenScraper.fr</b>  <span style='color:#9ba2b2;'>(Hash CRC32/MD5 + IT/EN)</span>")
+        api_lay.addWidget(ss_lbl)
+        form2 = QFormLayout()
+        form2.setVerticalSpacing(4)
+        form2.setContentsMargins(0, 0, 0, 0)
+        self.ss_user_ed = QLineEdit(keys.get("screenscraper_user", ""))
+        self.ss_pass_ed = QLineEdit(keys.get("screenscraper_password", ""))
+        form2.addRow("Utente:", self.ss_user_ed)
+        form2.addRow("Password:", _password_row(self, self.ss_pass_ed))
+        api_lay.addLayout(form2)
+        api_lay.addWidget(
+            make_hint(
+                'Registrandoti gratuitamente abiliti il riconoscimento preciso delle ROM tramite '
+                '<b>CRC32 + MD5 + dimensione file</b> (con fallback per titolo). '
+                'Sito web / Crea account gratuito: '
+                '<a style="color:#f58a1f;" href="https://www.screenscraper.fr/">https://www.screenscraper.fr/</a>'
+            )
+        )
+
+        # TheGamesDB
+        tgdb_lbl = QLabel("<b>TheGamesDB</b>")
+        api_lay.addWidget(tgdb_lbl)
+        form1 = QFormLayout()
+        form1.setVerticalSpacing(4)
+        form1.setContentsMargins(0, 0, 0, 0)
+        self.tgdb_ed = QLineEdit(keys.get("thegamesdb", ""))
+        form1.addRow("API Key:", self.tgdb_ed)
+        api_lay.addLayout(form1)
+        api_lay.addWidget(
+            make_hint(
+                'Sito web / Richiedi API Key gratuita: '
+                '<a style="color:#f58a1f;" href="https://thegamesdb.net/">https://thegamesdb.net/</a>'
+            )
+        )
+
+        # SteamGridDB
+        sgdb_lbl = QLabel("<b>SteamGridDB</b>  <span style='color:#9ba2b2;'>(Copertine verticali 600×900 e loghi PNG)</span>")
+        api_lay.addWidget(sgdb_lbl)
+        form4 = QFormLayout()
+        form4.setVerticalSpacing(4)
+        form4.setContentsMargins(0, 0, 0, 0)
+        self.sgdb_key_ed = QLineEdit(keys.get("steamgriddb", ""))
+        form4.addRow("API Key:", _password_row(self, self.sgdb_key_ed))
+        api_lay.addLayout(form4)
+        api_lay.addWidget(
+            make_hint(
+                'Sito web / Genera API Key gratuita: '
+                '<a style="color:#f58a1f;" href="https://www.steamgriddb.com/profile/preferences/api">'
+                'https://www.steamgriddb.com/profile/preferences/api</a>'
+            )
+        )
+
+        self.api_section.setVisible(False)
+        lay.addWidget(self.api_section)
+
+        def _on_api_toggled(checked: bool) -> None:
+            self.api_section.setVisible(checked)
+            self.api_toggle_btn.setText(
+                "▾ Nascondi Chiavi API (opzionali)" if checked else "▸ Chiavi API (opzionali)"
+            )
+
+        self.api_toggle_btn.toggled.connect(_on_api_toggled)
+
+        # --- 3. Matrice Fonti Metadati per Campo (collassabile dietro "Impostazioni avanzate") ---
         adv_hdr_row = QHBoxLayout()
         adv_hdr_row.setSpacing(10)
         self.adv_toggle_btn = QPushButton("▸ Impostazioni avanzate per piattaforma")
@@ -562,110 +695,7 @@ class MetadataSettingsWidget(QWidget):
         select_all_btn.clicked.connect(lambda: [c.setChecked(True) for c, _ in self._field_controls.values()])
         deselect_all_btn.clicked.connect(lambda: [c.setChecked(False) for c, _ in self._field_controls.values()])
         self.reset_defaults_btn.clicked.connect(on_reset_defaults)
-
-        # --- 3. Account / API Key opzionali ---
-        lay.addWidget(make_section_title("Account & Chiavi API (opzionali)"))
-        lay.addWidget(
-            make_hint(
-                '<b>Nintendo EU</b>, <b>LaunchBox GamesDB</b>, <b>ArcadeDB</b>, <b>Wikidata</b>, <b>Steam Store</b>, <b>GOG</b>, <b>Wikipedia</b> e <b>Libretro Thumbnails</b> '
-                'funzionano subito senza alcuna chiave API. '
-                'Inserisci qui sotto le credenziali opzionali per <b>IGDB</b>, <b>ScreenScraper.fr</b>, <b>TheGamesDB</b> e <b>SteamGridDB</b>.'
-            )
-        )
-
-        # IGDB
-        igdb_lbl = QLabel("<b>IGDB</b>  <span style='color:#9ba2b2;'>(Twitch Developer)</span>")
-        lay.addWidget(igdb_lbl)
-        form3 = QFormLayout()
-        form3.setVerticalSpacing(4)
-        form3.setContentsMargins(0, 0, 0, 0)
-        self.igdb_id_ed = QLineEdit(keys.get("igdb_client_id", ""))
-        self.igdb_sec_ed = QLineEdit(keys.get("igdb_client_secret", ""))
-        form3.addRow("Client ID:", self.igdb_id_ed)
-        form3.addRow("Client Secret:", _password_row(self, self.igdb_sec_ed))
-        lay.addLayout(form3)
-
-        igdb_guide_row = QHBoxLayout()
-        igdb_guide_row.setContentsMargins(0, 2, 0, 4)
-        igdb_guide_row.setSpacing(8)
-        self.igdb_guide_btn = QPushButton(t("meta_guide_btn"))
-        self.igdb_guide_btn.setToolTip(t("meta_guide_tip"))
-        self.igdb_guide_btn.setStyleSheet("padding: 4px 12px;")
-
-        def _open_igdb_guide() -> None:
-            lang = get_lang()
-            candidates = [f"igdb_guide_{lang}.html"] if lang != "it" else []
-            candidates.append("igdb_guide.html")
-            for base in (self.config.root, os.path.dirname(os.path.abspath(__file__))):
-                for fname in candidates:
-                    gp = os.path.join(base, "docs", fname)
-                    if os.path.isfile(gp):
-                        if not QDesktopServices.openUrl(QUrl.fromLocalFile(gp)):
-                            import webbrowser
-                            webbrowser.open(f"file:///{gp.replace(os.sep, '/')}")
-                        return
-            QMessageBox.information(self, t("meta_guide_btn"), "File guida non trovato (docs/igdb_guide.html).")
-
-        self.igdb_guide_btn.clicked.connect(_open_igdb_guide)
-        igdb_guide_hint = QLabel(t("meta_guide_hint"))
-        igdb_guide_hint.setObjectName("MutedHint")
-        igdb_guide_row.addWidget(self.igdb_guide_btn)
-        igdb_guide_row.addWidget(igdb_guide_hint)
-        igdb_guide_row.addStretch(1)
-        lay.addLayout(igdb_guide_row)
-
-        # ScreenScraper
-        ss_lbl = QLabel("<b>ScreenScraper.fr</b>  <span style='color:#9ba2b2;'>(Hash CRC32/MD5 + IT/EN)</span>")
-        lay.addWidget(ss_lbl)
-        form2 = QFormLayout()
-        form2.setVerticalSpacing(4)
-        form2.setContentsMargins(0, 0, 0, 0)
-        self.ss_user_ed = QLineEdit(keys.get("screenscraper_user", ""))
-        self.ss_pass_ed = QLineEdit(keys.get("screenscraper_password", ""))
-        form2.addRow("Utente:", self.ss_user_ed)
-        form2.addRow("Password:", _password_row(self, self.ss_pass_ed))
-        lay.addLayout(form2)
-        lay.addWidget(
-            make_hint(
-                'Registrandoti gratuitamente abiliti il riconoscimento preciso delle ROM tramite '
-                '<b>CRC32 + MD5 + dimensione file</b> (con fallback per titolo). '
-                'Sito web / Crea account gratuito: '
-                '<a style="color:#f58a1f;" href="https://www.screenscraper.fr/">https://www.screenscraper.fr/</a>'
-            )
-        )
-
-        # TheGamesDB
-        tgdb_lbl = QLabel("<b>TheGamesDB</b>")
-        lay.addWidget(tgdb_lbl)
-        form1 = QFormLayout()
-        form1.setVerticalSpacing(4)
-        form1.setContentsMargins(0, 0, 0, 0)
-        self.tgdb_ed = QLineEdit(keys.get("thegamesdb", ""))
-        form1.addRow("API Key:", self.tgdb_ed)
-        lay.addLayout(form1)
-        lay.addWidget(
-            make_hint(
-                'Sito web / Richiedi API Key gratuita: '
-                '<a style="color:#f58a1f;" href="https://thegamesdb.net/">https://thegamesdb.net/</a>'
-            )
-        )
-
-        # SteamGridDB
-        sgdb_lbl = QLabel("<b>SteamGridDB</b>  <span style='color:#9ba2b2;'>(Copertine verticali 600×900 e loghi PNG)</span>")
-        lay.addWidget(sgdb_lbl)
-        form4 = QFormLayout()
-        form4.setVerticalSpacing(4)
-        form4.setContentsMargins(0, 0, 0, 0)
-        self.sgdb_key_ed = QLineEdit(keys.get("steamgriddb", ""))
-        form4.addRow("API Key:", _password_row(self, self.sgdb_key_ed))
-        lay.addLayout(form4)
-        lay.addWidget(
-            make_hint(
-                'Sito web / Genera API Key gratuita: '
-                '<a style="color:#f58a1f;" href="https://www.steamgriddb.com/profile/preferences/api">'
-                'https://www.steamgriddb.com/profile/preferences/api</a>'
-            )
-        )
+        lay.addStretch(1)
 
         # Barra inferiore fissa
         bottom = QHBoxLayout()
