@@ -146,6 +146,11 @@ class MainWindow(QMainWindow):
         self.config = config
         self._ra_cache: dict[int, dict] = {}
         self._ra_worker: Optional[_RASyncWorker] = None
+        self._filter_genre: str = ""
+        self._filter_year: Optional[int] = None
+        self._filter_status: str = "__all__"
+        self._filter_genres_avail: list[str] = []
+        self._filter_years_avail: list[int] = []
         set_lang(self.config.get("ui_language", self.config.get("metadata_language", "en")))
         self.setProperty("app_root", db.root)
         self.setWindowTitle("EasyLauncher")
@@ -391,13 +396,8 @@ class MainWindow(QMainWindow):
             self.sort_cb.setItemText(2, f"{prefix} {t('lbl_developer').rstrip(':：')}")
             self.sort_cb.setItemText(3, f"{prefix} {t('sort_recent')}")
             self.sort_cb.setItemText(4, f"{prefix} {t('sort_rating')}")
-        if hasattr(self, "genre_filter_cb") and self.genre_filter_cb.count() > 0:
-            self.genre_filter_cb.setItemText(0, t("filter_genre_all"))
-        if hasattr(self, "year_filter_cb") and self.year_filter_cb.count() > 0:
-            self.year_filter_cb.setItemText(0, t("filter_year_all"))
-        if hasattr(self, "status_filter_cb") and self.status_filter_cb.count() >= 5:
-            for idx_s, sk in enumerate(("filter_status_all", "status_backlog", "status_playing", "status_completed", "status_dropped")):
-                self.status_filter_cb.setItemText(idx_s, t(sk))
+        if hasattr(self, "filter_btn"):
+            self._update_filter_btn_label()
         if hasattr(self, "random_btn"):
             self.random_btn.setText(t("btn_random_game"))
             self.random_btn.setToolTip(t("btn_random_tip"))
@@ -505,36 +505,13 @@ class MainWindow(QMainWindow):
         self.sort_cb.currentIndexChanged.connect(lambda _: self.reload_games())
         self._title_bar._tools_slot.addWidget(self.sort_cb)
 
-        self.genre_filter_cb = QComboBox()
-        self.genre_filter_cb.setFixedHeight(34)
-        self.genre_filter_cb.setMinimumWidth(110)
-        self.genre_filter_cb.setMaximumWidth(155)
-        self.genre_filter_cb.addItem(t("filter_genre_all"), "")
-        self.genre_filter_cb.currentIndexChanged.connect(lambda _: self.reload_games())
-        self._title_bar._tools_slot.addWidget(self.genre_filter_cb)
-
-        self.year_filter_cb = QComboBox()
-        self.year_filter_cb.setFixedHeight(34)
-        self.year_filter_cb.setMinimumWidth(90)
-        self.year_filter_cb.setMaximumWidth(120)
-        self.year_filter_cb.addItem(t("filter_year_all"), None)
-        self.year_filter_cb.currentIndexChanged.connect(lambda _: self.reload_games())
-        self._title_bar._tools_slot.addWidget(self.year_filter_cb)
-
-        self.status_filter_cb = QComboBox()
-        self.status_filter_cb.setFixedHeight(34)
-        self.status_filter_cb.setMinimumWidth(105)
-        self.status_filter_cb.setMaximumWidth(145)
-        for code, lbl_k in (
-            ("__all__", "filter_status_all"),
-            ("backlog", "status_backlog"),
-            ("playing", "status_playing"),
-            ("completed", "status_completed"),
-            ("dropped", "status_dropped"),
-        ):
-            self.status_filter_cb.addItem(t(lbl_k), code)
-        self.status_filter_cb.currentIndexChanged.connect(lambda _: self.reload_games())
-        self._title_bar._tools_slot.addWidget(self.status_filter_cb)
+        self.filter_btn = QPushButton(t("filter_btn"))
+        self.filter_btn.setFixedHeight(34)
+        self.filter_btn.setCursor(Qt.PointingHandCursor)
+        self.filter_menu = QMenu(self)
+        self.filter_menu.aboutToShow.connect(self._rebuild_filter_menu)
+        self.filter_btn.setMenu(self.filter_menu)
+        self._title_bar._tools_slot.addWidget(self.filter_btn)
 
         self.random_btn = QPushButton(t("btn_random_game"))
         self.random_btn.setFixedHeight(34)
@@ -1499,34 +1476,95 @@ class MainWindow(QMainWindow):
             menu.addAction(t("ctx_new_plat"), self._quick_new_platform)
         menu.exec(self.tree.viewport().mapToGlobal(pos))
 
-    def _refresh_filter_combos(self, in_fav_tab: bool) -> None:
-        if not hasattr(self, "genre_filter_cb") or not hasattr(self, "year_filter_cb"):
+    def _update_filter_btn_label(self) -> None:
+        if not hasattr(self, "filter_btn"):
             return
+        active = int(bool(self._filter_genre)) + int(self._filter_year is not None) + int(self._filter_status != "__all__")
+        self.filter_btn.setText(f"{t('filter_btn')} ({active})" if active else t("filter_btn"))
+
+    def _set_filter_values(self, genre: Optional[str] = ..., year: Optional[int] = ..., status: Optional[str] = ...) -> None:
+        if genre is not ...:
+            self._filter_genre = genre or ""
+        if year is not ...:
+            self._filter_year = year
+        if status is not ...:
+            self._filter_status = status if status is not None else "__all__"
+        self._update_filter_btn_label()
+        self.reload_games()
+
+    def _reset_filters(self) -> None:
+        self._filter_genre = ""
+        self._filter_year = None
+        self._filter_status = "__all__"
+        self._update_filter_btn_label()
+        self.reload_games()
+
+    def _rebuild_filter_menu(self) -> None:
+        m = self.filter_menu
+        m.clear()
+
+        # Genere
+        genre_sub = m.addMenu(t("lbl_genre").rstrip(":："))
+        act_g_all = genre_sub.addAction(t("filter_genre_all"))
+        act_g_all.setCheckable(True)
+        act_g_all.setChecked(not self._filter_genre)
+        act_g_all.triggered.connect(lambda _chk=False: self._set_filter_values(genre=""))
+        if self._filter_genres_avail:
+            genre_sub.addSeparator()
+        for g_name in self._filter_genres_avail:
+            act = genre_sub.addAction(g_name)
+            act.setCheckable(True)
+            act.setChecked(self._filter_genre == g_name)
+            act.triggered.connect(lambda _chk=False, gn=g_name: self._set_filter_values(genre=gn))
+
+        # Anno
+        year_sub = m.addMenu(t("lbl_year").rstrip(":："))
+        act_y_all = year_sub.addAction(t("filter_year_all"))
+        act_y_all.setCheckable(True)
+        act_y_all.setChecked(self._filter_year is None)
+        act_y_all.triggered.connect(lambda _chk=False: self._set_filter_values(year=None))
+        if self._filter_years_avail:
+            year_sub.addSeparator()
+        for yr in self._filter_years_avail:
+            act = year_sub.addAction(str(yr))
+            act.setCheckable(True)
+            act.setChecked(self._filter_year == yr)
+            act.triggered.connect(lambda _chk=False, yv=yr: self._set_filter_values(year=yv))
+
+        # Stato
+        status_sub = m.addMenu(t("lbl_status"))
+        for code, lbl_k in (
+            ("__all__", "filter_status_all"),
+            ("backlog", "status_backlog"),
+            ("playing", "status_playing"),
+            ("completed", "status_completed"),
+            ("dropped", "status_dropped"),
+        ):
+            act = status_sub.addAction(t(lbl_k))
+            act.setCheckable(True)
+            act.setChecked(self._filter_status == code)
+            act.triggered.connect(lambda _chk=False, sc=code: self._set_filter_values(status=sc))
+
+        m.addSeparator()
+        has_any = bool(self._filter_genre or self._filter_year is not None or self._filter_status != "__all__")
+        act_reset = m.addAction(t("filter_reset"))
+        act_reset.setEnabled(has_any)
+        act_reset.triggered.connect(lambda _chk=False: self._reset_filters())
+
+    def _refresh_filter_combos(self, in_fav_tab: bool) -> None:
         opts = self.db.list_filter_options(
             platform_id=None if in_fav_tab else self.current_platform_id,
             favorites_only=(in_fav_tab and self.current_fav_folder_id is None),
             favorite_folder_id=self.current_fav_folder_id if in_fav_tab else None,
             include_subplatforms=False,
         )
-        cur_genre = self.genre_filter_cb.currentData() or ""
-        self.genre_filter_cb.blockSignals(True)
-        self.genre_filter_cb.clear()
-        self.genre_filter_cb.addItem(t("filter_genre_all"), "")
-        for g_name in opts["genres"]:
-            self.genre_filter_cb.addItem(g_name, g_name)
-        g_idx = self.genre_filter_cb.findData(cur_genre)
-        self.genre_filter_cb.setCurrentIndex(g_idx if g_idx >= 0 else 0)
-        self.genre_filter_cb.blockSignals(False)
-
-        cur_year = self.year_filter_cb.currentData()
-        self.year_filter_cb.blockSignals(True)
-        self.year_filter_cb.clear()
-        self.year_filter_cb.addItem(t("filter_year_all"), None)
-        for yr in opts["years"]:
-            self.year_filter_cb.addItem(str(yr), yr)
-        y_idx = self.year_filter_cb.findData(cur_year) if cur_year is not None else 0
-        self.year_filter_cb.setCurrentIndex(y_idx if y_idx >= 0 else 0)
-        self.year_filter_cb.blockSignals(False)
+        self._filter_genres_avail = opts["genres"]
+        self._filter_years_avail = opts["years"]
+        if self._filter_genre and self._filter_genre not in self._filter_genres_avail:
+            self._filter_genre = ""
+        if self._filter_year is not None and self._filter_year not in self._filter_years_avail:
+            self._filter_year = None
+        self._update_filter_btn_label()
 
     def _pick_random_game(self) -> None:
         game_rows = [
@@ -1547,9 +1585,9 @@ class MainWindow(QMainWindow):
     def reload_games(self) -> None:
         in_fav_tab = hasattr(self, "left_stack") and self.left_stack.currentIndex() == 1
         self._refresh_filter_combos(in_fav_tab)
-        f_genre = self.genre_filter_cb.currentData() if hasattr(self, "genre_filter_cb") else ""
-        f_year = self.year_filter_cb.currentData() if hasattr(self, "year_filter_cb") else None
-        f_status = self.status_filter_cb.currentData() if hasattr(self, "status_filter_cb") else "__all__"
+        f_genre = self._filter_genre
+        f_year = self._filter_year
+        f_status = self._filter_status
         if in_fav_tab:
             games = self.db.list_games(
                 platform_id=None,
