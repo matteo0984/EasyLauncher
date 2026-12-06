@@ -1,0 +1,882 @@
+"""
+dialogs/platforms.py - Configurazione e gestione piattaforme e sotto-sezioni.
+"""
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import sqlite3
+import time
+from typing import Optional
+
+import requests
+from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSizeGrip,
+    QSizePolicy,
+    QSlider,
+    QStyle,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from database import (
+    Config,
+    Database,
+    IMAGE_EXTS,
+    create_backup,
+    inspect_backup,
+    restore_backup,
+    safe_name,
+)
+from i18n import get_lang, t
+from scraper import ScraperManager
+
+from .emulators import EmulatorEditDialog
+from .image_picker import WebImagePickerDialog
+from .media_helpers import (
+    _DropImageCard,
+    _ScaledPreviewLabel,
+    _browse_row,
+    _close_side_by_side_browser,
+    _find_orig_logo,
+    _looks_like_white_bg_logo,
+    _open_browser_side_by_side,
+    _strip_white_bg_logo,
+    _trim_transparent_margins,
+)
+
+
+def _build_profile(text_srcs: list[str], media_srcs: list[str], rating_srcs: list[str]) -> dict[str, dict]:
+    return {
+        "title": {"enabled": True, "sources": list(text_srcs)},
+        "genre": {"enabled": True, "sources": list(text_srcs)},
+        "release_year": {"enabled": True, "sources": list(text_srcs)},
+        "developer": {"enabled": True, "sources": list(text_srcs)},
+        "publisher": {"enabled": True, "sources": list(text_srcs)},
+        "players": {"enabled": True, "sources": [s for s in text_srcs if s in ("screenscraper", "thegamesdb")] or list(text_srcs)},
+        "description": {"enabled": True, "sources": list(text_srcs)},
+        "rating": {"enabled": True, "sources": list(rating_srcs)},
+        "boxart": {"enabled": True, "sources": list(media_srcs)},
+        "logo": {"enabled": True, "sources": list(media_srcs)},
+        "screenshot": {"enabled": True, "sources": list(media_srcs)},
+    }
+
+
+_PROFILE_TEMPLATES: dict[str, dict[str, dict]] = {
+    "retro_console": _build_profile(
+        ["screenscraper", "igdb", "thegamesdb", "wikipedia"],
+        ["libretro", "screenscraper", "igdb", "thegamesdb", "wikipedia"],
+        ["igdb", "screenscraper"],
+    ),
+    "modern_console": _build_profile(
+        ["igdb", "thegamesdb", "screenscraper", "steam", "wikipedia"],
+        ["igdb", "thegamesdb", "screenscraper", "steam", "wikipedia"],
+        ["igdb", "screenscraper"],
+    ),
+    "arcade": _build_profile(
+        ["screenscraper", "igdb", "thegamesdb", "wikipedia"],
+        ["screenscraper", "libretro", "igdb", "thegamesdb", "wikipedia"],
+        ["igdb", "screenscraper"],
+    ),
+    "pc_dos": _build_profile(
+        ["gog", "steam", "igdb", "screenscraper", "wikipedia"],
+        ["gog", "steam", "igdb", "screenscraper", "wikipedia"],
+        ["igdb", "steam", "gog"],
+    ),
+    "retro_computer": _build_profile(
+        ["screenscraper", "thegamesdb", "igdb", "wikipedia"],
+        ["screenscraper", "libretro", "thegamesdb", "igdb", "wikipedia"],
+        ["igdb", "screenscraper"],
+    ),
+}
+
+# (Nome piattaforma, file in icons/, estensioni tipiche, profilo metadati)
+_PLATFORM_PRESETS: list[tuple[str, str, str, str]] = [
+    ("Nintendo Entertainment System (NES)", "Nintendo Entertainment System.png", ".nes, .fds, .zip, .7z", "retro_console"),
+    ("Super Nintendo (SNES)", "Super Nintendo Entertainment System.png", ".sfc, .smc, .zip, .7z", "retro_console"),
+    ("Nintendo 64", "Nintendo 64.png", ".z64, .n64, .v64, .zip, .7z", "retro_console"),
+    ("Nintendo GameCube", "Nintendo GameCube.png", ".iso, .gcm, .rvz, .gcz, .ciso", "retro_console"),
+    ("Nintendo Wii", "Nintendo Wii.png", ".wbfs, .iso, .rvz, .wad", "retro_console"),
+    ("Nintendo Wii U", "Nintendo Wii U.png", ".wud, .wux, .rpx, .wua", "modern_console"),
+    ("Nintendo Switch", "Nintendo Switch.png", ".nsp, .xci, .nsz", "modern_console"),
+    ("Game Boy", "Nintendo Game Boy.png", ".gb, .zip, .7z", "retro_console"),
+    ("Game Boy Color", "Nintendo Game Boy Color.png", ".gbc, .zip, .7z", "retro_console"),
+    ("Game Boy Advance", "Nintendo Game Boy Advance.png", ".gba, .zip, .7z", "retro_console"),
+    ("Nintendo DS", "Nintendo DS.png", ".nds, .dsi, .zip, .7z", "retro_console"),
+    ("Nintendo 3DS", "Nintendo 3DS.png", ".3ds, .cia, .cxi", "retro_console"),
+    ("Sony PlayStation", "Sony Playstation.png", ".chd, .cue, .bin, .pbp, .iso", "retro_console"),
+    ("Sony PlayStation 2", "Sony Playstation 2.png", ".iso, .chd, .cso, .gz", "retro_console"),
+    ("Sony PlayStation 3", "Sony Playstation 3.png", ".iso, .pkg, .bin", "modern_console"),
+    ("Sony PSP", "Sony PSP.png", ".iso, .cso, .pbp, .chd", "retro_console"),
+    ("Sony PS Vita", "Sony PS Vita.png", ".vpk, .zip", "modern_console"),
+    ("Sega Master System", "Sega Master System.png", ".sms, .zip, .7z", "retro_console"),
+    ("Sega Mega Drive", "Sega Mega Drive.png", ".md, .gen, .bin, .zip, .7z", "retro_console"),
+    ("Sega CD", "Sega CD.png", ".chd, .cue, .iso", "retro_console"),
+    ("Sega 32X", "Sega 32X.png", ".32x, .bin, .zip", "retro_console"),
+    ("Sega Saturn", "Sega Saturn.png", ".chd, .cue, .iso", "retro_console"),
+    ("Sega Dreamcast", "Sega Dreamcast.png", ".chd, .cdi, .gdi", "retro_console"),
+    ("Sega Game Gear", "Sega Game Gear.png", ".gg, .zip, .7z", "retro_console"),
+    ("Microsoft Xbox", "Microsoft Xbox.png", ".iso, .xiso", "modern_console"),
+    ("Microsoft Xbox 360", "Microsoft Xbox 360.png", ".iso, .xex, .god", "modern_console"),
+    ("DOS", "DOS.png", ".exe, .bat, .com, .conf, .zip", "pc_dos"),
+    ("ScummVM", "ScummVM.png", ".scummvm, .zip", "pc_dos"),
+    ("Arcade (MAME)", "Arcade - MAME.png", ".zip, .7z, .chd", "arcade"),
+    ("SNK Neo Geo", "SNK Neo Geo.png", ".zip, .7z", "arcade"),
+    ("NEC PC Engine", "NEC PC Engine.png", ".pce, .chd, .cue, .zip", "arcade"),
+    ("Atari 2600", "Atari 2600.png", ".a26, .bin, .zip", "retro_computer"),
+    ("Atari Lynx", "Atari Lynx.png", ".lnx, .zip", "retro_computer"),
+    ("Commodore Amiga", "Commodore Amiga.png", ".adf, .lha, .hdf, .ipf, .zip", "retro_computer"),
+    ("Commodore 64", "Commodore 64.png", ".d64, .t64, .prg, .crt, .zip", "retro_computer"),
+]
+
+
+
+
+class PlatformDialog(QDialog):
+    def __init__(self, parent: QWidget, db: Database, plat: Optional[sqlite3.Row] = None, parent_id: Optional[int] = None):
+        super().__init__(parent)
+        self.db = db
+        self.plat = plat
+        self.parent_id = parent_id if plat is None else (plat["parent_id"] if "parent_id" in plat.keys() else None)
+        self.saved_id: Optional[int] = None
+        
+        parent_plat = self.db.get_platform(self.parent_id) if self.parent_id else None
+        if plat:
+            title = f"Modifica Sotto-sezione ({parent_plat['name']})" if parent_plat else "Modifica Piattaforma"
+        else:
+            title = f"Nuova Sotto-sezione di {parent_plat['name']}" if parent_plat else "Nuova Piattaforma"
+        self.setWindowTitle(title)
+        self.resize(640, 620)
+
+        lay = QVBoxLayout(self)
+        form = QFormLayout()
+
+        name_label = "Nome Sotto-sezione:" if parent_plat else "Nome Piattaforma:"
+        self.name_ed = QLineEdit(plat["name"] if plat else "")
+
+        img_filter = f"Immagini ({' '.join('*' + e for e in IMAGE_EXTS)} *.ico);;Tutti (*.*)"
+        logo_init = db.resolve(plat["logo_path"]) if (plat and "logo_path" in plat.keys() and plat["logo_path"]) else ""
+        logo_row, self.logo_ed = _browse_row(self, logo_init, file_filter=img_filter)
+        _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
+        self.logo_web_btn = QPushButton("🌐 Cerca su Google")
+        self.logo_web_btn.setStyleSheet(_btn_dis_css)
+        self.logo_web_btn.setToolTip("Apre Google Immagini affiancato per trascinare il logo qui")
+        self.logo_web_btn.clicked.connect(self._pick_logo_web)
+        self.logo_close_browser_btn = QPushButton("✕ Chiudi browser")
+        self.logo_close_browser_btn.setStyleSheet(_btn_dis_css)
+        self.logo_close_browser_btn.setEnabled(False)
+        self.logo_close_browser_btn.setToolTip("Chiude la finestra del browser aperta per il logo e riporta la finestra al centro")
+        self.logo_close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(self))
+
+        def _on_logo_browser_state(is_open: bool) -> None:
+            self.logo_web_btn.setEnabled(not is_open)
+            self.logo_close_browser_btn.setEnabled(is_open)
+
+        orig_init = _find_orig_logo(logo_init)
+        if orig_init:
+            self._logo_raw_path: str = orig_init
+            self._logo_has_white_bg: bool = True
+        elif logo_init and _looks_like_white_bg_logo(logo_init):
+            self._logo_raw_path = ""
+            self._logo_has_white_bg = True
+        else:
+            self._logo_raw_path = logo_init
+            self._logo_has_white_bg = False
+        self._applying_white_bg: bool = False
+        self._browser_state_cb = _on_logo_browser_state
+        self.logo_del_btn = QPushButton("🗑")
+        self.logo_del_btn.setFixedWidth(34)
+        self.logo_del_btn.setStyleSheet("padding: 5px;")
+        self.logo_del_btn.setToolTip("Rimuovi il logo selezionato")
+        self.logo_del_btn.setEnabled(bool(logo_init))
+        self.logo_del_btn.clicked.connect(self._clear_logo)
+        logo_btns_w = QWidget()
+        logo_btns_lay = QHBoxLayout(logo_btns_w)
+        logo_btns_lay.setContentsMargins(0, 0, 0, 0)
+        logo_btns_lay.setSpacing(6)
+        logo_btns_lay.addWidget(self.logo_web_btn)
+        logo_btns_lay.addWidget(self.logo_close_browser_btn)
+        logo_btns_lay.addWidget(self.logo_del_btn)
+        logo_btns_lay.addStretch(1)
+
+        icon_init = db.resolve(plat["icon_path"]) if (plat and plat["icon_path"]) else ""
+        icons_dir = os.path.join(db.root, "icons")
+        icon_row, self.icon_ed = _browse_row(
+            self, icon_init, file_filter="Immagini (*.png *.jpg *.jpeg *.ico *.webp);;Tutti (*.*)",
+            default_dir=icons_dir, prefer_default=True,
+        )
+        rom_init = db.resolve(plat["rom_dir"]) if (plat and plat["rom_dir"]) else ""
+        rom_row, self.rom_ed = _browse_row(self, rom_init, choose_dir=True)
+
+        pkeys = plat.keys() if plat else ()
+        scan_sub_init = bool(plat["scan_subdirs"]) if (plat and "scan_subdirs" in pkeys) else True
+        keep_str_init = bool(plat["keep_structure"]) if (plat and "keep_structure" in pkeys) else False
+
+        scan_opts_w = QWidget()
+        scan_opts_lay = QHBoxLayout(scan_opts_w)
+        scan_opts_lay.setContentsMargins(0, 0, 0, 0)
+        scan_opts_lay.setSpacing(14)
+        self.scan_subdirs_chk = QCheckBox("Scansiona sottocartelle")
+        self.scan_subdirs_chk.setChecked(scan_sub_init)
+        self.keep_structure_chk = QCheckBox("Mantieni struttura cartelle (crea sotto-sezioni)")
+        self.keep_structure_chk.setChecked(scan_sub_init and keep_str_init)
+        self.keep_structure_chk.setEnabled(scan_sub_init)
+
+        def _on_scan_subdirs_toggled(checked: bool) -> None:
+            self.keep_structure_chk.setEnabled(checked)
+            if not checked:
+                self.keep_structure_chk.setChecked(False)
+
+        self.scan_subdirs_chk.toggled.connect(_on_scan_subdirs_toggled)
+        scan_opts_lay.addWidget(self.scan_subdirs_chk)
+        scan_opts_lay.addWidget(self.keep_structure_chk)
+        scan_opts_lay.addStretch(1)
+
+        self.ext_ed = QLineEdit(plat["extensions"] if plat else ".zip, .7z")
+
+        self.preset_cb: Optional[QComboBox] = None
+        if plat is None and parent_plat is None:
+            self.preset_cb = QComboBox()
+            self.preset_cb.addItem("— Personalizzata (inserisci a mano) —", None)
+            icons_root = os.path.join(db.root, "icons")
+            for p_name, p_icon, p_exts, p_prof in sorted(_PLATFORM_PRESETS, key=lambda x: x[0].lower()):
+                icon_file = os.path.join(icons_root, p_icon)
+                ic = QIcon(icon_file) if os.path.isfile(icon_file) else QIcon()
+                self.preset_cb.addItem(ic, p_name, (p_name, p_icon, p_exts, p_prof))
+            self.preset_cb.currentIndexChanged.connect(self._on_preset_selected)
+            form.addRow("Dispositivo / Console:", self.preset_cb)
+
+        form.addRow(name_label, self.name_ed)
+        form.addRow("Logo (opzionale):", logo_row)
+        form.addRow("", logo_btns_w)
+
+        _logo_norm_css = (
+            "QFrame#LogoDropCard { background: transparent; border: 1px solid transparent; border-radius: 8px; }"
+        )
+        _logo_hover_css = (
+            "QFrame#LogoDropCard { background: #212632; border: 2px dashed #f58a1f; border-radius: 8px; }"
+        )
+        logo_prev_wrap = _DropImageCard(normal_style=_logo_norm_css, hover_style=_logo_hover_css)
+        logo_prev_wrap.setObjectName("LogoDropCard")
+        logo_prev_wrap.setToolTip("Trascina qui un logo da Chrome o dal PC")
+        logo_prev_wrap.image_dropped.connect(self.logo_ed.setText)
+        logo_prev_wrap.setFixedHeight(114)
+        lp_lay = QVBoxLayout(logo_prev_wrap)
+        lp_lay.setContentsMargins(6, 4, 6, 4)
+        lp_lay.setSpacing(3)
+        self.logo_dim_lbl = QLabel("Nessun logo")
+        self.logo_dim_lbl.setObjectName("MutedHint")
+        self.logo_dim_lbl.setStyleSheet("font-size: 11px;")
+        self.logo_preview = _ScaledPreviewLabel("Nessuna anteprima logo")
+        self.logo_preview.setMinimumWidth(180)
+        self.logo_preview.setFixedHeight(84)
+        self.logo_preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.logo_preview.setStyleSheet(
+            "background: #12151c; border: 1px dashed #2b313e; border-radius: 6px; color: #6c7486;"
+        )
+        lp_lay.addWidget(self.logo_dim_lbl)
+        preview_row = QHBoxLayout()
+        preview_row.setContentsMargins(0, 0, 0, 0)
+        preview_row.setSpacing(8)
+        preview_row.addWidget(self.logo_preview, 1)
+        self.white_bg_btn = QPushButton("Sfondo bianco")
+        self.white_bg_btn.setToolTip("Applica in automatico uno sfondo bianco dietro il logo")
+        self.white_bg_btn.setEnabled(False)
+        self.white_bg_btn.clicked.connect(self._apply_white_logo_bg)
+        preview_row.addWidget(self.white_bg_btn, 0, Qt.AlignVCenter)
+        lp_lay.addLayout(preview_row)
+        self.logo_ed.textChanged.connect(self._on_logo_text_changed)
+        self._refresh_logo_preview()
+        form.addRow("Anteprima Logo:", logo_prev_wrap)
+
+        form.addRow("Icona:", icon_row)
+        icon_credit = QLabel(
+            'Icone predefinite: <a style="color:#9ba2b2;" href="https://github.com/libretro/retroarch-assets">'
+            'Libretro / RetroArch Assets</a> (CC BY 4.0)'
+        )
+        icon_credit.setObjectName("MutedHint")
+        icon_credit.setStyleSheet("font-size: 10.5px; color: #7e8699;")
+        icon_credit.setOpenExternalLinks(True)
+        form.addRow("", icon_credit)
+        form.addRow("Cartella ROM (opzionale):", rom_row)
+        form.addRow("", scan_opts_w)
+        form.addRow("Estensioni supportate:", self.ext_ed)
+        lay.addLayout(form)
+
+        # Sezione abbinamento emulatori
+        hdr = QHBoxLayout()
+        hdr.addWidget(QLabel("Emulatori abbinati (seleziona uno o più emulatori e scegli il predefinito):"))
+        add_emu_btn = QPushButton("＋ Nuovo Emulatore…")
+        add_emu_btn.clicked.connect(self._quick_new_emulator)
+        hdr.addStretch(1)
+        hdr.addWidget(add_emu_btn)
+        lay.addLayout(hdr)
+
+        self.emu_table = QTableWidget(0, 4)
+        self.emu_table.setHorizontalHeaderLabels(["Abbina", "Predefinito", "Emulatore", "Argomenti specifici (opz.)"])
+        self.emu_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.emu_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.emu_table.verticalHeader().setVisible(False)
+        self.emu_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.emu_table.customContextMenuRequested.connect(self._on_emu_table_context)
+        self.emu_table.cellClicked.connect(self._on_table_cell_clicked)
+        lay.addWidget(self.emu_table, 1)
+
+        self._populate_emulators()
+
+        btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        btns.accepted.connect(self._save)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+        self.name_ed.setFocus()
+
+    def _populate_emulators(self) -> None:
+        linked: dict[int, sqlite3.Row] = {}
+        if self.plat is not None:
+            linked = {r["id"]: r for r in self.db.platform_emulators(self.plat["id"])}
+
+        emus = self.db.list_emulators()
+        self.emu_table.setRowCount(len(emus))
+        self._radios: list[QRadioButton] = []
+
+        for row_idx, e in enumerate(emus):
+            eid = e["id"]
+            info = linked.get(eid)
+
+            chk = QCheckBox()
+            chk.setCursor(Qt.PointingHandCursor)
+            chk.setChecked(info is not None)
+            chk_wrap = QWidget()
+            cl = QHBoxLayout(chk_wrap)
+            cl.setAlignment(Qt.AlignCenter)
+            cl.setContentsMargins(0, 0, 0, 0)
+            cl.addWidget(chk)
+
+            rb = QRadioButton()
+            rb.setCursor(Qt.PointingHandCursor)
+            rb.setChecked(bool(info and info["is_default"]))
+            self._radios.append(rb)
+            # Solo una radio attiva tra tutte le righe
+            rb.toggled.connect(lambda checked, idx=row_idx: self._on_radio(idx, checked))
+            rb_wrap = QWidget()
+            rl = QHBoxLayout(rb_wrap)
+            rl.setAlignment(Qt.AlignCenter)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.addWidget(rb)
+
+            name_it = QTableWidgetItem(e["name"])
+            name_it.setFlags(name_it.flags() & ~Qt.ItemIsEditable)
+            name_it.setData(Qt.UserRole, eid)
+
+            override_it = QTableWidgetItem(info["args_override"] if info else "")
+
+            self.emu_table.setCellWidget(row_idx, 0, chk_wrap)
+            self.emu_table.setCellWidget(row_idx, 1, rb_wrap)
+            self.emu_table.setItem(row_idx, 2, name_it)
+            self.emu_table.setItem(row_idx, 3, override_it)
+
+    def _on_table_cell_clicked(self, row: int, column: int) -> None:
+        wrap_chk = self.emu_table.cellWidget(row, 0)
+        wrap_rb = self.emu_table.cellWidget(row, 1)
+        if wrap_chk and column in (0, 2):
+            chk = wrap_chk.findChild(QCheckBox)
+            if chk:
+                chk.setChecked(not chk.isChecked())
+                if chk.isChecked() and not any(r.isChecked() for r in self._radios):
+                    if wrap_rb:
+                        rb = wrap_rb.findChild(QRadioButton)
+                        if rb:
+                            rb.setChecked(True)
+
+    def _on_radio(self, active_idx: int, checked: bool) -> None:
+        if not checked:
+            return
+        for idx, rb in enumerate(self._radios):
+            if idx != active_idx and rb.isChecked():
+                rb.blockSignals(True)
+                rb.setChecked(False)
+                rb.blockSignals(False)
+        # Se marco come predefinito un emulatore, lo spunto anche come abbinato
+        wrap = self.emu_table.cellWidget(active_idx, 0)
+        if wrap:
+            chk = wrap.findChild(QCheckBox)
+            if chk and not chk.isChecked():
+                chk.setChecked(True)
+
+    def _on_emu_table_context(self, pos) -> None:
+        row = self.emu_table.rowAt(pos.y())
+        if row < 0:
+            return
+        item = self.emu_table.item(row, 2)
+        if not item:
+            return
+        eid = item.data(Qt.UserRole)
+        emu = self.db.get_emulator(eid)
+        if not emu:
+            return
+
+        menu = QMenu(self)
+        menu.addAction(f"Modifica '{emu['name']}'…", lambda: self._edit_emulator_by_id(eid))
+        menu.addSeparator()
+        menu.addAction(f"Elimina '{emu['name']}'", lambda: self._delete_emulator_by_id(eid))
+        menu.exec(self.emu_table.viewport().mapToGlobal(pos))
+
+    def _edit_emulator_by_id(self, eid: int) -> None:
+        emu = self.db.get_emulator(eid)
+        if emu and EmulatorEditDialog(self, self.db, emu).exec() == QDialog.Accepted:
+            self._populate_emulators()
+
+    def _delete_emulator_by_id(self, eid: int) -> None:
+        emu = self.db.get_emulator(eid)
+        if emu and QMessageBox.question(self, "Elimina emulatore", f"Eliminare '{emu['name']}'?") == QMessageBox.Yes:
+            self.db.delete_emulator(eid)
+            self._populate_emulators()
+
+    def _on_logo_text_changed(self) -> None:
+        if not self._applying_white_bg:
+            p = self.logo_ed.text().strip()
+            if p and _looks_like_white_bg_logo(p):
+                self._logo_raw_path = ""
+                self._logo_has_white_bg = True
+            else:
+                self._logo_raw_path = p
+                self._logo_has_white_bg = False
+        self._refresh_logo_preview()
+
+    def _clear_logo(self) -> None:
+        dirs_to_clean: set[str] = set()
+        plat_name = self.name_ed.text().strip()
+        if plat_name:
+            dirs_to_clean.add(os.path.join(self.db.root, "media", safe_name(plat_name), "logos"))
+        if self.plat and "logo_path" in self.plat.keys() and self.plat["logo_path"]:
+            resolved = self.db.resolve(self.plat["logo_path"])
+            if resolved:
+                dirs_to_clean.add(os.path.dirname(resolved))
+        for cur in (self.logo_ed.text().strip(), self._logo_raw_path):
+            if cur and os.path.basename(cur).startswith("_platform_logo"):
+                dirs_to_clean.add(os.path.dirname(cur))
+        for d in dirs_to_clean:
+            if not d or not os.path.isdir(d):
+                continue
+            for fn in os.listdir(d):
+                if fn.startswith("_platform_logo"):
+                    try:
+                        os.remove(os.path.join(d, fn))
+                    except OSError:
+                        pass
+        if self.plat is not None:
+            self.db._conn().execute("UPDATE platforms SET logo_path='' WHERE id=?", (self.plat["id"],))
+            self.db._conn().commit()
+        self._logo_raw_path = ""
+        self._logo_has_white_bg = False
+        self.logo_ed.clear()
+
+    def _refresh_logo_preview(self) -> None:
+        path = self.logo_ed.text().strip()
+        if hasattr(self, "logo_del_btn"):
+            self.logo_del_btn.setEnabled(bool(path))
+        if hasattr(self, "white_bg_btn"):
+            if self._logo_has_white_bg:
+                self.white_bg_btn.setText("Rimuovi sfondo bianco")
+                self.white_bg_btn.setToolTip("Ripristina il logo originale senza sfondo bianco")
+            else:
+                self.white_bg_btn.setText("Sfondo bianco")
+                self.white_bg_btn.setToolTip("Applica in automatico uno sfondo bianco dietro il logo")
+        if path and os.path.isfile(path):
+            im = QImage(path)
+            if not im.isNull():
+                orig_w, orig_h = im.width(), im.height()
+                if max(orig_w, orig_h) > 600:
+                    im = im.scaled(600, 600, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                im = _trim_transparent_margins(im)
+                pm = QPixmap.fromImage(im)
+                self.logo_dim_lbl.setText(f"{orig_w}×{orig_h} px")
+                self.logo_preview.setPreviewPixmap(pm)
+                self.logo_preview.setToolTip(path)
+                if hasattr(self, "white_bg_btn"):
+                    self.white_bg_btn.setEnabled(True)
+                return
+        self.logo_preview.setPreviewPixmap(None)
+        self.logo_preview.setToolTip("")
+        self.logo_dim_lbl.setText("Nessun logo")
+        if hasattr(self, "white_bg_btn"):
+            self.white_bg_btn.setEnabled(False)
+
+    def _apply_white_logo_bg(self) -> None:
+        if self._logo_has_white_bg:
+            cur_path = self.logo_ed.text().strip()
+            raw_path = self._logo_raw_path
+            if not raw_path or not os.path.isfile(raw_path):
+                plat_name = self.name_ed.text().strip()
+                if plat_name:
+                    dest_dir = os.path.join(self.db.root, "media", safe_name(plat_name), "logos")
+                    os.makedirs(dest_dir, exist_ok=True)
+                    nobg_path = os.path.join(dest_dir, "_platform_logo_nobg.png")
+                else:
+                    nobg_path = os.path.splitext(cur_path)[0] + "_nobg.png"
+                if _strip_white_bg_logo(cur_path, nobg_path):
+                    raw_path = nobg_path
+                    self._logo_raw_path = nobg_path
+                else:
+                    return
+            self._logo_has_white_bg = False
+            self._applying_white_bg = True
+            try:
+                if raw_path and os.path.abspath(raw_path) != os.path.abspath(cur_path):
+                    self.logo_ed.setText(raw_path)
+                else:
+                    self._refresh_logo_preview()
+            finally:
+                self._applying_white_bg = False
+            return
+
+        path = self._logo_raw_path or self.logo_ed.text().strip()
+        if not path or not os.path.isfile(path):
+            return
+        img = QImage(path)
+        if img.isNull():
+            return
+        if max(img.width(), img.height()) > 1000:
+            img = img.scaled(1000, 1000, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        img = _trim_transparent_margins(img)
+        pad_x = max(8, img.width() // 45)
+        pad_y = max(4, img.height() // 25)
+        out_w = img.width() + 2 * pad_x
+        out_h = img.height() + 2 * pad_y
+        canvas = QImage(out_w, out_h, QImage.Format_ARGB32)
+        canvas.fill(Qt.transparent)
+        p = QPainter(canvas)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        radius = min(10, max(4, min(out_w, out_h) // 8))
+        bg_path = QPainterPath()
+        bg_path.addRoundedRect(0, 0, out_w, out_h, radius, radius)
+        p.fillPath(bg_path, QColor("#ffffff"))
+        p.drawImage(pad_x, pad_y, img)
+        p.end()
+
+        plat_name = self.name_ed.text().strip()
+        if plat_name:
+            dest_dir = os.path.join(self.db.root, "media", safe_name(plat_name), "logos")
+            os.makedirs(dest_dir, exist_ok=True)
+            out_path = os.path.join(dest_dir, "_platform_logo_whitebg.png")
+        else:
+            out_path = os.path.splitext(path)[0] + "_whitebg.png"
+
+        if canvas.save(out_path, "PNG"):
+            self._logo_has_white_bg = True
+            self._applying_white_bg = True
+            try:
+                if os.path.abspath(out_path) == os.path.abspath(self.logo_ed.text().strip()):
+                    self._refresh_logo_preview()
+                else:
+                    self.logo_ed.setText(out_path)
+            finally:
+                self._applying_white_bg = False
+
+    def _on_preset_selected(self) -> None:
+        if self.preset_cb is None:
+            return
+        data = self.preset_cb.currentData()
+        if not data:
+            return
+        p_name, p_icon, p_exts, _p_prof = data
+        self.name_ed.setText(p_name)
+        icon_file = os.path.join(self.db.root, "icons", p_icon)
+        if os.path.isfile(icon_file):
+            self.icon_ed.setText(icon_file)
+        self.ext_ed.setText(p_exts)
+
+    def _pick_logo_web(self) -> None:
+        name = self.name_ed.text().strip()
+        if not name:
+            QMessageBox.information(self, "Nome mancante", "Scrivi prima il nome della piattaforma per cercare il logo.")
+            self.name_ed.setFocus()
+            return
+        self.logo_dim_lbl.setText("👉 Clicca il logo su Google per ingrandirlo, poi trascinalo qui")
+        _open_browser_side_by_side(self, f"{name} console logo transparent")
+
+    def _quick_new_emulator(self) -> None:
+        dlg = EmulatorEditDialog(self, self.db)
+        if dlg.exec() == QDialog.Accepted:
+            self._populate_emulators()
+
+    def _save(self) -> None:
+        name = self.name_ed.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Nome mancante", "Inserisci il nome della piattaforma.")
+            return
+
+        icon_raw = self.icon_ed.text().strip()
+        logo_raw = self.logo_ed.text().strip()
+        rom_dir = self.rom_ed.text().strip()
+        exts = self.ext_ed.text().strip()
+
+        # Copia icona e logo in media/<Console>/logos/ se scelti dall'esterno
+        media_logos = os.path.join(self.db.root, "media", safe_name(name), "logos")
+        icon_final = icon_raw
+        if icon_raw and os.path.isfile(icon_raw):
+            os.makedirs(media_logos, exist_ok=True)
+            ext = os.path.splitext(icon_raw)[1].lower()
+            dst = os.path.join(media_logos, f"_platform_icon{ext}")
+            if os.path.abspath(icon_raw) != os.path.abspath(dst):
+                shutil.copy2(icon_raw, dst)
+            icon_final = dst
+
+        logo_final = logo_raw
+        if logo_raw and os.path.isfile(logo_raw):
+            os.makedirs(media_logos, exist_ok=True)
+            dst_orig_kept = ""
+            # Salva prima l'originale, prima che dst_logo sovrascriva _platform_logo.*
+            if self._logo_has_white_bg and self._logo_raw_path and os.path.isfile(self._logo_raw_path):
+                orig_ext = os.path.splitext(self._logo_raw_path)[1].lower() or ".png"
+                dst_orig = os.path.join(media_logos, f"_platform_logo_orig{orig_ext}")
+                if os.path.abspath(self._logo_raw_path) != os.path.abspath(dst_orig):
+                    shutil.copy2(self._logo_raw_path, dst_orig)
+                dst_orig_kept = os.path.abspath(dst_orig)
+            ext = os.path.splitext(logo_raw)[1].lower()
+            dst_logo = os.path.join(media_logos, f"_platform_logo{ext}")
+            if os.path.abspath(logo_raw) != os.path.abspath(dst_logo):
+                shutil.copy2(logo_raw, dst_logo)
+            logo_final = dst_logo
+            # Solo dopo aver copiato dst_logo si possono rimuovere eventuali _platform_logo_orig o temporanei
+            for old_ext in IMAGE_EXTS:
+                old_orig = os.path.join(media_logos, f"_platform_logo_orig{old_ext}")
+                if os.path.isfile(old_orig) and os.path.abspath(old_orig) != dst_orig_kept:
+                    try:
+                        os.remove(old_orig)
+                    except OSError:
+                        pass
+            for tmp_name in ("_platform_logo_whitebg.png", "_platform_logo_nobg.png"):
+                tmp_p = os.path.join(media_logos, tmp_name)
+                if os.path.isfile(tmp_p):
+                    try:
+                        os.remove(tmp_p)
+                    except OSError:
+                        pass
+        elif os.path.isdir(media_logos):
+            for old_ext in IMAGE_EXTS:
+                old_orig = os.path.join(media_logos, f"_platform_logo_orig{old_ext}")
+                if os.path.isfile(old_orig):
+                    try:
+                        os.remove(old_orig)
+                    except OSError:
+                        pass
+
+        scan_sub = 1 if self.scan_subdirs_chk.isChecked() else 0
+        keep_str = 1 if (scan_sub and self.keep_structure_chk.isChecked()) else 0
+
+        try:
+            if self.plat is None:
+                pid = self.db.add_platform(
+                    name,
+                    icon_final,
+                    rom_dir,
+                    exts,
+                    parent_id=self.parent_id,
+                    logo_path=logo_final,
+                    scan_subdirs=scan_sub,
+                    keep_structure=keep_str,
+                )
+                if self.parent_id is None:
+                    from scraper import get_platform_default_fields
+                    prof_name = name
+                    if self.preset_cb is not None and self.preset_cb.currentData():
+                        prof_name = self.preset_cb.currentData()[0]
+                    prof = get_platform_default_fields(prof_name)
+                    cfg = Config(self.db.root)
+                    cfg.data.setdefault("metadata_fields_by_platform", {})[str(pid)] = prof
+                    cfg.data["metadata_scope"] = "per_platform"
+                    cfg.save()
+            else:
+                pid = self.plat["id"]
+                self.db.update_platform(
+                    pid,
+                    name,
+                    icon_final,
+                    rom_dir,
+                    exts,
+                    parent_id=self.parent_id,
+                    logo_path=logo_final,
+                    scan_subdirs=scan_sub,
+                    keep_structure=keep_str,
+                )
+        except sqlite3.IntegrityError as exc:
+            if "UNIQUE" in str(exc).upper():
+                QMessageBox.warning(self, "Duplicato", f"Esiste già una piattaforma o sotto-sezione chiamata '{name}'.")
+            else:
+                QMessageBox.warning(self, "Errore database", f"Impossibile salvare la piattaforma:\n{exc}")
+            return
+
+        links: list[tuple[int, bool, str]] = []
+        for row_idx in range(self.emu_table.rowCount()):
+            chk = self.emu_table.cellWidget(row_idx, 0).findChild(QCheckBox)
+            rb = self.emu_table.cellWidget(row_idx, 1).findChild(QRadioButton)
+            if chk and chk.isChecked():
+                eid = self.emu_table.item(row_idx, 2).data(Qt.UserRole)
+                override = self.emu_table.item(row_idx, 3).text().strip()
+                links.append((eid, bool(rb and rb.isChecked()), override))
+        self.db.set_platform_emulators(pid, links)
+
+        self.saved_id = pid
+        self.accept()
+
+
+class PlatformManagerDialog(QDialog):
+    platforms_changed = Signal()
+
+    def __init__(self, parent: QWidget, db: Database):
+        super().__init__(parent)
+        self.db = db
+        self.changed = False
+        self.setWindowTitle("Gestisci Piattaforme")
+        self.resize(640, 400)
+
+        lay = QHBoxLayout(self)
+        self.list_w = QListWidget()
+        self.list_w.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list_w.customContextMenuRequested.connect(self._on_context_menu)
+        self.list_w.itemDoubleClicked.connect(lambda _: self._edit())
+        lay.addWidget(self.list_w, 1)
+
+        col = QVBoxLayout()
+        for label, slot in (
+            ("Nuova Piattaforma…", self._new),
+            ("Modifica…", self._edit),
+            ("Scansiona ROM", self._scan),
+            ("Elimina", self._delete),
+        ):
+            b = QPushButton(label)
+            b.clicked.connect(slot)
+            col.addWidget(b)
+        col.addStretch(1)
+        close_b = QPushButton("Chiudi")
+        close_b.clicked.connect(self.accept)
+        col.addWidget(close_b)
+        lay.addLayout(col)
+
+        self._reload()
+
+    def _reload(self) -> None:
+        self.list_w.clear()
+        for p in self.db.list_platforms():
+            emus = self.db.platform_emulators(p["id"])
+            emu_lbl = emus[0]["name"] if emus else "Nessun emulatore"
+            it = QListWidgetItem(f"{p['name']}  ({p['game_count']} giochi)   —   {emu_lbl}")
+            it.setData(Qt.UserRole, p["id"])
+            self.list_w.addItem(it)
+
+    def _selected_id(self) -> Optional[int]:
+        it = self.list_w.currentItem()
+        return it.data(Qt.UserRole) if it else None
+
+    def _new(self) -> None:
+        dlg = PlatformDialog(self, self.db)
+        if dlg.exec() == QDialog.Accepted:
+            if dlg.saved_id is not None:
+                plat = self.db.get_platform(dlg.saved_id)
+                if plat and plat["rom_dir"]:
+                    self.db.scan_platform(dlg.saved_id)
+            self.changed = True
+            self._reload()
+            self.platforms_changed.emit()
+
+    def _edit(self) -> None:
+        pid = self._selected_id()
+        if pid is None:
+            return
+        plat = self.db.get_platform(pid)
+        if plat and PlatformDialog(self, self.db, plat).exec() == QDialog.Accepted:
+            new_plat = self.db.get_platform(pid)
+            if new_plat and new_plat["rom_dir"]:
+                changed_scan_cfg = (
+                    new_plat["rom_dir"] != plat["rom_dir"]
+                    or new_plat["extensions"] != plat["extensions"]
+                    or new_plat["scan_subdirs"] != plat["scan_subdirs"]
+                    or new_plat["keep_structure"] != plat["keep_structure"]
+                    or not self.db.list_games(pid, include_subplatforms=False)
+                )
+                if changed_scan_cfg:
+                    self.db.scan_platform(pid)
+            self.changed = True
+            self._reload()
+            self.platforms_changed.emit()
+
+    def _scan(self) -> None:
+        pid = self._selected_id()
+        if pid is None:
+            return
+        res = self.db.scan_platform(pid)
+        self.changed = True
+        self._reload()
+        QMessageBox.information(
+            self, "Scansione completata", f"Aggiunti: {res['added']}\nRimossi: {res['removed']}"
+        )
+
+    def _delete(self) -> None:
+        pid = self._selected_id()
+        if pid is None:
+            return
+        plat = self.db.get_platform(pid)
+        if plat and QMessageBox.question(
+            self,
+            t("del_plat_title"),
+            t("del_plat_confirm", name=plat["name"]),
+        ) == QMessageBox.Yes:
+            self.db.delete_platform(pid)
+            self.changed = True
+            self._reload()
+            self.platforms_changed.emit()
+
+    def _on_context_menu(self, pos) -> None:
+        it = self.list_w.itemAt(pos)
+        if it is None:
+            return
+        self.list_w.setCurrentItem(it)
+        menu = QMenu(self)
+        menu.addAction("Modifica…", self._edit)
+        menu.addAction("Scansiona ROM", self._scan)
+        menu.addSeparator()
+        menu.addAction("Elimina", self._delete)
+        menu.exec(self.list_w.viewport().mapToGlobal(pos))
+
+
+# --------------------------------------------------------------------------
+# Selezione immagine dal web stile Playnite (griglia pulita con risoluzioni)
+# --------------------------------------------------------------------------
+

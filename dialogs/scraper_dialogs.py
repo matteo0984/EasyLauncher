@@ -1,0 +1,1153 @@
+"""
+dialogs/scraper_dialogs.py - Worker QThread e finestre per lo scraping batch e impostazioni metadati.
+"""
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import sqlite3
+import time
+from typing import Optional
+
+import requests
+from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSizeGrip,
+    QSizePolicy,
+    QSlider,
+    QStyle,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from database import (
+    Config,
+    Database,
+    IMAGE_EXTS,
+    create_backup,
+    inspect_backup,
+    restore_backup,
+    safe_name,
+)
+from i18n import get_lang, t
+from scraper import ScraperManager
+
+
+class SingleScrapeWorker(QThread):
+    finished_scrape = Signal(bool, str)
+
+    def __init__(self, root: str, game_id: int):
+        super().__init__()
+        self.root = root
+        self.game_id = game_id
+
+    def run(self) -> None:
+        db = Database(self.root)
+        cfg = Config(self.root)
+        try:
+            game = db.get_game(self.game_id)
+            if game is None:
+                self.finished_scrape.emit(False, "Gioco non trovato.")
+                return
+            plat = db.get_platform(game["platform_id"])
+            if plat is None:
+                self.finished_scrape.emit(False, "Piattaforma non trovata.")
+                return
+            mgr = ScraperManager(db, cfg)
+            ok, msg = mgr.scrape_game(game, plat, overwrite_manual=True)
+            self.finished_scrape.emit(ok, msg)
+        finally:
+            db.close()
+
+
+class BatchScrapeWorker(QThread):
+    progress = Signal(int, int, str)
+    completed = Signal(dict)
+
+    def __init__(self, root: str, platform_id: Optional[int], only_missing: bool):
+        super().__init__()
+        self.root = root
+        self.platform_id = platform_id
+        self.only_missing = only_missing
+        self._stop = False
+
+    def stop(self) -> None:
+        self._stop = True
+
+    def run(self) -> None:
+        db = Database(self.root)
+        cfg = Config(self.root)
+        try:
+            mgr = ScraperManager(db, cfg)
+            stats = mgr.scrape_platform(
+                self.platform_id,
+                only_missing=self.only_missing,
+                on_progress=lambda i, t, m: self.progress.emit(i, t, m),
+                should_stop=lambda: self._stop,
+            )
+            self.completed.emit(stats)
+        except Exception as exc:
+            self.progress.emit(0, 0, f"Errore durante la scansione: {exc}")
+            self.completed.emit({"updated": 0, "skipped": 0, "failed": 0})
+        finally:
+            db.close()
+
+
+
+
+_ALL_SOURCES: list[tuple[str, str]] = [
+    ("igdb", "IGDB"),
+    ("nintendo", "Nintendo EU"),
+    ("launchbox", "LaunchBox GamesDB"),
+    ("adb", "ArcadeDB"),
+    ("steamgriddb", "SteamGridDB"),
+    ("steam", "Steam Store"),
+    ("gog", "GOG"),
+    ("wikipedia", "Wikipedia"),
+    ("wikidata", "Wikidata"),
+    ("screenscraper", "ScreenScraper.fr"),
+    ("thegamesdb", "TheGamesDB"),
+    ("libretro", "Libretro Thumbnails"),
+]
+_SOURCE_NAME_MAP: dict[str, str] = dict(_ALL_SOURCES)
+
+_METADATA_FIELDS: list[tuple[str, str, list[str]]] = [
+    ("title", "Titolo", ["screenscraper", "igdb", "nintendo", "launchbox", "adb", "thegamesdb", "steam", "gog", "wikipedia", "wikidata"]),
+    ("genre", "Genere", ["igdb", "nintendo", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
+    ("release_year", "Data di uscita / Anno", ["igdb", "nintendo", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
+    ("developer", "Sviluppatore", ["igdb", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
+    ("publisher", "Editore", ["igdb", "nintendo", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
+    ("players", "Giocatori", ["screenscraper", "nintendo", "launchbox", "adb", "thegamesdb"]),
+    ("description", "Descrizione", ["screenscraper", "nintendo", "igdb", "launchbox", "adb", "thegamesdb", "steam", "wikipedia", "wikidata"]),
+    ("rating", "Valutazione", ["igdb", "screenscraper"]),
+    ("boxart", "Immagine di copertina", ["libretro", "nintendo", "launchbox", "steamgriddb", "adb", "screenscraper", "thegamesdb", "igdb", "steam", "gog", "wikipedia", "wikidata"]),
+    ("logo", "Logo / Locandina", ["libretro", "launchbox", "steamgriddb", "adb", "screenscraper", "steam", "gog", "thegamesdb", "igdb", "wikipedia", "wikidata"]),
+    ("screenshot", "Screenshot", ["libretro", "launchbox", "adb", "screenscraper", "igdb", "thegamesdb", "steam", "gog"]),
+]
+
+
+class _SourceMultiCombo(QPushButton):
+    """Pulsante stile Playnite che apre un popup con checkbox e priorita' ▲/▼ per le fonti."""
+
+    changed = Signal()
+
+    def __init__(self, active_sources: list[str], parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._order: list[str] = list(active_sources)
+        for sid, _ in _ALL_SOURCES:
+            if sid not in self._order:
+                self._order.append(sid)
+        self._enabled: set[str] = set(active_sources)
+        self._popup: Optional[QFrame] = None
+        self._list_w: Optional[QListWidget] = None
+
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumWidth(240)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setStyleSheet(
+            "QPushButton { text-align: left; padding: 5px 10px; background-color: #16181e; "
+            "border: 1px solid #353b4a; border-radius: 4px; color: #e6e8ee; } "
+            "QPushButton:hover { border-color: #f58a1f; }"
+        )
+        self.clicked.connect(self._open_popup)
+        self._full_text = ""
+        self._refresh_text()
+
+    def _refresh_text(self) -> None:
+        names = [_SOURCE_NAME_MAP[s] for s in self._order if s in self._enabled and s in _SOURCE_NAME_MAP]
+        self._full_text = ", ".join(names) if names else "(Nessuna fonte selezionata)"
+        self.setToolTip(self._full_text)
+        self._apply_elide()
+
+    def _apply_elide(self) -> None:
+        avail = max(self.width() - 28, 220)
+        elided = self.fontMetrics().elidedText(self._full_text, Qt.ElideRight, avail)
+        self.setText(f"{elided}   ▾")
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply_elide()
+
+    def selected_sources(self) -> list[str]:
+        return [s for s in self._order if s in self._enabled]
+
+    def set_sources(self, sources: list[str]) -> None:
+        valid = [s for s in sources if s in _SOURCE_NAME_MAP]
+        self._enabled = set(valid)
+        new_order = list(valid)
+        for sid, _ in _ALL_SOURCES:
+            if sid not in new_order:
+                new_order.append(sid)
+        self._order = new_order
+        self._refresh_text()
+
+    def _open_popup(self) -> None:
+        if self._popup and self._popup.isVisible():
+            self._popup.close()
+            return
+
+        pop = QFrame(self, Qt.Popup)
+        pop.setStyleSheet(
+            "QFrame { background-color: #1b1e25; border: 1px solid #f58a1f; border-radius: 5px; }"
+        )
+        lay = QHBoxLayout(pop)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(6)
+
+        lw = QListWidget(pop)
+        lw.setFixedWidth(220)
+        lw.setFixedHeight(min(300, 24 * len(self._order) + 12))
+        for sid in self._order:
+            it = QListWidgetItem(_SOURCE_NAME_MAP.get(sid, sid))
+            it.setData(Qt.UserRole, sid)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if sid in self._enabled else Qt.Unchecked)
+            lw.addItem(it)
+
+        def sync_from_list() -> None:
+            self._order = [lw.item(i).data(Qt.UserRole) for i in range(lw.count())]
+            self._enabled = {
+                lw.item(i).data(Qt.UserRole)
+                for i in range(lw.count())
+                if lw.item(i).checkState() == Qt.Checked
+            }
+            self._refresh_text()
+            self.changed.emit()
+
+        lw.itemChanged.connect(lambda _: sync_from_list())
+        lay.addWidget(lw)
+
+        btns = QVBoxLayout()
+        btns.setSpacing(4)
+        up_b = QPushButton("▲", pop)
+        dn_b = QPushButton("▼", pop)
+        up_b.setFixedSize(28, 28)
+        dn_b.setFixedSize(28, 28)
+
+        def move_item(delta: int) -> None:
+            r = lw.currentRow()
+            if r < 0:
+                return
+            t = r + delta
+            if not (0 <= t < lw.count()):
+                return
+            it = lw.takeItem(r)
+            lw.insertItem(t, it)
+            lw.setCurrentRow(t)
+            sync_from_list()
+
+        up_b.clicked.connect(lambda: move_item(-1))
+        dn_b.clicked.connect(lambda: move_item(1))
+        btns.addWidget(up_b)
+        btns.addWidget(dn_b)
+        btns.addStretch(1)
+        lay.addLayout(btns)
+
+        self._popup = pop
+        self._list_w = lw
+        pos = self.mapToGlobal(self.rect().bottomLeft())
+        pop.move(pos)
+        pop.show()
+
+
+class MetadataSettingsWidget(QWidget):
+    def __init__(
+        self,
+        config: Config,
+        parent: Optional[QWidget] = None,
+        standalone: bool = False,
+        db: Optional[Database] = None,
+        default_platform_id: Optional[int] = None,
+    ):
+        super().__init__(parent)
+        self.config = config
+        self._db = db
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(8)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.NoFrame)
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setSpacing(8)
+        lay.setContentsMargins(4, 4, 8, 4)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
+        keys = config.get("api_keys", {})
+        saved_fields = config.get("metadata_fields", {})
+
+        def _open_url(url: str) -> None:
+            if not QDesktopServices.openUrl(QUrl(url)):
+                import webbrowser
+                webbrowser.open(url)
+
+        def make_hint(html_txt: str) -> QLabel:
+            lbl = QLabel(html_txt)
+            lbl.setObjectName("MutedHint")
+            lbl.setWordWrap(True)
+            lbl.setTextFormat(Qt.RichText)
+            lbl.setTextInteractionFlags(Qt.TextBrowserInteraction)
+            lbl.setOpenExternalLinks(False)
+            lbl.linkActivated.connect(_open_url)
+            lbl.setContentsMargins(0, 2, 0, 4)
+            return lbl
+
+        def make_section_title(text: str) -> QLabel:
+            lbl = QLabel(text)
+            lbl.setStyleSheet("font-size: 10.5pt; font-weight: bold; color: #f58a1f; margin-top: 6px;")
+            return lbl
+
+        # --- 1. Lingua preferita ---
+        lang_row = QHBoxLayout()
+        lang_lbl = make_section_title(t("meta_lang_lbl"))
+        self.lang_cb = QComboBox()
+        for label, code in (
+            ("Italiano", "it"),
+            ("English", "en"),
+            ("Français", "fr"),
+            ("Español", "es"),
+            ("Deutsch", "de"),
+        ):
+            self.lang_cb.addItem(label, code)
+        cur_lang = config.get("metadata_language", get_lang())
+        l_idx = self.lang_cb.findData(cur_lang)
+        if l_idx >= 0:
+            self.lang_cb.setCurrentIndex(l_idx)
+        lang_hint = make_hint(t("meta_lang_hint"))
+        lang_row.addWidget(lang_lbl)
+        lang_row.addWidget(self.lang_cb)
+        lang_row.addStretch(1)
+        lay.addLayout(lang_row)
+        lay.addWidget(lang_hint)
+
+        # --- 2. Matrice Fonti Metadati per Campo (stile Playnite) ---
+        lay.addWidget(make_section_title(t("meta_sources_title")))
+
+        self._global_draft: dict = json.loads(json.dumps(saved_fields)) if saved_fields else {}
+        raw_by_plat = config.get("metadata_fields_by_platform", {}) or {}
+        self._per_plat_draft: dict[str, dict] = json.loads(json.dumps(raw_by_plat))
+
+        scope_row = QHBoxLayout()
+        scope_row.setSpacing(10)
+        scope_lbl = QLabel("Piattaforma:")
+        self.plat_scope_cb = QComboBox()
+        self.plat_scope_cb.setMinimumWidth(180)
+        self.plat_scope_cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+
+        db_tmp: Optional[Database] = None
+        try:
+            db_ref = self._db
+            if db_ref is None and getattr(self.config, "root", ""):
+                db_tmp = Database(self.config.root)
+                db_ref = db_tmp
+            if db_ref is not None:
+                for p in db_ref.list_platforms():
+                    if "parent_id" in p.keys() and p["parent_id"]:
+                        continue
+                    self.plat_scope_cb.addItem(p["name"], str(p["id"]))
+                if default_platform_id is not None:
+                    root_pid = default_platform_id
+                    seen_pids: set[int] = set()
+                    while root_pid not in seen_pids:
+                        seen_pids.add(root_pid)
+                        cur_p = db_ref.get_platform(root_pid)
+                        if cur_p and "parent_id" in cur_p.keys() and cur_p["parent_id"]:
+                            root_pid = int(cur_p["parent_id"])
+                        else:
+                            break
+                    p_idx = self.plat_scope_cb.findData(str(root_pid))
+                    if p_idx >= 0:
+                        self.plat_scope_cb.setCurrentIndex(p_idx)
+        finally:
+            if db_tmp is not None:
+                db_tmp.close()
+
+        self.plat_scope_cb.setEnabled(self.plat_scope_cb.count() > 0)
+        scope_row.addWidget(scope_lbl)
+        scope_row.addWidget(self.plat_scope_cb, 1)
+        lay.addLayout(scope_row)
+
+        self._active_plat_key = str(self.plat_scope_cb.currentData() or "")
+        from scraper import get_platform_default_fields
+        for i in range(self.plat_scope_cb.count()):
+            pkey = str(self.plat_scope_cb.itemData(i) or "")
+            pname = self.plat_scope_cb.itemText(i)
+            if pkey and not self._per_plat_draft.get(pkey):
+                self._per_plat_draft[pkey] = get_platform_default_fields(pname)
+
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(6)
+        self.global_src_cb = _SourceMultiCombo(["libretro", "igdb", "screenscraper"], self)
+        apply_all_btn = QPushButton("Applica")
+        ctrl_row.addWidget(self.global_src_cb, 1)
+        ctrl_row.addWidget(apply_all_btn)
+        lay.addLayout(ctrl_row)
+
+        ctrl_row2 = QHBoxLayout()
+        ctrl_row2.setSpacing(6)
+        select_all_btn = QPushButton("Seleziona tutto")
+        deselect_all_btn = QPushButton("Deseleziona tutto")
+        self.reset_defaults_btn = QPushButton("↺ Ripristina ordine default")
+        self.reset_defaults_btn.setToolTip("Ripristina l'ordine consigliato delle fonti per tutti i campi")
+        ctrl_row2.addWidget(select_all_btn)
+        ctrl_row2.addWidget(deselect_all_btn)
+        ctrl_row2.addWidget(self.reset_defaults_btn)
+        ctrl_row2.addStretch(1)
+        lay.addLayout(ctrl_row2)
+
+        matrix_frame = QFrame()
+        matrix_frame.setStyleSheet(
+            "QFrame#MatrixBox { background-color: #1b1e25; border: 1px solid #2b303c; border-radius: 6px; }"
+        )
+        matrix_frame.setObjectName("MatrixBox")
+        matrix_lay = QGridLayout(matrix_frame)
+        matrix_lay.setContentsMargins(12, 10, 12, 10)
+        matrix_lay.setVerticalSpacing(6)
+        matrix_lay.setHorizontalSpacing(10)
+
+        self._field_controls: dict[str, tuple[QCheckBox, _SourceMultiCombo]] = {}
+        self.extra_shots_cb = QComboBox(matrix_frame)
+        self.extra_shots_cb.addItem(t("meta_extra_shots_0"), 0)
+        for n_ex in (1, 2, 3):
+            self.extra_shots_cb.addItem(t("meta_extra_shots_n", n=n_ex), n_ex)
+        self.extra_shots_cb.setToolTip(t("meta_extra_shots_tip"))
+        self.extra_shots_cb.setMinimumWidth(96)
+
+        active_fields = (
+            self._per_plat_draft.get(self._active_plat_key, self._global_draft)
+            if self._active_plat_key
+            else self._global_draft
+        )
+        for row_idx, (fkey, flabel, default_srcs) in enumerate(_METADATA_FIELDS):
+            f_cfg = active_fields.get(fkey, {})
+            enabled = f_cfg.get("enabled", True)
+            active_srcs = f_cfg.get("sources", default_srcs)
+
+            lbl = QLabel(flabel)
+            lbl.setMinimumWidth(160)
+            chk = QCheckBox()
+            chk.setChecked(bool(enabled))
+            src_combo = _SourceMultiCombo(active_srcs, matrix_frame)
+
+            matrix_lay.addWidget(lbl, row_idx, 0)
+            matrix_lay.addWidget(chk, row_idx, 1)
+            if fkey == "screenshot":
+                ex_val = max(0, min(3, int(f_cfg.get("extra_count", 0) or 0)))
+                ex_idx = self.extra_shots_cb.findData(ex_val)
+                self.extra_shots_cb.setCurrentIndex(ex_idx if ex_idx >= 0 else 0)
+                shot_wrap = QWidget(matrix_frame)
+                shot_lay = QHBoxLayout(shot_wrap)
+                shot_lay.setContentsMargins(0, 0, 0, 0)
+                shot_lay.setSpacing(6)
+                shot_lay.addWidget(src_combo, 1)
+                shot_lay.addWidget(self.extra_shots_cb, 0)
+                matrix_lay.addWidget(shot_wrap, row_idx, 2)
+            else:
+                matrix_lay.addWidget(src_combo, row_idx, 2)
+            self._field_controls[fkey] = (chk, src_combo)
+
+        matrix_lay.setColumnStretch(2, 1)
+        lay.addWidget(matrix_frame)
+
+        def _snapshot_matrix() -> None:
+            snap = self._collect_matrix_dict()
+            if self._active_plat_key:
+                self._per_plat_draft[self._active_plat_key] = snap
+            else:
+                self._global_draft = snap
+
+        def _apply_matrix_from(src_dict: dict) -> None:
+            for fkey, _flabel, default_srcs in _METADATA_FIELDS:
+                chk, combo = self._field_controls[fkey]
+                f_cfg = src_dict.get(fkey, {})
+                chk.setChecked(bool(f_cfg.get("enabled", True)))
+                combo.set_sources(f_cfg.get("sources", default_srcs))
+                if fkey == "screenshot":
+                    ex_val = max(0, min(3, int(f_cfg.get("extra_count", 0) or 0)))
+                    ex_idx = self.extra_shots_cb.findData(ex_val)
+                    self.extra_shots_cb.setCurrentIndex(ex_idx if ex_idx >= 0 else 0)
+
+        def _on_scope_changed() -> None:
+            _snapshot_matrix()
+            self._active_plat_key = str(self.plat_scope_cb.currentData() or "")
+            if self._active_plat_key:
+                _apply_matrix_from(self._per_plat_draft.get(self._active_plat_key, self._global_draft))
+            else:
+                _apply_matrix_from(self._global_draft)
+
+        self.plat_scope_cb.currentIndexChanged.connect(lambda _idx: _on_scope_changed())
+
+        def on_apply_all() -> None:
+            srcs = self.global_src_cb.selected_sources()
+            for _, combo in self._field_controls.values():
+                combo.set_sources(srcs)
+
+        def on_reset_defaults() -> None:
+            plat_name = self.plat_scope_cb.currentText()
+            plat_defaults = get_platform_default_fields(plat_name)
+            for fkey, _flabel, default_srcs in _METADATA_FIELDS:
+                chk, combo = self._field_controls[fkey]
+                f_def = plat_defaults.get(fkey, {})
+                chk.setChecked(bool(f_def.get("enabled", True)))
+                combo.set_sources(f_def.get("sources", default_srcs))
+
+        apply_all_btn.clicked.connect(on_apply_all)
+        select_all_btn.clicked.connect(lambda: [c.setChecked(True) for c, _ in self._field_controls.values()])
+        deselect_all_btn.clicked.connect(lambda: [c.setChecked(False) for c, _ in self._field_controls.values()])
+        self.reset_defaults_btn.clicked.connect(on_reset_defaults)
+
+        # --- 3. Account / API Key opzionali ---
+        lay.addWidget(make_section_title("Account & Chiavi API (opzionali)"))
+        lay.addWidget(
+            make_hint(
+                '<b>Nintendo EU</b>, <b>LaunchBox GamesDB</b>, <b>ArcadeDB</b>, <b>Wikidata</b>, <b>Steam Store</b>, <b>GOG</b>, <b>Wikipedia</b> e <b>Libretro Thumbnails</b> '
+                'funzionano subito senza alcuna chiave API. '
+                'Inserisci qui sotto le credenziali opzionali per <b>IGDB</b>, <b>ScreenScraper.fr</b>, <b>TheGamesDB</b> e <b>SteamGridDB</b>.'
+            )
+        )
+
+        # IGDB
+        igdb_lbl = QLabel("<b>IGDB</b>  <span style='color:#9ba2b2;'>(Twitch Developer)</span>")
+        lay.addWidget(igdb_lbl)
+        form3 = QFormLayout()
+        form3.setVerticalSpacing(4)
+        form3.setContentsMargins(0, 0, 0, 0)
+        self.igdb_id_ed = QLineEdit(keys.get("igdb_client_id", ""))
+        self.igdb_sec_ed = QLineEdit(keys.get("igdb_client_secret", ""))
+        self.igdb_sec_ed.setEchoMode(QLineEdit.Password)
+        form3.addRow("Client ID:", self.igdb_id_ed)
+        form3.addRow("Client Secret:", self.igdb_sec_ed)
+        lay.addLayout(form3)
+
+        igdb_guide_row = QHBoxLayout()
+        igdb_guide_row.setContentsMargins(0, 2, 0, 4)
+        igdb_guide_row.setSpacing(8)
+        self.igdb_guide_btn = QPushButton(t("meta_guide_btn"))
+        self.igdb_guide_btn.setToolTip(t("meta_guide_tip"))
+        self.igdb_guide_btn.setStyleSheet("padding: 4px 12px;")
+
+        def _open_igdb_guide() -> None:
+            lang = get_lang()
+            candidates = [f"igdb_guide_{lang}.html"] if lang != "it" else []
+            candidates.append("igdb_guide.html")
+            for base in (self.config.root, os.path.dirname(os.path.abspath(__file__))):
+                for fname in candidates:
+                    gp = os.path.join(base, "docs", fname)
+                    if os.path.isfile(gp):
+                        if not QDesktopServices.openUrl(QUrl.fromLocalFile(gp)):
+                            import webbrowser
+                            webbrowser.open(f"file:///{gp.replace(os.sep, '/')}")
+                        return
+            QMessageBox.information(self, t("meta_guide_btn"), "File guida non trovato (docs/igdb_guide.html).")
+
+        self.igdb_guide_btn.clicked.connect(_open_igdb_guide)
+        igdb_guide_hint = QLabel(t("meta_guide_hint"))
+        igdb_guide_hint.setObjectName("MutedHint")
+        igdb_guide_row.addWidget(self.igdb_guide_btn)
+        igdb_guide_row.addWidget(igdb_guide_hint)
+        igdb_guide_row.addStretch(1)
+        lay.addLayout(igdb_guide_row)
+
+        # ScreenScraper
+        ss_lbl = QLabel("<b>ScreenScraper.fr</b>  <span style='color:#9ba2b2;'>(Retrogaming IT/EN)</span>")
+        lay.addWidget(ss_lbl)
+        form2 = QFormLayout()
+        form2.setVerticalSpacing(4)
+        form2.setContentsMargins(0, 0, 0, 0)
+        self.ss_user_ed = QLineEdit(keys.get("screenscraper_user", ""))
+        self.ss_pass_ed = QLineEdit(keys.get("screenscraper_password", ""))
+        self.ss_pass_ed.setEchoMode(QLineEdit.Password)
+        form2.addRow("Utente:", self.ss_user_ed)
+        form2.addRow("Password:", self.ss_pass_ed)
+        lay.addLayout(form2)
+        lay.addWidget(
+            make_hint(
+                'Sito web / Crea account gratuito: '
+                '<a style="color:#f58a1f;" href="https://www.screenscraper.fr/">https://www.screenscraper.fr/</a>'
+            )
+        )
+
+        # TheGamesDB
+        tgdb_lbl = QLabel("<b>TheGamesDB</b>")
+        lay.addWidget(tgdb_lbl)
+        form1 = QFormLayout()
+        form1.setVerticalSpacing(4)
+        form1.setContentsMargins(0, 0, 0, 0)
+        self.tgdb_ed = QLineEdit(keys.get("thegamesdb", ""))
+        form1.addRow("API Key:", self.tgdb_ed)
+        lay.addLayout(form1)
+        lay.addWidget(
+            make_hint(
+                'Sito web / Richiedi API Key gratuita: '
+                '<a style="color:#f58a1f;" href="https://thegamesdb.net/">https://thegamesdb.net/</a>'
+            )
+        )
+
+        # SteamGridDB
+        sgdb_lbl = QLabel("<b>SteamGridDB</b>  <span style='color:#9ba2b2;'>(Copertine verticali 600×900 e loghi PNG)</span>")
+        lay.addWidget(sgdb_lbl)
+        form4 = QFormLayout()
+        form4.setVerticalSpacing(4)
+        form4.setContentsMargins(0, 0, 0, 0)
+        self.sgdb_key_ed = QLineEdit(keys.get("steamgriddb", ""))
+        self.sgdb_key_ed.setEchoMode(QLineEdit.Password)
+        form4.addRow("API Key:", self.sgdb_key_ed)
+        lay.addLayout(form4)
+        lay.addWidget(
+            make_hint(
+                'Sito web / Genera API Key gratuita: '
+                '<a style="color:#f58a1f;" href="https://www.steamgriddb.com/profile/preferences/api">'
+                'https://www.steamgriddb.com/profile/preferences/api</a>'
+            )
+        )
+
+        # Barra inferiore fissa
+        bottom = QHBoxLayout()
+        note = QLabel("Impostazioni salvate in data/config.json nella cartella del programma.")
+        note.setObjectName("MutedHint")
+        bottom.addWidget(note, 1)
+        self.save_btn: Optional[QPushButton] = None
+        self._saved_timer = QTimer(self)
+        self._saved_timer.setSingleShot(True)
+        if not standalone:
+            self.saved_lbl = QLabel("")
+            self.saved_lbl.setStyleSheet("color: #f58a1f; font-weight: bold;")
+            self._saved_timer.timeout.connect(lambda: self.saved_lbl.setText(""))
+            self.save_btn = QPushButton(t("meta_save_btn"))
+            self.save_btn.setObjectName("AccentButton")
+            self.save_btn.setStyleSheet(
+                "QPushButton#AccentButton:disabled { background-color: #1f232c; color: #5c6375; border: 1px solid #2b303c; }"
+            )
+            self.save_btn.clicked.connect(self._save_inline)
+            bottom.addWidget(self.saved_lbl)
+            bottom.addWidget(self.save_btn)
+        outer.addLayout(bottom)
+
+        self._saved_snapshot: dict = self._build_payload()
+        self._update_dirty_state()
+
+        # Collega tutti i controlli al rilevamento modifiche
+        self.lang_cb.currentIndexChanged.connect(self._update_dirty_state)
+        self.plat_scope_cb.currentIndexChanged.connect(lambda _i: self._update_dirty_state())
+        for chk, combo in self._field_controls.values():
+            chk.stateChanged.connect(self._update_dirty_state)
+            combo.changed.connect(self._update_dirty_state)
+        self.extra_shots_cb.currentIndexChanged.connect(lambda _i: self._update_dirty_state())
+        apply_all_btn.clicked.connect(self._update_dirty_state)
+        select_all_btn.clicked.connect(self._update_dirty_state)
+        deselect_all_btn.clicked.connect(self._update_dirty_state)
+        self.reset_defaults_btn.clicked.connect(self._update_dirty_state)
+        for ed in (self.igdb_id_ed, self.igdb_sec_ed, self.ss_user_ed, self.ss_pass_ed, self.tgdb_ed, self.sgdb_key_ed):
+            ed.textChanged.connect(self._update_dirty_state)
+
+    def _collect_matrix_dict(self) -> dict:
+        out: dict = {}
+        for fkey, (chk, combo) in self._field_controls.items():
+            entry: dict = {
+                "enabled": chk.isChecked(),
+                "sources": combo.selected_sources(),
+            }
+            if fkey == "screenshot":
+                entry["extra_count"] = max(0, min(3, int(self.extra_shots_cb.currentData() or 0)))
+            out[fkey] = entry
+        return out
+
+    def _build_payload(self) -> dict:
+        global_draft = json.loads(json.dumps(self._global_draft))
+        per_plat_draft = json.loads(json.dumps(self._per_plat_draft))
+        current_snap = self._collect_matrix_dict()
+        key = str(self.plat_scope_cb.currentData() or self._active_plat_key)
+        if key:
+            per_plat_draft[key] = current_snap
+        else:
+            global_draft = current_snap
+        return {
+            "api_keys": {
+                "thegamesdb": self.tgdb_ed.text().strip(),
+                "screenscraper_user": self.ss_user_ed.text().strip(),
+                "screenscraper_password": self.ss_pass_ed.text().strip(),
+                "igdb_client_id": self.igdb_id_ed.text().strip(),
+                "igdb_client_secret": self.igdb_sec_ed.text().strip(),
+                "steamgriddb": self.sgdb_key_ed.text().strip(),
+            },
+            "metadata_scope": "per_platform",
+            "metadata_fields": global_draft,
+            "metadata_fields_by_platform": per_plat_draft,
+            "metadata_language": self.lang_cb.currentData() or "it",
+        }
+
+    def _update_dirty_state(self) -> None:
+        if self.save_btn is not None:
+            dirty = self._build_payload() != self._saved_snapshot
+            self.save_btn.setEnabled(dirty)
+
+    def save_to_config(self) -> None:
+        payload = self._build_payload()
+        self._global_draft = json.loads(json.dumps(payload["metadata_fields"]))
+        self._per_plat_draft = json.loads(json.dumps(payload["metadata_fields_by_platform"]))
+        for k, v in payload.items():
+            self.config.data[k] = v
+        self.config.save()
+        self._saved_snapshot = json.loads(json.dumps(payload))
+        self._update_dirty_state()
+
+    def _save_inline(self) -> None:
+        self.save_to_config()
+        if hasattr(self, "saved_lbl"):
+            self.saved_lbl.setText("Salvato!")
+            self._saved_timer.start(1000)
+
+
+# --------------------------------------------------------------------------
+# Scraping Batch + Tab Impostazione Metadati
+# --------------------------------------------------------------------------
+
+class ScrapeBatchDialog(QDialog):
+    def __init__(
+        self,
+        parent: QWidget,
+        db: Database,
+        default_platform_id: Optional[int] = None,
+        config: Optional[Config] = None,
+        initial_tab: int = 0,
+    ):
+        super().__init__(parent)
+        self.db = db
+        self.config = config or Config(db.root)
+        self.config.load()
+        self.worker: Optional[BatchScrapeWorker] = None
+        self.updated_any = False
+        self.continued_in_background = False
+        self._missing_report: Optional[dict] = None
+        self._start_ts: float = 0.0
+        self.setWindowTitle("Scarica Metadati e Copertine")
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setMouseTracking(True)
+        self.setMinimumSize(620, 480)
+        self.resize(980, 800)
+        self._drag_pos = None
+
+        outer_lay = QVBoxLayout(self)
+        outer_lay.setContentsMargins(0, 0, 0, 0)
+        card = QFrame(self)
+        card.setObjectName("FramelessCard")
+        card.setStyleSheet(
+            "QFrame#FramelessCard { background-color: #16181e; border: 1px solid #353b4a; border-radius: 9px; }"
+        )
+        outer_lay.addWidget(card)
+
+        root_lay = QVBoxLayout(card)
+        root_lay.setContentsMargins(12, 12, 12, 12)
+        self.tabs = QTabWidget()
+        root_lay.addWidget(self.tabs, 1)
+
+        # --- Tab 1: Scarica Metadati ---
+        tab_dl = QWidget()
+        lay = QVBoxLayout(tab_dl)
+        form = QFormLayout()
+
+        self.plat_cb = QComboBox()
+        self.plat_cb.addItem(t("all_platforms"), None)
+        all_plats = db.list_platforms()
+        plat_by_id = {p["id"]: p for p in all_plats}
+        children_map: dict[int, list[int]] = {}
+        for p in all_plats:
+            pid_up = p["parent_id"] if "parent_id" in p.keys() else None
+            if pid_up:
+                children_map.setdefault(pid_up, []).append(p["id"])
+
+        def _family_count(root_id: int) -> int:
+            tot = 0
+            q = [root_id]
+            seen: set[int] = set()
+            while q:
+                cid = q.pop(0)
+                if cid in seen or cid not in plat_by_id:
+                    continue
+                seen.add(cid)
+                tot += int(plat_by_id[cid]["game_count"] or 0)
+                q.extend(children_map.get(cid, []))
+            return tot
+
+        for p in all_plats:
+            if "parent_id" in p.keys() and p["parent_id"]:
+                continue
+            self.plat_cb.addItem(f"{p['name']} ({_family_count(p['id'])})", p["id"])
+        if default_platform_id is not None:
+            root_sel = default_platform_id
+            while root_sel in plat_by_id and ("parent_id" in plat_by_id[root_sel].keys()) and plat_by_id[root_sel]["parent_id"]:
+                root_sel = plat_by_id[root_sel]["parent_id"]
+            idx = self.plat_cb.findData(root_sel)
+            if idx >= 0:
+                self.plat_cb.setCurrentIndex(idx)
+
+        only_row = QWidget()
+        only_lay = QHBoxLayout(only_row)
+        only_lay.setContentsMargins(0, 0, 0, 0)
+        only_lay.setSpacing(8)
+        self.only_missing_chk = QCheckBox("Scarica solo metadati mancanti")
+        self.only_missing_chk.setChecked(True)
+        self.only_missing_chk.setStyleSheet(
+            "QCheckBox:disabled { color: #4b5162; } "
+            "QCheckBox::indicator:disabled { background-color: #191c24; border: 1px solid #2b303c; }"
+        )
+        only_hint = QLabel("(se disattivato tutti i metadati che verranno trovati sovrascriveranno quelli esistenti)")
+        only_hint.setObjectName("MutedHint")
+        only_hint.setStyleSheet("QLabel:disabled { color: #3f4554; }")
+        only_hint.setWordWrap(True)
+        only_lay.addWidget(self.only_missing_chk)
+        only_lay.addWidget(only_hint, 1)
+
+        self.clear_before_chk = QCheckBox("Cancella tutti i metadati prima della scansione")
+        self.clear_before_chk.setChecked(False)
+        self.clear_before_chk.toggled.connect(
+            lambda checked: (
+                self.only_missing_chk.setEnabled(not checked),
+                only_hint.setEnabled(not checked),
+            )
+        )
+
+        form.addRow("Piattaforma:", self.plat_cb)
+        form.addRow("", only_row)
+        form.addRow("", self.clear_before_chk)
+        lay.addLayout(form)
+
+        self.pbar = QProgressBar()
+        self.pbar.setValue(0)
+        lay.addWidget(self.pbar)
+        self.eta_lbl = QLabel("")
+        self.eta_lbl.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        lay.addWidget(self.eta_lbl)
+
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        lay.addWidget(self.log, 1)
+
+        btns = QHBoxLayout()
+        self.start_btn = QPushButton("Avvia Download")
+        self.start_btn.setObjectName("AccentButton")
+        self.start_btn.clicked.connect(self._start)
+        self.stop_btn = QPushButton("Interrompi")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.clicked.connect(self._stop)
+        self.export_btn = QPushButton(t("scrape_export_missing_btn"))
+        self.export_btn.setEnabled(False)
+        self.export_btn.setVisible(False)
+        self.export_btn.clicked.connect(self._export_missing_report)
+        btns.addWidget(self.start_btn)
+        btns.addWidget(self.stop_btn)
+        btns.addWidget(self.export_btn)
+        btns.addStretch(1)
+        lay.addLayout(btns)
+
+        self.tabs.addTab(tab_dl, t("meta_tab_dl"))
+
+        # --- Tab 2: Impostazioni Metadati ---
+        self.settings_w = MetadataSettingsWidget(
+            self.config,
+            self,
+            standalone=False,
+            db=self.db,
+            default_platform_id=default_platform_id,
+        )
+        self.tabs.addTab(self.settings_w, t("meta_tab_settings"))
+        self.tabs.setCurrentIndex(initial_tab)
+
+        bottom_bar = QHBoxLayout()
+        bottom_bar.addStretch(1)
+        self.bg_btn = QPushButton("Continua in background")
+        self.bg_btn.setEnabled(False)
+        self.bg_btn.clicked.connect(self._continue_in_background)
+        self.close_btn = QPushButton("Chiudi")
+        self.close_btn.clicked.connect(self.accept)
+        bottom_bar.addWidget(self.bg_btn)
+        bottom_bar.addWidget(self.close_btn)
+        bottom_bar.addWidget(QSizeGrip(self), 0, Qt.AlignBottom | Qt.AlignRight)
+        root_lay.addLayout(bottom_bar)
+
+    def get_log_lines(self) -> list[str]:
+        txt = self.log.toPlainText()
+        return txt.splitlines() if txt else []
+
+    @staticmethod
+    def _format_eta(elapsed_s: float, done: int, total: int) -> str:
+        if done < 3 or total <= done or elapsed_s <= 0:
+            return ""
+        rem = int((elapsed_s / done) * (total - done))
+        if rem >= 3600:
+            return f"~{rem // 3600}h {(rem % 3600) // 60}m"
+        if rem >= 60:
+            return f"~{rem // 60}m {rem % 60}s"
+        return f"~{max(1, rem)}s"
+
+    def attach_running_worker(
+        self,
+        worker: BatchScrapeWorker,
+        idx: int = 0,
+        total: int = 0,
+        last_msg: str = "",
+        logs: Optional[list[str]] = None,
+        start_ts: float = 0.0,
+    ) -> None:
+        """Riaggancia un download già avviato in background per seguirlo nella finestra."""
+        self.worker = worker
+        self.continued_in_background = False
+        self._start_ts = start_ts or time.monotonic()
+        self.start_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.bg_btn.setEnabled(True)
+        self.close_btn.setEnabled(False)
+        if total > 0:
+            self.pbar.setMaximum(total)
+            self.pbar.setValue(idx)
+            eta = self._format_eta(time.monotonic() - self._start_ts, idx, total)
+            self.eta_lbl.setText(f"{idx} / {total}  •  {t('scrape_eta', eta=eta)}" if eta else f"{idx} / {total}")
+        if logs:
+            self.log.setPlainText("\n".join(logs))
+            sb = self.log.verticalScrollBar()
+            if sb is not None:
+                sb.setValue(sb.maximum())
+        elif last_msg:
+            self.log.appendPlainText(f"[{idx}/{total}] {last_msg}")
+        worker.progress.connect(self._on_progress)
+        worker.completed.connect(self._on_completed)
+
+    def _hit_edges(self, pos) -> Qt.Edges:
+        m = 8
+        edges = Qt.Edges()
+        if pos.x() <= m:
+            edges |= Qt.LeftEdge
+        elif pos.x() >= self.width() - m:
+            edges |= Qt.RightEdge
+        if pos.y() <= m:
+            edges |= Qt.TopEdge
+        elif pos.y() >= self.height() - m:
+            edges |= Qt.BottomEdge
+        return edges
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            pos = event.position().toPoint()
+            edges = self._hit_edges(pos)
+            wh = self.windowHandle()
+            if edges and wh and wh.startSystemResize(edges):
+                event.accept()
+                return
+            if wh and wh.startSystemMove():
+                event.accept()
+                return
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_pos is not None and (event.buttons() & Qt.LeftButton):
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+            event.accept()
+            return
+        edges = self._hit_edges(event.position().toPoint())
+        if edges in (Qt.LeftEdge | Qt.TopEdge, Qt.RightEdge | Qt.BottomEdge):
+            self.setCursor(Qt.SizeFDiagCursor)
+        elif edges in (Qt.RightEdge | Qt.TopEdge, Qt.LeftEdge | Qt.BottomEdge):
+            self.setCursor(Qt.SizeBDiagCursor)
+        elif edges & (Qt.LeftEdge | Qt.RightEdge):
+            self.setCursor(Qt.SizeHorCursor)
+        elif edges & (Qt.TopEdge | Qt.BottomEdge):
+            self.setCursor(Qt.SizeVerCursor)
+        else:
+            self.unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag_pos = None
+        super().mouseReleaseEvent(event)
+
+    def reject(self) -> None:
+        # Impedisce chiusura accidentale con Esc mentre il download è in corso
+        if self.worker and self.worker.isRunning():
+            return
+        super().reject()
+
+    def _start(self) -> None:
+        pid = self.plat_cb.currentData()
+        if self.clear_before_chk.isChecked():
+            mb = QMessageBox(self)
+            mb.setIcon(QMessageBox.Warning)
+            mb.setWindowTitle(t("scrape_clear_confirm_title"))
+            mb.setText(t("scrape_clear_confirm_msg"))
+            yes_btn = mb.addButton(t("btn_yes"), QMessageBox.YesRole)
+            no_btn = mb.addButton(t("btn_no"), QMessageBox.NoRole)
+            mb.setDefaultButton(no_btn)
+            mb.exec()
+            if mb.clickedButton() is not yes_btn:
+                return
+            cleared = self.db.clear_platform_metadata(pid)
+            self.updated_any = True
+            self.log.clear()
+            self.log.appendPlainText(f"Cancellati i metadati di {cleared} giochi. Avvio scansione…")
+        else:
+            self.log.clear()
+
+        # Salva automaticamente eventuali modifiche fatte nella tab Impostazione Metadati prima di avviare
+        self.settings_w.save_to_config()
+        self._missing_report = None
+        self.export_btn.setEnabled(False)
+        self.export_btn.setVisible(False)
+        self._start_ts = time.monotonic()
+        self.eta_lbl.setText("")
+        self.pbar.setValue(0)
+        self.start_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.bg_btn.setEnabled(True)
+        self.close_btn.setEnabled(False)
+
+        self.worker = BatchScrapeWorker(self.db.root, pid, self.only_missing_chk.isChecked())
+        self.worker.progress.connect(self._on_progress)
+        self.worker.completed.connect(self._on_completed)
+        self.worker.start()
+
+    def _continue_in_background(self) -> None:
+        if not self.worker or not self.worker.isRunning():
+            self.accept()
+            return
+        try:
+            self.worker.progress.disconnect(self._on_progress)
+        except (TypeError, RuntimeError):
+            pass
+        try:
+            self.worker.completed.disconnect(self._on_completed)
+        except (TypeError, RuntimeError):
+            pass
+        self.continued_in_background = True
+        self.accept()
+
+    def _stop(self) -> None:
+        if self.worker:
+            self.worker.stop()
+            self.stop_btn.setEnabled(False)
+            self.log.appendPlainText("Interruzione richiesta…")
+
+    def _on_progress(self, idx: int, total: int, msg: str) -> None:
+        self.pbar.setMaximum(max(total, 1))
+        self.pbar.setValue(idx)
+        eta = self._format_eta(time.monotonic() - self._start_ts, idx, total) if self._start_ts else ""
+        self.eta_lbl.setText(f"{idx} / {total}  •  {t('scrape_eta', eta=eta)}" if eta else f"{idx} / {total}")
+        self.log.appendPlainText(f"[{idx}/{total}] {msg}")
+
+    def _on_completed(self, stats: dict) -> None:
+        self.start_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        self.bg_btn.setEnabled(False)
+        self.close_btn.setEnabled(True)
+        self.eta_lbl.setText("")
+        if stats.get("updated", 0) > 0:
+            self.updated_any = True
+        self.log.appendPlainText(
+            f"\nCompletato — Analizzati: {stats.get('total', 0)}, "
+            f"Aggiornati: {stats.get('updated', 0)}, Non trovati: {stats.get('missed', 0)}"
+        )
+        m_counts = stats.get("missing_counts") or {}
+        m_items = stats.get("missing_items") or []
+        if m_items:
+            self._missing_report = {"counts": m_counts, "items": m_items}
+            self.export_btn.setVisible(True)
+            self.export_btn.setEnabled(True)
+            self.log.appendPlainText(f"\n{t('scrape_summary_header')}")
+            for fk in ("boxart", "logo", "screenshot", "description", "developer", "publisher", "release_year", "genre", "players"):
+                cnt = int(m_counts.get(fk, 0) or 0)
+                if cnt > 0:
+                    self.log.appendPlainText(f"  • {t(f'mf_{fk}')}: {cnt}")
+        else:
+            self._missing_report = None
+            self.export_btn.setVisible(False)
+            self.export_btn.setEnabled(False)
+            self.log.appendPlainText(f"\n{t('scrape_summary_all_ok')}")
+
+    def _export_missing_report(self) -> None:
+        if not self._missing_report:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            t("scrape_export_missing_btn"),
+            "missing_metadata_report.txt",
+            "Text files (*.txt);;CSV files (*.csv)",
+        )
+        if not path:
+            return
+        counts = self._missing_report.get("counts") or {}
+        items = self._missing_report.get("items") or []
+        field_order = ("boxart", "logo", "screenshot", "description", "developer", "publisher", "release_year", "genre", "players")
+        try:
+            if path.lower().endswith(".csv"):
+                import csv
+                with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+                    w = csv.writer(fh)
+                    w.writerow(["Platform", "Title", "ROM", "Missing"])
+                    for it in items:
+                        miss_lbls = ", ".join(t(f"mf_{k}") for k in it.get("missing", []))
+                        w.writerow([it.get("platform", ""), it.get("title", ""), it.get("rom_file", ""), miss_lbls])
+            else:
+                lines = [t("scrape_summary_header"), ""]
+                for fk in field_order:
+                    cnt = int(counts.get(fk, 0) or 0)
+                    if cnt > 0:
+                        lines.append(f"- {t(f'mf_{fk}')}: {cnt}")
+                lines.extend(["", f"Dettaglio giochi ({len(items)}):", ""])
+                for it in items:
+                    miss_lbls = ", ".join(t(f"mf_{k}") for k in it.get("missing", []))
+                    lines.append(f"[{it.get('platform', '')}] {it.get('title', '')} ({it.get('rom_file', '')}) -> {miss_lbls}")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(lines))
+        except OSError as exc:
+            QMessageBox.warning(self, t("scrape_export_missing_btn"), str(exc))
+            return
+        QMessageBox.information(self, t("scrape_export_missing_btn"), t("scrape_export_saved", path=path))
+
+    def done(self, r: int) -> None:
+        if not self.continued_in_background:
+            self._missing_report = None
+            self.log.clear()
+        super().done(r)
+
+

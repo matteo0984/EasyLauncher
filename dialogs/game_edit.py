@@ -1,0 +1,741 @@
+"""
+dialogs/game_edit.py - Modifica manuale metadati gioco e screenshot extra.
+"""
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import sqlite3
+import time
+from typing import Optional
+
+import requests
+from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSizeGrip,
+    QSizePolicy,
+    QSlider,
+    QStyle,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from database import (
+    Config,
+    Database,
+    IMAGE_EXTS,
+    create_backup,
+    inspect_backup,
+    restore_backup,
+    safe_name,
+)
+from i18n import get_lang, t
+from scraper import ScraperManager
+
+from .image_picker import WebImagePickerDialog
+from .media_helpers import (
+    _BannerPositionPreview,
+    _DropImageCard,
+    _ScaledPreviewLabel,
+    _browse_row,
+    _close_side_by_side_browser,
+    _extract_dropped_image,
+    _has_droppable_image,
+    _open_browser_side_by_side,
+)
+from .scraper_dialogs import ScrapeBatchDialog, SingleScrapeWorker
+
+
+class ExtraScreenshotsDialog(QDialog):
+    """Finestra dedicata per aggiungere (da PC o Web), vedere in anteprima ed eliminare singolarmente foto gameplay extra."""
+
+    def __init__(
+        self,
+        parent: QWidget,
+        db: Database,
+        game_id: int,
+        game_title: str,
+        platform_name: str,
+        shots_dir: str,
+        rom_stem: str,
+        initial_shots: list[str],
+    ):
+        super().__init__(parent)
+        self.db = db
+        self.game_id = game_id
+        self.game_title = game_title
+        self.platform_name = platform_name
+        self.shots_dir = shots_dir
+        self.rom_stem = rom_stem
+        self.shots: list[str] = [p for p in initial_shots if p and os.path.isfile(p)]
+
+        self.setWindowTitle("Foto Gameplay Extra")
+        self.resize(720, 520)
+        self.setAcceptDrops(True)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.pc_btn = QPushButton("📁 Aggiungi dal PC…")
+        self.pc_btn.setToolTip("Seleziona una o più immagini gameplay dal computer")
+        self.pc_btn.clicked.connect(self._add_from_pc)
+        _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
+        self.web_btn = QPushButton("🌐 Cerca su Google")
+        self.web_btn.setStyleSheet(_btn_dis_css)
+        self.web_btn.setToolTip("Apre Google Immagini affiancato per trascinare le foto qui")
+        self.web_btn.clicked.connect(self._add_from_web)
+        self.close_browser_btn = QPushButton("✕ Chiudi browser")
+        self.close_browser_btn.setStyleSheet(_btn_dis_css)
+        self.close_browser_btn.setEnabled(False)
+        self.close_browser_btn.setToolTip("Chiude la finestra del browser aperta per le foto e riporta la finestra al centro")
+        self.close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(self))
+
+        def _on_extra_browser_state(is_open: bool) -> None:
+            self.web_btn.setEnabled(not is_open)
+            self.close_browser_btn.setEnabled(is_open)
+
+        self._browser_state_cb = _on_extra_browser_state
+        self.count_lbl = QLabel("")
+        self.count_lbl.setObjectName("MutedHint")
+        top.addWidget(self.pc_btn)
+        top.addWidget(self.web_btn)
+        top.addWidget(self.close_browser_btn)
+        top.addStretch(1)
+        top.addWidget(self.count_lbl)
+        lay.addLayout(top)
+
+        self.drop_hint_lbl = QLabel("👉 Trascina qui le immagini (su Google clicca prima la foto per ingrandirla a risoluzione piena)")
+        self.drop_hint_lbl.setStyleSheet("color: #f58a1f; font-size: 11.5px; padding: 2px 4px;")
+        lay.addWidget(self.drop_hint_lbl)
+
+        self._scroll_norm_css = "QScrollArea { background-color: #14161b; border: 1px solid #232733; border-radius: 6px; }"
+        self._scroll_hover_css = "QScrollArea { background-color: #212632; border: 2px dashed #f58a1f; border-radius: 6px; }"
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet(self._scroll_norm_css)
+        self._scroll = scroll
+        self._grid_host = QWidget()
+        self._grid = QGridLayout(self._grid_host)
+        self._grid.setContentsMargins(10, 10, 10, 10)
+        self._grid.setSpacing(10)
+        self._grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        scroll.setWidget(self._grid_host)
+        lay.addWidget(scroll, 1)
+
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+        self._rebuild_grid()
+
+    def _rebuild_grid(self) -> None:
+        while self._grid.count():
+            it = self._grid.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+
+        n = len(self.shots)
+        self.count_lbl.setText(f"{n} foto" if n else "Nessuna foto extra")
+        if not self.shots:
+            empty = QLabel("Nessuna foto aggiuntiva.\nTrascina qui le immagini da Chrome o usa 'Aggiungi dal PC…' / 'Cerca su Google'.")
+            empty.setAlignment(Qt.AlignCenter)
+            empty.setObjectName("MutedHint")
+            empty.setMinimumHeight(180)
+            self._grid.addWidget(empty, 0, 0)
+            return
+
+        for idx, path in enumerate(self.shots):
+            card = QFrame()
+            card.setStyleSheet(
+                "QFrame { background-color: #1b1e25; border: 1px solid #2b303c; border-radius: 6px; }"
+            )
+            card.setFixedSize(216, 178)
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(8, 8, 8, 8)
+            cl.setSpacing(5)
+
+            prev = _ScaledPreviewLabel("Immagine non valida")
+            prev.setFixedSize(198, 120)
+            prev.setStyleSheet(
+                "background: #12151c; border: 1px dashed #2b313e; border-radius: 4px; color: #6c7486;"
+            )
+            pm = QPixmap(path)
+            if not pm.isNull():
+                prev.setPreviewPixmap(pm)
+                dim_txt = f"{pm.width()}×{pm.height()} px"
+            else:
+                dim_txt = "Non valida"
+            prev.setToolTip(path)
+            cl.addWidget(prev)
+
+            bot = QHBoxLayout()
+            bot.setContentsMargins(0, 0, 0, 0)
+            bot.setSpacing(6)
+            dim_lbl = QLabel(dim_txt)
+            dim_lbl.setObjectName("MutedHint")
+            dim_lbl.setStyleSheet("border: none; background: transparent; font-size: 11px;")
+            del_b = QPushButton("🗑 Elimina")
+            del_b.setToolTip("Rimuovi questa foto")
+            del_b.setStyleSheet("padding: 3px 8px;")
+            del_b.clicked.connect(lambda _=False, i=idx: self._remove_at(i))
+            bot.addWidget(dim_lbl, 1)
+            bot.addWidget(del_b)
+            cl.addLayout(bot)
+
+            self._grid.addWidget(card, idx // 3, idx % 3)
+
+    def _remove_at(self, idx: int) -> None:
+        if 0 <= idx < len(self.shots):
+            self.shots.pop(idx)
+            self._rebuild_grid()
+
+    def _add_from_pc(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Seleziona foto gameplay",
+            "",
+            "Immagini (*.png *.jpg *.jpeg *.webp *.bmp)",
+        )
+        added = False
+        for p in paths:
+            if p and os.path.isfile(p) and p not in self.shots:
+                self.shots.append(p)
+                added = True
+        if added:
+            self._rebuild_grid()
+
+    def _add_from_web(self) -> None:
+        self.drop_hint_lbl.setText("👉 Clicca prima la foto su Google per ingrandirla a risoluzione piena, poi trascinala qui")
+        q = f"{self.game_title} {self.platform_name} screenshot gameplay".strip()
+        _open_browser_side_by_side(self, q)
+
+    def dragEnterEvent(self, event) -> None:
+        if _has_droppable_image(event.mimeData()):
+            event.acceptProposedAction()
+            self._scroll.setStyleSheet(self._scroll_hover_css)
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self._scroll.setStyleSheet(self._scroll_norm_css)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        self._scroll.setStyleSheet(self._scroll_norm_css)
+        path = _extract_dropped_image(event.mimeData())
+        if path and path not in self.shots:
+            self.shots.append(path)
+            self._rebuild_grid()
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+
+class GameEditDialog(QDialog):
+    def __init__(self, parent: QWidget, db: Database, game_id: int):
+        super().__init__(parent)
+        self.db = db
+        self.game_id = game_id
+        self.worker: Optional[SingleScrapeWorker] = None
+        self.metadata_cleared = False
+        self.setWindowTitle("Modifica / Scarica Metadati")
+        self.resize(700, 620)
+
+        lay = QVBoxLayout(self)
+
+        # Barra superiore con pulsante Scraper singolo
+        top_bar = QHBoxLayout()
+        self.scrape_btn = QPushButton("🌐  Scarica Metadati Online")
+        self.scrape_btn.setObjectName("AccentButton")
+        self.scrape_btn.clicked.connect(self._scrape_now)
+        self.meta_settings_btn = QPushButton("⚙  Impostazioni Metadati")
+        self.meta_settings_btn.setToolTip("Apri le impostazioni di priorità e chiavi API dei metadati")
+        self.meta_settings_btn.clicked.connect(self._open_metadata_settings)
+        self.scrape_status = QLabel("")
+        self.scrape_status.setObjectName("MutedHint")
+        top_bar.addWidget(self.scrape_btn)
+        top_bar.addWidget(self.meta_settings_btn)
+        top_bar.addWidget(self.scrape_status, 1)
+        lay.addLayout(top_bar)
+
+        tabs = QTabWidget()
+        lay.addWidget(tabs, 1)
+
+        # --- Tab Generale ---
+        gen_tab = QWidget()
+        form = QFormLayout(gen_tab)
+        self.title_ed = QLineEdit()
+        self.plat_ed = QLineEdit()
+        self.plat_ed.setReadOnly(True)
+        self.plat_ed.setStyleSheet("color: #9ba2b2;")
+        self.year_ed = QLineEdit()
+        self.genre_ed = QLineEdit()
+        self.dev_ed = QLineEdit()
+        self.pub_ed = QLineEdit()
+        self.players_ed = QLineEdit()
+        self.rating_sp = QDoubleSpinBox()
+        self.rating_sp.setRange(0.0, 5.0)
+        self.rating_sp.setSingleStep(0.5)
+        self.fav_chk = QCheckBox("Segna come preferito")
+
+        self.desc_ed = QPlainTextEdit()
+        self.desc_ed.setMinimumHeight(140)
+
+        form.addRow("Titolo:", self.title_ed)
+        form.addRow("Piattaforma / Sotto-sezione:", self.plat_ed)
+        form.addRow("Anno di uscita:", self.year_ed)
+        form.addRow("Genere:", self.genre_ed)
+        form.addRow("Sviluppatore:", self.dev_ed)
+        form.addRow("Publisher:", self.pub_ed)
+        form.addRow("Giocatori:", self.players_ed)
+        form.addRow("Valutazione (0-5):", self.rating_sp)
+        form.addRow("", self.fav_chk)
+        form.addRow("Descrizione / Trama:", self.desc_ed)
+        tabs.addTab(gen_tab, "Generale")
+
+        # --- Tab Media (anteprima stile Playnite) ---
+        media_tab = QWidget()
+        media_grid = QGridLayout(media_tab)
+        media_grid.setSpacing(14)
+        media_grid.setColumnStretch(0, 1)
+        media_grid.setColumnStretch(1, 1)
+        media_grid.setRowStretch(0, 0)
+        media_grid.setRowStretch(1, 1)
+        media_grid.setRowStretch(2, 1)
+
+        img_filter = f"Immagini ({' '.join('*' + e for e in IMAGE_EXTS)});;Tutti (*.*)"
+        self._media_slots: list[tuple[QLineEdit, QLabel, QLabel, QSize]] = []
+        self._google_btns: list[QPushButton] = []
+        _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
+
+        def _make_media_card(
+            title_txt: str,
+            kind: str,
+            col: str,
+            preview_size: QSize,
+        ) -> tuple[QFrame, QLineEdit]:
+            _norm_css = (
+                "QFrame#MediaCard { background: #191d26; border: 1px solid #2b313e; border-radius: 8px; }"
+            )
+            _hover_css = (
+                "QFrame#MediaCard { background: #212632; border: 2px dashed #f58a1f; border-radius: 8px; }"
+            )
+            card = _DropImageCard(normal_style=_norm_css, hover_style=_hover_css)
+            card.setObjectName("MediaCard")
+            card.setToolTip(f"Trascina qui un'immagine da Chrome o dal PC per impostare {title_txt}")
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(10, 10, 10, 10)
+            c_lay.setSpacing(6)
+
+            hdr = QLabel(title_txt)
+            hdr.setStyleSheet("font-weight: bold; border: none; background: transparent;")
+            c_lay.addWidget(hdr)
+
+            ed = QLineEdit()
+            ed.setVisible(False)
+            card.image_dropped.connect(ed.setText)
+
+            btn_row = QHBoxLayout()
+            btn_row.setSpacing(6)
+            browse_btn = QPushButton("📁 Sfoglia…")
+            browse_btn.setToolTip(f"Seleziona {title_txt} dal disco")
+            web_btn = QPushButton("🌐 Cerca su Google")
+            web_btn.setStyleSheet(_btn_dis_css)
+            web_btn.setToolTip(f"Apre Google Immagini affiancato per cercare {title_txt}")
+            self._google_btns.append(web_btn)
+            del_btn = QPushButton("🗑")
+            del_btn.setFixedWidth(34)
+            del_btn.setStyleSheet("padding: 5px;")
+            del_btn.setToolTip(f"Elimina definitivamente {title_txt} dal disco")
+
+            btn_row.addWidget(browse_btn)
+            btn_row.addWidget(web_btn)
+            btn_row.addWidget(del_btn)
+            btn_row.addStretch(1)
+            c_lay.addLayout(btn_row)
+
+            dim_lbl = QLabel("Nessuna immagine")
+            dim_lbl.setObjectName("MutedHint")
+            dim_lbl.setStyleSheet("border: none; background: transparent; font-size: 11px;")
+            c_lay.addWidget(dim_lbl)
+
+            prev_lbl = (
+                _BannerPositionPreview("Trascina qui l'immagine\n(da Chrome o dal PC)")
+                if kind == "logos"
+                else _ScaledPreviewLabel("Trascina qui l'immagine\n(da Chrome o dal PC)")
+            )
+            if kind == "logos":
+                self.logo_prev = prev_lbl
+            prev_lbl.setStyleSheet(
+                "background: #12151c; border: 1px dashed #2b313e; border-radius: 6px; color: #6c7486;"
+            )
+            c_lay.addWidget(prev_lbl, 1)
+
+            def _browse() -> None:
+                start_dir = os.path.dirname(ed.text()) if ed.text() and os.path.isfile(ed.text()) else ""
+                path, _ = QFileDialog.getOpenFileName(
+                    self, f"Seleziona {title_txt}", start_dir, img_filter
+                )
+                if path:
+                    ed.setText(path)
+
+            browse_btn.clicked.connect(_browse)
+            web_btn.clicked.connect(lambda: self._pick_from_google(kind, ed))
+            del_btn.clicked.connect(lambda: self._clear_single_image(col, title_txt, ed))
+            def _on_ed_changed() -> None:
+                if kind == "logos" and not getattr(self, "_loading_fields", False):
+                    prev_lbl.setOffsets(0.5, 0.5)
+                self._refresh_media_preview(ed, dim_lbl, prev_lbl, preview_size)
+
+            ed.textChanged.connect(_on_ed_changed)
+
+            self._media_slots.append((ed, dim_lbl, prev_lbl, preview_size))
+            return card, ed
+
+        box_card, self.box_ed = _make_media_card(
+            "Copertina (Box Art)", "boxart", "boxart_path", QSize(240, 290)
+        )
+        logo_card, self.logo_ed = _make_media_card(
+            "Logo / Locandina", "logos", "logo_path", QSize(260, 120)
+        )
+        shot_card, self.shot_ed = _make_media_card(
+            "Screenshot", "screenshots", "screenshot_path", QSize(260, 150)
+        )
+        self._extra_shots: list[str] = []
+        extra_row = QHBoxLayout()
+        extra_row.setContentsMargins(0, 2, 0, 0)
+        extra_row.setSpacing(6)
+        self.add_extra_shot_btn = QPushButton("🖼 Foto Extra…")
+        self.add_extra_shot_btn.setToolTip("Gestisci le foto di gameplay aggiuntive (dal PC o da Internet)")
+        self.clear_extra_shot_btn = QPushButton("Svuota")
+        self.clear_extra_shot_btn.setToolTip("Rimuovi tutte le foto gameplay aggiuntive")
+        self.clear_extra_shot_btn.setEnabled(False)
+        self.extra_shots_lbl = QLabel("Nessuna foto extra")
+        self.extra_shots_lbl.setObjectName("MutedHint")
+        self.extra_shots_lbl.setStyleSheet("border: none; background: transparent; font-size: 11px;")
+        self.add_extra_shot_btn.clicked.connect(self._add_extra_screenshots)
+        self.clear_extra_shot_btn.clicked.connect(self._clear_extra_screenshots)
+        extra_row.addWidget(self.add_extra_shot_btn)
+        extra_row.addWidget(self.extra_shots_lbl, 1)
+        extra_row.addWidget(self.clear_extra_shot_btn)
+        shot_card.layout().addLayout(extra_row)
+
+        media_top_w = QWidget()
+        media_top_lay = QHBoxLayout(media_top_w)
+        media_top_lay.setContentsMargins(0, 0, 0, 0)
+        media_top_lay.setSpacing(10)
+        self.media_close_browser_btn = QPushButton("✕ Chiudi browser")
+        self.media_close_browser_btn.setStyleSheet(_btn_dis_css)
+        self.media_close_browser_btn.setEnabled(False)
+        self.media_close_browser_btn.setToolTip("Chiude la finestra del browser aperta per le foto e riporta la finestra al centro")
+        self.media_close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(self))
+
+        def _on_browser_state(is_open: bool) -> None:
+            for b in self._google_btns:
+                b.setEnabled(not is_open)
+            self.media_close_browser_btn.setEnabled(is_open)
+
+        self._browser_state_cb = _on_browser_state
+        self.media_drop_hint = QLabel("👉 Trascina qui le immagini da Chrome o dal PC (su Google cliccala prima per ingrandirla a risoluzione piena)")
+        self.media_drop_hint.setStyleSheet("color: #f58a1f; font-size: 11.5px; padding: 2px 4px;")
+        self.media_drop_hint.setWordWrap(True)
+        media_top_lay.addWidget(self.media_close_browser_btn)
+        media_top_lay.addWidget(self.media_drop_hint, 1)
+        media_grid.addWidget(media_top_w, 0, 0, 1, 2)
+        media_grid.addWidget(box_card, 1, 0, 2, 1)
+        media_grid.addWidget(logo_card, 1, 1)
+        media_grid.addWidget(shot_card, 2, 1)
+        media_grid.setRowStretch(1, 3)
+        media_grid.setRowStretch(2, 2)
+        tabs.addTab(media_tab, "Media")
+
+        btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        btns.accepted.connect(self._save)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+        self.title_ed.setFocus()
+
+        self._load_fields()
+
+    def _refresh_media_preview(
+        self, ed: QLineEdit, dim_lbl: QLabel, prev_lbl: _ScaledPreviewLabel, box_size: QSize
+    ) -> None:
+        path = ed.text().strip()
+        if path and os.path.isfile(path):
+            pm = QPixmap(path)
+            if not pm.isNull():
+                dim_lbl.setText(f"{pm.width()}×{pm.height()} px")
+                prev_lbl.setPreviewPixmap(pm)
+                prev_lbl.setToolTip(path)
+                return
+        prev_lbl.setPreviewPixmap(None)
+        prev_lbl.setToolTip("")
+        dim_lbl.setText("Nessuna immagine")
+
+    def _load_fields(self) -> None:
+        g = self.db.get_game(self.game_id)
+        if g is None:
+            return
+        
+        # Mostra il percorso gerarchico della piattaforma in sola lettura
+        chain: list[str] = []
+        cur_p = self.db.get_platform(g["platform_id"])
+        while cur_p is not None:
+            chain.insert(0, cur_p["name"])
+            pid_parent = cur_p["parent_id"] if "parent_id" in cur_p.keys() else None
+            cur_p = self.db.get_platform(pid_parent) if pid_parent else None
+        self.plat_ed.setText("  ›  ".join(chain) if chain else "—")
+
+        self.title_ed.setText(g["title"])
+        self.year_ed.setText(str(g["release_year"]) if g["release_year"] else "")
+        self.genre_ed.setText(g["genre"])
+        self.dev_ed.setText(g["developer"])
+        self.pub_ed.setText(g["publisher"])
+        self.players_ed.setText(g["players"])
+        self.rating_sp.setValue(float(g["rating"] or 0.0))
+        self.fav_chk.setChecked(bool(g["favorite"]))
+        self._loading_fields = True
+        try:
+            box_resolved = self.db.resolve(g["boxart_path"]) if g["boxart_path"] else ""
+            logo_resolved = self.db.resolve(g["logo_path"]) if g["logo_path"] else ""
+            self.box_ed.setText(box_resolved)
+            if hasattr(self, "logo_prev"):
+                ox = float(g["logo_offset_x"]) if ("logo_offset_x" in g.keys() and g["logo_offset_x"] is not None) else 0.5
+                oy = float(g["logo_offset_y"]) if ("logo_offset_y" in g.keys() and g["logo_offset_y"] is not None) else 0.0
+                self.logo_prev.setOffsets(ox, oy)
+            self.logo_ed.setText(logo_resolved)
+            self.shot_ed.setText(self.db.resolve(g["screenshot_path"]) if g["screenshot_path"] else "")
+        finally:
+            self._loading_fields = False
+        raw_extra = g["extra_screenshots"] if "extra_screenshots" in g.keys() else "[]"
+        try:
+            extra_list = json.loads(raw_extra or "[]")
+        except ValueError:
+            extra_list = []
+        self._extra_shots = [
+            self.db.resolve(p) for p in extra_list if p and os.path.isfile(self.db.resolve(p))
+        ]
+        self._refresh_extra_shots_label()
+        self.desc_ed.setPlainText(g["description"])
+
+    def _refresh_extra_shots_label(self) -> None:
+        n = len(self._extra_shots)
+        self.extra_shots_lbl.setText(f"+{n} foto extra" if n else "Nessuna foto extra")
+        self.clear_extra_shot_btn.setEnabled(n > 0)
+
+    def _add_extra_screenshots(self) -> None:
+        g = self.db.get_game(self.game_id)
+        if g is None:
+            return
+        plat = self.db.get_platform(g["platform_id"])
+        plat_cur = plat
+        while plat_cur is not None and plat_cur["parent_id"]:
+            parent_p = self.db.get_platform(plat_cur["parent_id"])
+            if parent_p is None:
+                break
+            plat_cur = parent_p
+        plat_name = plat_cur["name"] if plat_cur else (plat["name"] if plat else "")
+        shots_dir = os.path.dirname(self.db.media_file(plat, "screenshots", g["rom_file"], ".png")) if plat else ""
+        rom_stem = os.path.splitext(g["rom_file"])[0]
+        dlg = ExtraScreenshotsDialog(
+            self,
+            self.db,
+            self.game_id,
+            self.title_ed.text().strip() or g["title"],
+            plat_name,
+            shots_dir,
+            rom_stem,
+            self._extra_shots,
+        )
+        if dlg.exec() == QDialog.Accepted:
+            self._extra_shots = list(dlg.shots)
+            self._refresh_extra_shots_label()
+
+    def _clear_extra_screenshots(self) -> None:
+        self._extra_shots.clear()
+        self._refresh_extra_shots_label()
+
+    def _pick_from_google(self, kind: str, target_ed: QLineEdit) -> None:
+        title = self.title_ed.text().strip()
+        g = self.db.get_game(self.game_id)
+        if g is None:
+            return
+        plat = self.db.get_platform(g["platform_id"])
+        if plat is None:
+            return
+        while plat is not None and plat["parent_id"]:
+            parent_p = self.db.get_platform(plat["parent_id"])
+            if parent_p is None:
+                break
+            plat = parent_p
+        plat_name = plat["name"] if plat else ""
+        suffix = {
+            "boxart": "cover",
+            "logos": "logo",
+            "screenshots": "game play",
+        }.get(kind, "")
+        self.media_drop_hint.setText("👉 Su Google clicca prima l'immagine per ingrandirla a risoluzione piena, poi trascinala sulla casella")
+        _open_browser_side_by_side(self, f"{title} {plat_name} {suffix}".strip())
+
+    def _open_metadata_settings(self) -> None:
+        g = self.db.get_game(self.game_id)
+        plat_id = g["platform_id"] if g else None
+        dlg = ScrapeBatchDialog(self, self.db, plat_id, config=Config(self.db.root), initial_tab=1)
+        dlg.exec()
+
+    def _scrape_now(self) -> None:
+        self.scrape_btn.setEnabled(False)
+        self.scrape_status.setText("Ricerca metadati in corso…")
+        self.worker = SingleScrapeWorker(self.db.root, self.game_id)
+        self.worker.finished_scrape.connect(self._on_scraped)
+        self.worker.start()
+
+    def _on_scraped(self, ok: bool, msg: str) -> None:
+        self.scrape_btn.setEnabled(True)
+        self.scrape_status.setText(msg)
+        if ok:
+            self._load_fields()
+
+    def _clear_single_image(self, col: str, label: str, target_ed: QLineEdit) -> None:
+        g = self.db.get_game(self.game_id)
+        if g is None:
+            return
+        if not target_ed.text().strip() and not g[col]:
+            return
+        reply = QMessageBox.warning(
+            self,
+            "Conferma eliminazione immagine",
+            f"Attenzione: l'immagine '{label}' di '{g['title']}' verrà eliminata definitivamente dal disco.\n\nVuoi continuare?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        self.db.clear_game_image(self.game_id, col)
+        target_ed.clear()
+        self.metadata_cleared = True
+        self.scrape_status.setText(f"{label} eliminata.")
+
+    def _copy_if_needed(self, plat: sqlite3.Row, kind: str, rom_file: str, chosen: str, current_stored: str) -> str:
+        chosen = chosen.strip()
+        if not chosen:
+            return ""
+        cur_abs = self.db.resolve(current_stored) if current_stored else ""
+        if cur_abs and os.path.abspath(chosen) == os.path.abspath(cur_abs):
+            return current_stored
+        if not os.path.isfile(chosen):
+            return current_stored
+        ext = os.path.splitext(chosen)[1].lower() or ".png"
+        dest = self.db.media_file(plat, kind, rom_file, ext)
+        if os.path.abspath(chosen) != os.path.abspath(dest):
+            shutil.copy2(chosen, dest)
+        return self.db.store(dest)
+
+    def _save(self) -> None:
+        title = self.title_ed.text().strip()
+        if not title:
+            QMessageBox.warning(self, "Titolo mancante", "Il titolo non può essere vuoto.")
+            return
+        year_txt = self.year_ed.text().strip()
+        year = int(year_txt) if year_txt.isdigit() else None
+
+        g = self.db.get_game(self.game_id)
+        if g is None:
+            return
+        plat = self.db.get_platform(g["platform_id"])
+        if plat is None:
+            return
+        box_stored = self._copy_if_needed(plat, "boxart", g["rom_file"], self.box_ed.text(), g["boxart_path"])
+        logo_stored = self._copy_if_needed(plat, "logos", g["rom_file"], self.logo_ed.text(), g["logo_path"])
+        shot_stored = self._copy_if_needed(plat, "screenshots", g["rom_file"], self.shot_ed.text(), g["screenshot_path"])
+
+        extra_stored: list[str] = []
+        shots_dir = os.path.dirname(self.db.media_file(plat, "screenshots", g["rom_file"], ".png"))
+        stem = os.path.splitext(g["rom_file"])[0]
+        os.makedirs(shots_dir, exist_ok=True)
+        for idx, src in enumerate(self._extra_shots, start=1):
+            if not src or not os.path.isfile(src):
+                continue
+            src_abs = os.path.abspath(src)
+            try:
+                in_shots = os.path.normcase(os.path.commonpath([src_abs, os.path.abspath(shots_dir)])) == os.path.normcase(os.path.abspath(shots_dir))
+            except ValueError:
+                in_shots = False
+            if in_shots:
+                extra_stored.append(self.db.store(src_abs))
+                continue
+            ext = os.path.splitext(src)[1].lower() or ".png"
+            dst = os.path.join(shots_dir, f"{stem}_extra_{idx}{ext}")
+            n_try = idx
+            while os.path.exists(dst) and os.path.abspath(dst) != src_abs:
+                n_try += 1
+                dst = os.path.join(shots_dir, f"{stem}_extra_{n_try}{ext}")
+            shutil.copy2(src_abs, dst)
+            extra_stored.append(self.db.store(dst))
+
+        self.db.update_game(
+            self.game_id,
+            title=title,
+            release_year=year,
+            genre=self.genre_ed.text().strip(),
+            developer=self.dev_ed.text().strip(),
+            publisher=self.pub_ed.text().strip(),
+            players=self.players_ed.text().strip(),
+            rating=self.rating_sp.value() if self.rating_sp.value() > 0 else None,
+            favorite=1 if self.fav_chk.isChecked() else 0,
+            boxart_path=box_stored,
+            logo_path=logo_stored,
+            logo_offset_x=self.logo_prev.offset_x if (logo_stored and hasattr(self, "logo_prev")) else 0.5,
+            logo_offset_y=self.logo_prev.offset_y if (logo_stored and hasattr(self, "logo_prev")) else 0.0,
+            screenshot_path=shot_stored,
+            extra_screenshots=json.dumps(extra_stored),
+            description=self.desc_ed.toPlainText().strip(),
+            scraped=2,
+        )
+        self.accept()
+
+    def done(self, r: int) -> None:
+        w = getattr(self, "worker", None)
+        if w is not None and w.isRunning():
+            w.wait(2000)
+        super().done(r)
+
+

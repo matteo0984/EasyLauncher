@@ -1,0 +1,1290 @@
+"""
+dialogs/settings.py - Impostazioni, backup/ripristino, aspetto, blocco layout e preferiti.
+"""
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import sqlite3
+import time
+from typing import Optional
+
+import requests
+from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSizeGrip,
+    QSizePolicy,
+    QSlider,
+    QStyle,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from database import (
+    Config,
+    Database,
+    IMAGE_EXTS,
+    create_backup,
+    inspect_backup,
+    restore_backup,
+    safe_name,
+)
+from i18n import get_lang, t
+from scraper import ScraperManager
+
+from .scraper_dialogs import MetadataSettingsWidget
+
+
+class SettingsDialog(QDialog):
+    """Finestra autonoma (mantenuta per compatibilità; usa MetadataSettingsWidget)."""
+
+    def __init__(self, parent: QWidget, config: Config):
+        super().__init__(parent)
+        self.setWindowTitle("Impostazioni Metadati")
+        self.resize(920, 720)
+        lay = QVBoxLayout(self)
+        self.widget = MetadataSettingsWidget(config, self, standalone=True)
+        lay.addWidget(self.widget, 1)
+        btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        btns.accepted.connect(self._save)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+    def _save(self) -> None:
+        self.widget.save_to_config()
+        self.accept()
+
+
+class _BackupRestoreWorker(QThread):
+    progress = Signal(int, int, str)
+    done_ok = Signal(dict)
+    done_err = Signal(str)
+
+    def __init__(self, mode: str, db: Database, zip_path: str):
+        super().__init__()
+        self.mode = mode  # "backup" | "restore"
+        self.db = db
+        self.zip_path = zip_path
+
+    def run(self) -> None:
+        try:
+            if self.mode == "backup":
+                res = create_backup(
+                    self.db,
+                    self.zip_path,
+                    progress_cb=lambda d, t, m: self.progress.emit(d, t, m),
+                )
+            else:
+                res = restore_backup(
+                    self.db.root,
+                    self.zip_path,
+                    progress_cb=lambda d, t, m: self.progress.emit(d, t, m),
+                )
+            self.done_ok.emit(res)
+        except Exception as exc:
+            self.done_err.emit(str(exc))
+
+
+class BackupRestoreDialog(QDialog):
+    """Finestra per creare un backup completo portabile (.zip) e ripristinarlo su una nuova versione."""
+
+    def __init__(self, parent: QWidget, db: Database, config: Config):
+        super().__init__(parent)
+        self.db = db
+        self.config = config
+        self.restored = False
+        self._worker: Optional[_BackupRestoreWorker] = None
+
+        self.setWindowTitle(t("backup_title"))
+        self.resize(560, 360)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(12)
+
+        title = QLabel(t("backup_heading"))
+        title.setStyleSheet("font-size: 13pt; font-weight: bold; color: #f58a1f;")
+        lay.addWidget(title)
+
+        info = QLabel(t("backup_info"))
+        info.setWordWrap(True)
+        info.setObjectName("MutedHint")
+        lay.addWidget(info)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+        self.backup_btn = QPushButton(t("backup_btn_create"))
+        self.backup_btn.setObjectName("AccentButton")
+        self.backup_btn.setMinimumHeight(38)
+        self.backup_btn.clicked.connect(self._start_backup)
+
+        self.restore_btn = QPushButton(t("backup_btn_restore"))
+        self.restore_btn.setMinimumHeight(38)
+        self.restore_btn.clicked.connect(self._start_restore)
+
+        btn_row.addWidget(self.backup_btn, 1)
+        btn_row.addWidget(self.restore_btn, 1)
+        lay.addLayout(btn_row)
+
+        self.pbar = QProgressBar()
+        self.pbar.setValue(0)
+        self.pbar.setVisible(False)
+        lay.addWidget(self.pbar)
+
+        self.status_lbl = QLabel("")
+        self.status_lbl.setObjectName("MutedHint")
+        self.status_lbl.setWordWrap(True)
+        lay.addWidget(self.status_lbl)
+
+        lay.addStretch(1)
+
+        btns = QDialogButtonBox(QDialogButtonBox.Close)
+        self.close_btn = btns.button(QDialogButtonBox.Close)
+        btns.rejected.connect(self.accept)
+        lay.addWidget(btns)
+
+    def _set_busy(self, busy: bool) -> None:
+        self.backup_btn.setEnabled(not busy)
+        self.restore_btn.setEnabled(not busy)
+        self.close_btn.setEnabled(not busy)
+        self.pbar.setVisible(busy)
+
+    def reject(self) -> None:
+        w = getattr(self, "_worker", None)
+        if w is not None and w.isRunning():
+            return
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        w = getattr(self, "_worker", None)
+        if w is not None and w.isRunning():
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    def _start_backup(self) -> None:
+        import datetime
+
+        default_name = f"EasyLauncher_Backup_{datetime.datetime.now():%Y%m%d_%H%M%S}.zip"
+        default_path = os.path.join(self.db.root, default_name)
+        zip_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Salva file di Backup completo",
+            default_path,
+            "Archivio Backup EasyLauncher (*.zip)",
+        )
+        if not zip_path:
+            return
+        if not zip_path.lower().endswith(".zip"):
+            zip_path += ".zip"
+
+        self.config.save()
+        self._set_busy(True)
+        self.pbar.setRange(0, 0)
+        self.status_lbl.setText("Creazione archivio di backup in corso…")
+
+        self._worker = _BackupRestoreWorker("backup", self.db, zip_path)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.done_ok.connect(lambda res: self._on_backup_ok(res, zip_path))
+        self._worker.done_err.connect(self._on_error)
+        self._worker.start()
+
+    def _start_restore(self) -> None:
+        zip_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Seleziona file di Backup da ripristinare",
+            self.db.root,
+            "Archivio Backup EasyLauncher (*.zip)",
+        )
+        if not zip_path:
+            return
+        try:
+            manifest = inspect_backup(zip_path)
+        except Exception as exc:
+            QMessageBox.warning(self, "Backup non valido", f"Impossibile leggere il backup:\n{exc}")
+            return
+
+        created = manifest.get("created_at", "") or "data sconosciuta"
+        msg = (
+            f"Ripristinare il backup selezionato?\n\n"
+            f"• Data backup: {created}\n"
+            f"• Piattaforme: {manifest.get('platforms', '?')}  |  Giochi: {manifest.get('games', '?')}\n"
+            f"• Preferiti: {manifest.get('favorites', '?')}  |  Emulatori: {manifest.get('emulators', '?')}\n"
+            f"• File inclusi: {manifest.get('files', '?')}\n\n"
+            "I dati e le impostazioni attuali verranno sostituiti con quelli del backup."
+        )
+        if QMessageBox.question(self, "Conferma Ripristino", msg) != QMessageBox.Yes:
+            return
+
+        # Chiude tutte le connessioni DB prima di sostituire i file
+        self.db.close_all()
+        self._set_busy(True)
+        self.pbar.setRange(0, 0)
+        self.status_lbl.setText("Ripristino dati e immagini in corso…")
+
+        self._worker = _BackupRestoreWorker("restore", self.db, zip_path)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.done_ok.connect(self._on_restore_ok)
+        self._worker.done_err.connect(self._on_error)
+        self._worker.start()
+
+    def _on_progress(self, done: int, total: int, msg: str) -> None:
+        self.pbar.setRange(0, max(total, 1))
+        self.pbar.setValue(min(done, max(total, 1)))
+        self.status_lbl.setText(f"[{done}/{total}] {msg}")
+
+    def _on_backup_ok(self, res: dict, zip_path: str) -> None:
+        self._set_busy(False)
+        size_mb = os.path.getsize(zip_path) / (1024 * 1024) if os.path.isfile(zip_path) else 0.0
+        summary = (
+            f"Backup completato ({size_mb:.1f} MB): {os.path.basename(zip_path)}\n"
+            f"Piattaforme: {res.get('platforms', 0)} · Giochi: {res.get('games', 0)} · "
+            f"Preferiti: {res.get('favorites', 0)} · File: {res.get('files', 0)}"
+        )
+        self.status_lbl.setText(summary)
+        QMessageBox.information(self, "Backup completato", f"{summary}\n\nPercorso:\n{zip_path}")
+
+    def _on_restore_ok(self, res: dict) -> None:
+        # Riapre e migra il DB ripristinato e ricarica la configurazione
+        try:
+            self.db._migrate()
+            self.config.load()
+        except Exception as exc:
+            self._on_error(f"Errore riapertura database dopo il ripristino:\n{exc}")
+            return
+
+        self.restored = True
+        self._set_busy(False)
+        summary = (
+            f"Ripristino completato!\n"
+            f"Piattaforme: {res.get('platforms', '?')} · Giochi: {res.get('games', '?')} · "
+            f"Preferiti: {res.get('favorites', '?')}"
+        )
+        self.status_lbl.setText(summary)
+        QMessageBox.information(self, "Ripristino completato", summary)
+
+    def _on_error(self, err: str) -> None:
+        try:
+            self.db._migrate()
+        except Exception:
+            pass
+        self._set_busy(False)
+        self.status_lbl.setText(f"Errore: {err}")
+        QMessageBox.critical(self, "Errore Backup / Ripristino", err)
+
+
+class AppearanceDialog(QDialog):
+    """Finestra per personalizzare profili, tema (scuro/bianco), colore selezione, sfondi e linee divisorie."""
+
+    _DEFAULT_APPEARANCE = {
+        "theme": "dark",
+        "accent_color": "#f58a1f",
+        "divider_color": "#1a4b25",
+        "divider_transparent": True,
+        "menubar_color": "",
+        "card_color": "",
+        "bg_unified_enabled": False,
+        "bg_unified": "",
+        "bg_color_unified": "",
+        "bg_dynamic_blur": True,
+        "bg_dynamic_left": True,
+        "bg_dynamic_center": True,
+        "bg_dynamic_right": True,
+        "bg_dynamic_blur_radius": 38,
+        "bg_dynamic_blur_intensity": 43,
+        "bg_left": "",
+        "bg_center": "",
+        "bg_right": "",
+        "bg_color_left": "",
+        "bg_color_center": "",
+        "bg_color_right": "",
+    }
+
+    def __init__(self, parent: QWidget, db: Database, config: Config, on_apply=None, on_blur_live=None):
+        super().__init__(parent)
+        self.db = db
+        self.config = config
+        self._on_apply = on_apply
+        self._on_blur_live = on_blur_live
+        self._closing_confirmed = False
+        self._blur_live_timer = QTimer(self)
+        self._blur_live_timer.setSingleShot(True)
+        self._blur_live_timer.setInterval(35)
+        self._blur_live_timer.timeout.connect(self._run_blur_live)
+        self._blur_save_timer = QTimer(self)
+        self._blur_save_timer.setSingleShot(True)
+        self._blur_save_timer.setInterval(220)
+        self._blur_save_timer.timeout.connect(self._emit_apply)
+
+        self.setWindowTitle(t("app_title"))
+        self.resize(640, 470)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(14)
+
+        # 0) Profilo salvato (Profilo Default non modificabile)
+        prof_row = QHBoxLayout()
+        prof_lbl = QLabel(t("app_profile_lbl"))
+        prof_lbl.setStyleSheet("font-weight: bold;")
+        self.profile_cb = QComboBox()
+        self.profile_cb.currentIndexChanged.connect(self._on_profile_changed)
+        prof_row.addWidget(prof_lbl)
+        prof_row.addWidget(self.profile_cb, 1)
+        lay.addLayout(prof_row)
+
+        # 1) Tema (Scuro / Bianco)
+        theme_row = QHBoxLayout()
+        theme_lbl = QLabel(t("app_theme_lbl"))
+        theme_lbl.setStyleSheet("font-weight: bold;")
+        self.theme_cb = QComboBox()
+        self.theme_cb.addItem(t("app_theme_dark"), "dark")
+        self.theme_cb.addItem(t("app_theme_light"), "light")
+        cur_theme = self.config.get("theme", "dark")
+        idx = self.theme_cb.findData(cur_theme)
+        if idx >= 0:
+            self.theme_cb.setCurrentIndex(idx)
+        self.theme_cb.currentIndexChanged.connect(self._on_theme_changed)
+        theme_row.addWidget(theme_lbl)
+        theme_row.addWidget(self.theme_cb, 1)
+        lay.addLayout(theme_row)
+
+        # 2) Colore/Sfondo unificato + per le 3 sezioni (cornice dinamica con accent_color)
+        self.bg_frame = QGroupBox(t("app_bg_group"))
+        self.bg_frame.setObjectName("BgGroupBox")
+        bg_grid = QGridLayout(self.bg_frame)
+        bg_grid.setContentsMargins(10, 12, 10, 10)
+        bg_grid.setVerticalSpacing(8)
+        bg_grid.setHorizontalSpacing(8)
+        self._bg_labels: dict[str, tuple[QFrame, QLabel]] = {}
+        self._bg_clear_btns: dict[str, QPushButton] = {}
+        self._unified_controls: list[QWidget] = []
+        self._per_section_widgets: list[QWidget] = []
+        self._per_section_rows: dict[str, list[QWidget]] = {}
+
+        def _make_val_cell() -> tuple[QWidget, QFrame, QLabel]:
+            box = QWidget()
+            hl = QHBoxLayout(box)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.setSpacing(8)
+            sw = QFrame()
+            sw.setFixedSize(16, 16)
+            sw.setVisible(False)
+            lb = QLabel("")
+            lb.setObjectName("MutedHint")
+            hl.addWidget(sw)
+            hl.addWidget(lb, 1)
+            box.setMinimumWidth(160)
+            return box, sw, lb
+
+        sections = (
+            ("bg_left", "bg_color_left", t("app_bg_left")),
+            ("bg_center", "bg_color_center", t("app_bg_center")),
+            ("bg_right", "bg_color_right", t("app_bg_right")),
+        )
+        for row_idx, (img_key, col_key, caption) in enumerate(sections):
+            lbl = QLabel(caption)
+            lbl.setStyleSheet("font-weight: bold;")
+            val_box, sw, path_lbl = _make_val_cell()
+            color_btn = QPushButton(t("app_bg_color_btn"))
+            color_btn.clicked.connect(lambda _c=False, ik=img_key, ck=col_key: self._pick_bg_color(ik, ck))
+            browse_btn = QPushButton(t("btn_browse"))
+            browse_btn.clicked.connect(lambda _c=False, ik=img_key, ck=col_key: self._browse_bg(ik, ck))
+            clear_btn = QPushButton("🗑")
+            clear_btn.setToolTip(t("app_bg_clear"))
+            clear_btn.setFixedWidth(36)
+            clear_btn.clicked.connect(lambda _c=False, ik=img_key, ck=col_key: self._clear_bg(ik, ck))
+
+            bg_grid.addWidget(lbl, row_idx, 0)
+            bg_grid.addWidget(val_box, row_idx, 1)
+            bg_grid.addWidget(color_btn, row_idx, 2)
+            bg_grid.addWidget(browse_btn, row_idx, 3)
+            bg_grid.addWidget(clear_btn, row_idx, 4)
+            self._bg_labels[img_key] = (sw, path_lbl)
+            self._bg_clear_btns[img_key] = clear_btn
+            row_ws = [lbl, val_box, color_btn, browse_btn, clear_btn]
+            self._per_section_widgets.extend(row_ws)
+            self._per_section_rows[img_key] = row_ws
+
+        self.unified_cb = QCheckBox(t("app_bg_unified"))
+        self.unified_cb.setStyleSheet("font-weight: bold;")
+        self.unified_cb.setChecked(bool(self.config.get("bg_unified_enabled", False)))
+        self.unified_cb.toggled.connect(self._on_unified_toggled)
+        u_box, u_sw, u_path_lbl = _make_val_cell()
+        u_color_btn = QPushButton(t("app_bg_color_btn"))
+        u_color_btn.clicked.connect(lambda _c=False: self._pick_bg_color("bg_unified", "bg_color_unified"))
+        u_browse_btn = QPushButton(t("btn_browse"))
+        u_browse_btn.clicked.connect(lambda _c=False: self._browse_bg("bg_unified", "bg_color_unified"))
+        u_clear_btn = QPushButton("🗑")
+        u_clear_btn.setToolTip(t("app_bg_clear"))
+        u_clear_btn.setFixedWidth(36)
+        u_clear_btn.clicked.connect(lambda _c=False: self._clear_bg("bg_unified", "bg_color_unified"))
+        bg_grid.addWidget(self.unified_cb, 3, 0)
+        bg_grid.addWidget(u_box, 3, 1)
+        bg_grid.addWidget(u_color_btn, 3, 2)
+        bg_grid.addWidget(u_browse_btn, 3, 3)
+        bg_grid.addWidget(u_clear_btn, 3, 4)
+        self._bg_labels["bg_unified"] = (u_sw, u_path_lbl)
+        self._bg_clear_btns["bg_unified"] = u_clear_btn
+        self._unified_controls.extend([u_box, u_color_btn, u_browse_btn, u_clear_btn])
+
+        # Sfondo sfocato dinamico (LaunchBox / Playnite) + scelta sezioni SX / Centrale / DX
+        dyn_hdr = QWidget()
+        dyn_hdr_hl = QHBoxLayout(dyn_hdr)
+        dyn_hdr_hl.setContentsMargins(0, 0, 0, 0)
+        dyn_hdr_hl.setSpacing(12)
+        self.dyn_blur_cb = QCheckBox(t("app_bg_dynamic_blur"))
+        self.dyn_blur_cb.setStyleSheet("font-weight: bold;")
+        self.dyn_blur_cb.setChecked(bool(self.config.get("bg_dynamic_blur", True)))
+        self.dyn_blur_cb.toggled.connect(self._on_dyn_blur_toggled)
+        self.dyn_left_cb = QCheckBox(t("app_bg_dyn_left"))
+        self.dyn_left_cb.setChecked(bool(self.config.get("bg_dynamic_left", False)))
+        self.dyn_left_cb.toggled.connect(lambda c: self._on_dyn_section_toggled("bg_dynamic_left", c))
+        self.dyn_center_cb = QCheckBox(t("app_bg_dyn_center"))
+        self.dyn_center_cb.setChecked(bool(self.config.get("bg_dynamic_center", True)))
+        self.dyn_center_cb.toggled.connect(lambda c: self._on_dyn_section_toggled("bg_dynamic_center", c))
+        self.dyn_right_cb = QCheckBox(t("app_bg_dyn_right"))
+        self.dyn_right_cb.setChecked(bool(self.config.get("bg_dynamic_right", True)))
+        self.dyn_right_cb.toggled.connect(lambda c: self._on_dyn_section_toggled("bg_dynamic_right", c))
+        dyn_hdr_hl.addWidget(self.dyn_blur_cb)
+        dyn_hdr_hl.addWidget(self.dyn_left_cb)
+        dyn_hdr_hl.addWidget(self.dyn_center_cb)
+        dyn_hdr_hl.addWidget(self.dyn_right_cb)
+        dyn_hdr_hl.addStretch(1)
+        bg_grid.addWidget(dyn_hdr, 4, 0, 1, 5)
+        self._dyn_section_cbs = [self.dyn_left_cb, self.dyn_center_cb, self.dyn_right_cb]
+
+        dyn_row = QWidget()
+        dyn_hl = QHBoxLayout(dyn_row)
+        dyn_hl.setContentsMargins(20, 0, 0, 0)
+        dyn_hl.setSpacing(10)
+        self._dyn_blur_lbl = QLabel(t("app_bg_blur_radius"))
+        self._dyn_blur_slider = QSlider(Qt.Horizontal)
+        self._dyn_blur_slider.setRange(8, 80)
+        self._dyn_blur_slider.setValue(int(self.config.get("bg_dynamic_blur_radius", 36) or 36))
+        self._dyn_blur_slider.valueChanged.connect(self._on_blur_radius_changed)
+        self._dyn_blur_slider.sliderReleased.connect(self._on_blur_slider_released)
+        self._dyn_blur_val = QLabel(f"{self._dyn_blur_slider.value()} px")
+        self._dyn_blur_val.setMinimumWidth(42)
+
+        self._dyn_int_lbl = QLabel(t("app_bg_blur_intensity"))
+        self._dyn_int_slider = QSlider(Qt.Horizontal)
+        self._dyn_int_slider.setRange(10, 80)
+        self._dyn_int_slider.setValue(int(self.config.get("bg_dynamic_blur_intensity", 50) or 50))
+        self._dyn_int_slider.valueChanged.connect(self._on_blur_intensity_changed)
+        self._dyn_int_slider.sliderReleased.connect(self._on_blur_slider_released)
+        self._dyn_int_val = QLabel(f"{self._dyn_int_slider.value()}%")
+        self._dyn_int_val.setMinimumWidth(36)
+
+        dyn_hl.addWidget(self._dyn_blur_lbl)
+        dyn_hl.addWidget(self._dyn_blur_slider, 1)
+        dyn_hl.addWidget(self._dyn_blur_val)
+        dyn_hl.addSpacing(8)
+        dyn_hl.addWidget(self._dyn_int_lbl)
+        dyn_hl.addWidget(self._dyn_int_slider, 1)
+        dyn_hl.addWidget(self._dyn_int_val)
+        bg_grid.addWidget(dyn_row, 5, 0, 1, 5)
+        self._dyn_blur_controls = [
+            self._dyn_blur_lbl, self._dyn_blur_slider, self._dyn_blur_val,
+            self._dyn_int_lbl, self._dyn_int_slider, self._dyn_int_val,
+        ]
+
+        bg_grid.setColumnStretch(1, 1)
+        lay.addWidget(self.bg_frame)
+
+        # 3) Colore selezione e linee divisorie (righe uniformi)
+        line_grid = QGridLayout()
+        line_grid.setVerticalSpacing(8)
+        line_grid.setHorizontalSpacing(8)
+        self._line_labels: dict[str, tuple[QFrame, QLabel]] = {}
+        self._line_clear_btns: dict[str, QPushButton] = {}
+        self._divider_row_widgets: list[QWidget] = []
+        for row_idx, (key, caption) in enumerate((
+            ("accent_color", t("app_accent_lbl")),
+            ("divider_color", t("app_divider_lbl")),
+            ("menubar_color", t("app_menubar_lbl")),
+            ("card_color", t("app_card_lbl")),
+        )):
+            lbl = QLabel(caption)
+            lbl.setStyleSheet("font-weight: bold;")
+            val_box, sw, val_lbl = _make_val_cell()
+            pick_btn = QPushButton(t("app_bg_color_btn"))
+            pick_btn.clicked.connect(
+                (lambda _c=False: self._choose_custom_color())
+                if key == "accent_color"
+                else (lambda _c=False, k=key: self._pick_line_color(k))
+            )
+            clear_btn = QPushButton("🗑")
+            clear_btn.setToolTip(t("app_bg_clear"))
+            clear_btn.setFixedWidth(36)
+            clear_btn.clicked.connect(
+                (lambda _c=False: self._set_accent("#f58a1f"))
+                if key == "accent_color"
+                else (lambda _c=False, k=key: self._clear_line_color(k))
+            )
+            line_grid.addWidget(lbl, row_idx, 0)
+            line_grid.addWidget(val_box, row_idx, 1)
+            line_grid.addWidget(pick_btn, row_idx, 2)
+            line_grid.addWidget(clear_btn, row_idx, 3)
+            if key == "divider_color":
+                self.divider_transp_cb = QCheckBox(t("app_divider_transparent"))
+                self.divider_transp_cb.setChecked(bool(self.config.get("divider_transparent", False)))
+                self.divider_transp_cb.toggled.connect(self._on_divider_transp_toggled)
+                line_grid.addWidget(self.divider_transp_cb, row_idx, 4)
+                self._divider_row_widgets.extend([lbl, val_box, pick_btn, clear_btn])
+            self._line_labels[key] = (sw, val_lbl)
+            self._line_clear_btns[key] = clear_btn
+        line_grid.setColumnStretch(1, 1)
+        lay.addLayout(line_grid)
+
+        lay.addStretch(1)
+
+        # 4) Azioni profilo + Chiudi
+        bottom = QHBoxLayout()
+        self.save_profile_btn = QPushButton(t("app_profile_save"))
+        self.save_profile_btn.clicked.connect(self._save_current_profile)
+        self.save_as_profile_btn = QPushButton(t("app_profile_save_as"))
+        self.save_as_profile_btn.clicked.connect(self._save_profile_as)
+        self.del_profile_btn = QPushButton(t("app_profile_delete"))
+        self.del_profile_btn.clicked.connect(self._delete_current_profile)
+        bottom.addWidget(self.save_profile_btn)
+        bottom.addWidget(self.save_as_profile_btn)
+        bottom.addWidget(self.del_profile_btn)
+        bottom.addStretch(1)
+        close_btn = QPushButton(t("dlg_btn_close"))
+        close_btn.setObjectName("AccentButton")
+        close_btn.clicked.connect(self.accept)
+        bottom.addWidget(close_btn)
+        lay.addLayout(bottom)
+
+        self._populate_profiles()
+        self._refresh_controls()
+
+    @staticmethod
+    def _set_trash_enabled(btn: QPushButton, enabled: bool) -> None:
+        btn.setEnabled(enabled)
+        eff = btn.graphicsEffect()
+        if not isinstance(eff, QGraphicsOpacityEffect):
+            eff = QGraphicsOpacityEffect(btn)
+            btn.setGraphicsEffect(eff)
+        eff.setOpacity(1.0 if enabled else 0.28)
+
+    def _has_unsaved_profile_changes(self, prof_id: str) -> bool:
+        if not prof_id or prof_id == "__default__":
+            for k, default_v in self._DEFAULT_APPEARANCE.items():
+                if self.config.get(k, default_v) != default_v:
+                    return True
+            return False
+        profiles = self.config.get("appearance_profiles") or {}
+        snap = profiles.get(prof_id) if isinstance(profiles, dict) else None
+        if not isinstance(snap, dict):
+            return True
+        for k, default_v in self._DEFAULT_APPEARANCE.items():
+            if self.config.get(k, default_v) != snap.get(k, default_v):
+                return True
+        return False
+
+    def _refresh_controls(self) -> None:
+        if hasattr(self, "profile_cb"):
+            cur_prof = self.config.get("active_appearance_profile", "__default__") or "__default__"
+            p_idx = self.profile_cb.findData(cur_prof)
+            if p_idx < 0:
+                p_idx = 0
+            if self.profile_cb.currentIndex() != p_idx:
+                self.profile_cb.blockSignals(True)
+                self.profile_cb.setCurrentIndex(p_idx)
+                self.profile_cb.blockSignals(False)
+            active_prof = self.profile_cb.currentData() or "__default__"
+            is_def = active_prof == "__default__"
+            self.save_profile_btn.setEnabled((not is_def) and self._has_unsaved_profile_changes(active_prof))
+            self.del_profile_btn.setEnabled(not is_def)
+
+        cur_theme = self.config.get("theme", "dark")
+        t_idx = self.theme_cb.findData(cur_theme)
+        if t_idx >= 0 and self.theme_cb.currentIndex() != t_idx:
+            self.theme_cb.blockSignals(True)
+            self.theme_cb.setCurrentIndex(t_idx)
+            self.theme_cb.blockSignals(False)
+
+        acc = self.config.get("accent_color", "#f58a1f") or "#f58a1f"
+        if not QColor(acc).isValid():
+            acc = "#f58a1f"
+        if hasattr(self, "bg_frame"):
+            dis_bg = "#e5e8ef" if cur_theme == "light" else "#12151c"
+            dis_fg = "#9ca3af" if cur_theme == "light" else "#4b5263"
+            dis_bd = "#d1d5db" if cur_theme == "light" else "#1e222e"
+            self.setStyleSheet(
+                f"QPushButton:disabled {{ background-color: {dis_bg}; color: {dis_fg}; border-color: {dis_bd}; }} "
+                f"QLabel:disabled, QCheckBox:disabled {{ color: {dis_fg}; }} "
+                f"QCheckBox::indicator:disabled {{ background-color: {dis_bg}; border-color: {dis_bd}; }}"
+            )
+            self.bg_frame.setStyleSheet(
+                f"QGroupBox#BgGroupBox {{"
+                f" border: 1px solid {acc};"
+                f" border-radius: 6px;"
+                f" margin-top: 10px;"
+                f" padding-top: 8px;"
+                f" background-color: transparent;"
+                f"}}"
+                f"QGroupBox#BgGroupBox::title {{"
+                f" subcontrol-origin: margin;"
+                f" subcontrol-position: top left;"
+                f" left: 10px;"
+                f" padding: 0 6px;"
+                f" color: {acc};"
+                f" font-weight: bold;"
+                f"}}"
+            )
+
+        unified = bool(self.config.get("bg_unified_enabled", False))
+        dyn_blur = bool(self.config.get("bg_dynamic_blur", True))
+        dyn_l = dyn_blur and bool(self.config.get("bg_dynamic_left", False))
+        dyn_c = dyn_blur and bool(self.config.get("bg_dynamic_center", True))
+        dyn_r = dyn_blur and bool(self.config.get("bg_dynamic_right", True))
+        any_dyn = dyn_l or dyn_c or dyn_r
+        dyn_sec_map = {"bg_left": dyn_l, "bg_center": dyn_c, "bg_right": dyn_r}
+
+        if hasattr(self, "unified_cb"):
+            self.unified_cb.blockSignals(True)
+            self.unified_cb.setChecked(unified)
+            self._set_trash_enabled(self.unified_cb, not any_dyn)
+            self.unified_cb.blockSignals(False)
+        for w in self._unified_controls:
+            self._set_trash_enabled(w, (not any_dyn) and unified)
+        for ik, row_ws in self._per_section_rows.items():
+            row_on = (not dyn_sec_map[ik]) and (any_dyn or (not unified))
+            for w in row_ws:
+                self._set_trash_enabled(w, row_on)
+
+        if hasattr(self, "dyn_blur_cb"):
+            self.dyn_blur_cb.blockSignals(True)
+            self.dyn_blur_cb.setChecked(dyn_blur)
+            self.dyn_blur_cb.blockSignals(False)
+            for cb, key in (
+                (self.dyn_left_cb, "bg_dynamic_left"),
+                (self.dyn_center_cb, "bg_dynamic_center"),
+                (self.dyn_right_cb, "bg_dynamic_right"),
+            ):
+                cb.blockSignals(True)
+                cb.setChecked(bool(self.config.get(key, key != "bg_dynamic_left")))
+                cb.blockSignals(False)
+                self._set_trash_enabled(cb, dyn_blur)
+            rad = int(self.config.get("bg_dynamic_blur_radius", 36) or 36)
+            inten = int(self.config.get("bg_dynamic_blur_intensity", 50) or 50)
+            self._dyn_blur_slider.blockSignals(True)
+            self._dyn_blur_slider.setValue(rad)
+            self._dyn_blur_slider.blockSignals(False)
+            self._dyn_blur_val.setText(f"{rad} px")
+            self._dyn_int_slider.blockSignals(True)
+            self._dyn_int_slider.setValue(inten)
+            self._dyn_int_slider.blockSignals(False)
+            self._dyn_int_val.setText(f"{inten}%")
+            for w in self._dyn_blur_controls:
+                self._set_trash_enabled(w, any_dyn)
+
+        col_keys = {
+            "bg_unified": "bg_color_unified",
+            "bg_left": "bg_color_left",
+            "bg_center": "bg_color_center",
+            "bg_right": "bg_color_right",
+        }
+        text_fg = "#1a1d24" if cur_theme == "light" else "#eef1f7"
+        sw_border = "#6b7280" if cur_theme == "light" else "#8892a4"
+        for key, (sw, lbl) in self._bg_labels.items():
+            val = self.config.get(key, "") or ""
+            col = self.config.get(col_keys[key], "") or ""
+            if val:
+                sw.setVisible(False)
+                lbl.setText(os.path.basename(val))
+                lbl.setStyleSheet("" if not lbl.isEnabled() else f"color: {text_fg};")
+            elif col:
+                sw.setVisible(True)
+                sw.setStyleSheet(
+                    f"background-color: {col}; border: 1px solid {sw_border}; border-radius: 3px;"
+                )
+                lbl.setText(col.upper())
+                lbl.setStyleSheet("" if not lbl.isEnabled() else f"color: {text_fg}; font-weight: bold;")
+            else:
+                sw.setVisible(False)
+                lbl.setText(t("app_bg_none"))
+                lbl.setStyleSheet("")
+            if key in self._bg_clear_btns:
+                if key == "bg_unified":
+                    row_enabled = (not any_dyn) and unified
+                else:
+                    row_enabled = (not dyn_sec_map[key]) and (any_dyn or (not unified))
+                self._set_trash_enabled(self._bg_clear_btns[key], row_enabled and bool(val or col))
+
+        div_transp = bool(self.config.get("divider_transparent", False))
+        if hasattr(self, "divider_transp_cb"):
+            self.divider_transp_cb.blockSignals(True)
+            self.divider_transp_cb.setChecked(div_transp)
+            self.divider_transp_cb.blockSignals(False)
+        for w in getattr(self, "_divider_row_widgets", []):
+            self._set_trash_enabled(w, not div_transp)
+
+        for key, (sw, lbl) in self._line_labels.items():
+            col = self.config.get(key, "") or ""
+            if col and QColor(col).isValid():
+                sw.setVisible(True)
+                sw.setStyleSheet(
+                    f"background-color: {col}; border: 1px solid {sw_border}; border-radius: 3px;"
+                )
+                lbl.setText(col.upper())
+                lbl.setStyleSheet(f"color: {text_fg}; font-weight: bold;")
+            else:
+                sw.setVisible(False)
+                lbl.setText(t("app_default_lbl"))
+                lbl.setStyleSheet("")
+            if key in self._line_clear_btns:
+                is_custom = (col.lower() != "#f58a1f") if key == "accent_color" else bool(col and QColor(col).isValid())
+                btn_on = (not div_transp and is_custom) if key == "divider_color" else is_custom
+                self._set_trash_enabled(self._line_clear_btns[key], btn_on)
+
+    def _emit_apply(self) -> None:
+        self.config.save()
+        if callable(self._on_apply):
+            self._on_apply()
+        self._refresh_controls()
+
+    def _on_unified_toggled(self, checked: bool) -> None:
+        self.config.data["bg_unified_enabled"] = bool(checked)
+        self._emit_apply()
+
+    def _on_dyn_blur_toggled(self, checked: bool) -> None:
+        self.config.data["bg_dynamic_blur"] = bool(checked)
+        self._emit_apply()
+
+    def _on_dyn_section_toggled(self, key: str, checked: bool) -> None:
+        self.config.data[key] = bool(checked)
+        self._emit_apply()
+
+    def _on_divider_transp_toggled(self, checked: bool) -> None:
+        self.config.data["divider_transparent"] = bool(checked)
+        self._emit_apply()
+
+    def _run_blur_live(self) -> None:
+        if callable(self._on_blur_live):
+            self._on_blur_live(True)
+        elif callable(self._on_apply):
+            self._on_apply()
+
+    def _on_blur_slider_released(self) -> None:
+        self._blur_live_timer.stop()
+        self._blur_save_timer.stop()
+        self._emit_apply()
+
+    def _on_blur_radius_changed(self, value: int) -> None:
+        self.config.data["bg_dynamic_blur_radius"] = int(value)
+        self._dyn_blur_val.setText(f"{int(value)} px")
+        self._blur_live_timer.start()
+        if not self._dyn_blur_slider.isSliderDown():
+            self._blur_save_timer.start()
+
+    def _on_blur_intensity_changed(self, value: int) -> None:
+        self.config.data["bg_dynamic_blur_intensity"] = int(value)
+        self._dyn_int_val.setText(f"{int(value)}%")
+        if callable(self._on_blur_live):
+            self._on_blur_live(False)
+        if not self._dyn_int_slider.isSliderDown():
+            self._blur_save_timer.start()
+
+    def _on_theme_changed(self) -> None:
+        self.config.data["theme"] = self.theme_cb.currentData() or "dark"
+        self._emit_apply()
+
+    def _set_accent(self, hex_color: str) -> None:
+        self.config.data["accent_color"] = hex_color
+        self._emit_apply()
+
+    def _choose_custom_color(self) -> None:
+        cur = QColor(self.config.get("accent_color", "#f58a1f"))
+        chosen = QColorDialog.getColor(cur, self, t("app_accent_lbl"))
+        if chosen.isValid():
+            self._set_accent(chosen.name())
+
+    def _delete_bg_file(self, img_key: str) -> None:
+        """Elimina da media/ui_bg la copia locale dello sfondo (esclusi i file nei profili salvati)."""
+        rel = (self.config.get(img_key, "") or "").replace("\\", "/").lstrip("/")
+        if not rel.startswith("media/ui_bg/") or rel.startswith("media/ui_bg/profiles/"):
+            return
+        ui_bg_dir = os.path.abspath(os.path.join(self.db.root, "media", "ui_bg"))
+        full_path = os.path.abspath(self.db.resolve(rel))
+        if full_path.startswith(ui_bg_dir + os.sep) and os.path.isfile(full_path):
+            try:
+                os.remove(full_path)
+            except OSError:
+                pass
+
+    def _pick_bg_color(self, img_key: str, col_key: str) -> None:
+        cur = QColor(self.config.get(col_key, "") or ("#f3f5f8" if self.config.get("theme") == "light" else "#181b22"))
+        chosen = QColorDialog.getColor(cur, self, t("app_bg_section"))
+        if chosen.isValid():
+            self._delete_bg_file(img_key)
+            self.config.data[img_key] = ""
+            self.config.data[col_key] = chosen.name()
+            self._emit_apply()
+
+    def _browse_bg(self, img_key: str, col_key: str) -> None:
+        img_filter = "Images (*.png *.jpg *.jpeg *.webp *.bmp)"
+        fp, _ = QFileDialog.getOpenFileName(self, t("app_bg_section"), self.db.root, img_filter)
+        if not fp or not os.path.isfile(fp):
+            return
+        bg_dir = os.path.join(self.db.root, "media", "ui_bg")
+        os.makedirs(bg_dir, exist_ok=True)
+        ext = os.path.splitext(fp)[1].lower() or ".png"
+        dest_name = f"{img_key}{ext}"
+        dest_path = os.path.join(bg_dir, dest_name)
+        if os.path.abspath(fp) != os.path.abspath(dest_path):
+            self._delete_bg_file(img_key)
+            shutil.copy2(fp, dest_path)
+        self.config.data[img_key] = f"media/ui_bg/{dest_name}"
+        self.config.data[col_key] = ""
+        self._emit_apply()
+
+    def _clear_bg(self, img_key: str, col_key: str) -> None:
+        self._delete_bg_file(img_key)
+        self.config.data[img_key] = ""
+        self.config.data[col_key] = ""
+        self._emit_apply()
+
+    def _pick_line_color(self, key: str) -> None:
+        cur = QColor(self.config.get(key, "") or ("#b4becf" if self.config.get("theme") == "light" else "#363c4b"))
+        chosen = QColorDialog.getColor(cur, self, t("app_title"))
+        if chosen.isValid():
+            self.config.data[key] = chosen.name()
+            self._emit_apply()
+
+    def _clear_line_color(self, key: str) -> None:
+        self.config.data[key] = ""
+        self._emit_apply()
+
+    def _populate_profiles(self) -> None:
+        self.profile_cb.blockSignals(True)
+        self.profile_cb.clear()
+        self.profile_cb.addItem(t("app_profile_default"), "__default__")
+        profiles = self.config.get("appearance_profiles") or {}
+        if isinstance(profiles, dict):
+            for pname in sorted(profiles.keys(), key=str.casefold):
+                self.profile_cb.addItem(pname, pname)
+        cur_prof = self.config.get("active_appearance_profile", "__default__") or "__default__"
+        idx = self.profile_cb.findData(cur_prof)
+        self.profile_cb.setCurrentIndex(idx if idx >= 0 else 0)
+        self.profile_cb.blockSignals(False)
+
+    def _on_profile_changed(self) -> None:
+        prof_id = self.profile_cb.currentData() or "__default__"
+        self.config.data["active_appearance_profile"] = prof_id
+        for ik in ("bg_unified", "bg_left", "bg_center", "bg_right"):
+            self._delete_bg_file(ik)
+        if prof_id == "__default__":
+            for k, v in self._DEFAULT_APPEARANCE.items():
+                self.config.data[k] = v
+        else:
+            profiles = self.config.get("appearance_profiles") or {}
+            snap = profiles.get(prof_id) if isinstance(profiles, dict) else None
+            if isinstance(snap, dict):
+                for k, default_v in self._DEFAULT_APPEARANCE.items():
+                    self.config.data[k] = snap.get(k, default_v)
+        self._emit_apply()
+
+    def _profile_slug(self, name: str) -> str:
+        clean = re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip()).strip("_") or "profile"
+        digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]
+        return f"{clean}_{digest}"
+
+    def _save_profile_snapshot(self, name: str) -> None:
+        slug = self._profile_slug(name)
+        prof_dir = os.path.join(self.db.root, "media", "ui_bg", "profiles", slug)
+        snap: dict = {}
+        for k, default_v in self._DEFAULT_APPEARANCE.items():
+            snap[k] = self.config.get(k, default_v)
+        for ik in ("bg_unified", "bg_left", "bg_center", "bg_right"):
+            rel = snap.get(ik, "") or ""
+            src = self.db.resolve(rel) if rel else ""
+            if src and os.path.isfile(src):
+                os.makedirs(prof_dir, exist_ok=True)
+                ext = os.path.splitext(src)[1].lower() or ".png"
+                dest_name = f"{ik}{ext}"
+                dest_path = os.path.join(prof_dir, dest_name)
+                for old_f in os.listdir(prof_dir):
+                    if old_f.startswith(f"{ik}.") and old_f != dest_name:
+                        try:
+                            os.remove(os.path.join(prof_dir, old_f))
+                        except OSError:
+                            pass
+                if os.path.abspath(src) != os.path.abspath(dest_path):
+                    shutil.copy2(src, dest_path)
+                snap[ik] = f"media/ui_bg/profiles/{slug}/{dest_name}"
+                self.config.data[ik] = snap[ik]
+            else:
+                snap[ik] = ""
+                if os.path.isdir(prof_dir):
+                    for old_f in os.listdir(prof_dir):
+                        if old_f.startswith(f"{ik}."):
+                            try:
+                                os.remove(os.path.join(prof_dir, old_f))
+                            except OSError:
+                                pass
+        profiles = dict(self.config.get("appearance_profiles") or {})
+        profiles[name] = snap
+        self.config.data["appearance_profiles"] = profiles
+        self.config.data["active_appearance_profile"] = name
+        self.config.save()
+        self._populate_profiles()
+        self._refresh_controls()
+
+    def _save_current_profile(self) -> None:
+        prof_id = self.profile_cb.currentData() or "__default__"
+        if prof_id == "__default__":
+            return
+        self._save_profile_snapshot(prof_id)
+        QMessageBox.information(self, t("app_title"), t("app_profile_saved", name=prof_id))
+
+    def _save_profile_as(self) -> None:
+        cur = self.profile_cb.currentData() or "__default__"
+        initial = "" if cur == "__default__" else cur
+        name, ok = QInputDialog.getText(self, t("app_profile_save_as"), t("app_profile_name_prompt"), text=initial)
+        if not ok:
+            return
+        name = name.strip()
+        if not name or name == "__default__" or name.casefold() == t("app_profile_default").casefold():
+            return
+        self._save_profile_snapshot(name)
+        QMessageBox.information(self, t("app_title"), t("app_profile_saved", name=name))
+
+    def _delete_current_profile(self) -> None:
+        prof_id = self.profile_cb.currentData() or "__default__"
+        if prof_id == "__default__":
+            return
+        ans = QMessageBox.question(
+            self,
+            t("app_profile_delete"),
+            t("app_profile_delete_confirm", name=prof_id),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if ans != QMessageBox.Yes:
+            return
+        profiles = dict(self.config.get("appearance_profiles") or {})
+        profiles.pop(prof_id, None)
+        self.config.data["appearance_profiles"] = profiles
+        prof_dir = os.path.join(self.db.root, "media", "ui_bg", "profiles", self._profile_slug(prof_id))
+        if os.path.isdir(prof_dir):
+            shutil.rmtree(prof_dir, ignore_errors=True)
+        self.config.data["active_appearance_profile"] = "__default__"
+        for k, v in self._DEFAULT_APPEARANCE.items():
+            self.config.data[k] = v
+        self._populate_profiles()
+        self._emit_apply()
+
+    def _revert_to_profile(self, prof_id: str) -> None:
+        for ik in ("bg_unified", "bg_left", "bg_center", "bg_right"):
+            self._delete_bg_file(ik)
+        if not prof_id or prof_id == "__default__":
+            self.config.data["active_appearance_profile"] = "__default__"
+            for k, v in self._DEFAULT_APPEARANCE.items():
+                self.config.data[k] = v
+        else:
+            profiles = self.config.get("appearance_profiles") or {}
+            snap = profiles.get(prof_id) if isinstance(profiles, dict) else None
+            self.config.data["active_appearance_profile"] = prof_id
+            if isinstance(snap, dict):
+                for k, default_v in self._DEFAULT_APPEARANCE.items():
+                    self.config.data[k] = snap.get(k, default_v)
+        self.config.save()
+        if callable(self._on_apply):
+            self._on_apply()
+
+    def _confirm_before_close(self) -> bool:
+        if self._closing_confirmed:
+            return True
+        prof_id = self.profile_cb.currentData() or "__default__"
+        if not self._has_unsaved_profile_changes(prof_id):
+            self._closing_confirmed = True
+            return True
+        dlg = QDialog(self)
+        dlg.setWindowTitle(t("app_title"))
+        vlay = QVBoxLayout(dlg)
+        vlay.setSpacing(14)
+        msg_lbl = QLabel(t("app_unsaved_close_msg"))
+        vlay.addWidget(msg_lbl)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        save_btn = QPushButton(t("app_profile_save"))
+        save_as_btn = QPushButton(t("app_profile_save_as"))
+        dont_save_btn = QPushButton(t("app_profile_dont_save"))
+        save_btn.setEnabled(prof_id != "__default__")
+        if prof_id == "__default__":
+            save_as_btn.setObjectName("AccentButton")
+        else:
+            save_btn.setObjectName("AccentButton")
+        choice = {"val": None}
+        save_btn.clicked.connect(lambda _c=False: (choice.__setitem__("val", "save"), dlg.accept()))
+        save_as_btn.clicked.connect(lambda _c=False: (choice.__setitem__("val", "save_as"), dlg.accept()))
+        dont_save_btn.clicked.connect(lambda _c=False: (choice.__setitem__("val", "dont_save"), dlg.accept()))
+        btn_row.addWidget(save_btn)
+        btn_row.addWidget(save_as_btn)
+        btn_row.addWidget(dont_save_btn)
+        vlay.addLayout(btn_row)
+        dlg.exec()
+
+        res = choice["val"]
+        if res == "save" and prof_id != "__default__":
+            self._save_profile_snapshot(prof_id)
+            self._closing_confirmed = True
+            return True
+        if res == "save_as":
+            initial = "" if prof_id == "__default__" else prof_id
+            name, ok = QInputDialog.getText(self, t("app_profile_save_as"), t("app_profile_name_prompt"), text=initial)
+            if not ok:
+                return False
+            name = name.strip()
+            if not name or name == "__default__" or name.casefold() == t("app_profile_default").casefold():
+                return False
+            self._save_profile_snapshot(name)
+            self._closing_confirmed = True
+            return True
+        if res == "dont_save":
+            self._revert_to_profile(prof_id)
+            self._closing_confirmed = True
+            return True
+        return False
+
+    def accept(self) -> None:
+        if not self._confirm_before_close():
+            return
+        super().accept()
+
+    def reject(self) -> None:
+        if not self._confirm_before_close():
+            return
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        if not self._confirm_before_close():
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    def _reset_defaults(self) -> None:
+        for ik in ("bg_unified", "bg_left", "bg_center", "bg_right"):
+            self._delete_bg_file(ik)
+        self.config.data["active_appearance_profile"] = "__default__"
+        for k, v in self._DEFAULT_APPEARANCE.items():
+            self.config.data[k] = v
+        self._populate_profiles()
+        self._emit_apply()
+        QMessageBox.information(self, t("app_title"), t("app_reset_status"))
+
+
+class LayoutLockDialog(QDialog):
+    """Finestra non-modale per bloccare/sbloccare il ridimensionamento dei pannelli e ripristinare le dimensioni di default."""
+
+    def __init__(self, parent: QWidget, config: Config, on_apply=None, on_reset=None):
+        super().__init__(parent)
+        self.config = config
+        self._on_apply = on_apply
+        self._on_reset = on_reset
+
+        self.setWindowTitle(t("lock_dlg_title"))
+        self.setModal(False)
+        self.resize(450, 215)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(12)
+
+        intro_lbl = QLabel(t("lock_intro_msg"))
+        intro_lbl.setWordWrap(True)
+        lay.addWidget(intro_lbl)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+        self.lock_btn = QPushButton(t("lock_btn_lock"))
+        self.lock_btn.setMinimumHeight(38)
+        self.lock_btn.clicked.connect(lambda _c=False: self._set_locked(True))
+        self.unlock_btn = QPushButton(t("lock_btn_unlock"))
+        self.unlock_btn.setMinimumHeight(38)
+        self.unlock_btn.clicked.connect(lambda _c=False: self._set_locked(False))
+        btn_row.addWidget(self.lock_btn, 1)
+        btn_row.addWidget(self.unlock_btn, 1)
+        lay.addLayout(btn_row)
+
+        self.hint_lbl = QLabel("")
+        self.hint_lbl.setObjectName("MutedHint")
+        self.hint_lbl.setWordWrap(True)
+        lay.addWidget(self.hint_lbl)
+
+        lay.addStretch(1)
+
+        bottom = QHBoxLayout()
+        self.reset_btn = QPushButton(t("lock_reset_btn"))
+        self.reset_btn.clicked.connect(self._do_reset)
+        bottom.addWidget(self.reset_btn)
+        bottom.addStretch(1)
+        close_btn = QPushButton(t("dlg_btn_close"))
+        close_btn.clicked.connect(self.accept)
+        bottom.addWidget(close_btn)
+        lay.addLayout(bottom)
+
+        self._sync_btn_ui()
+
+    def _sync_btn_ui(self) -> None:
+        locked = bool(self.config.get("lock_layout", True))
+        self.lock_btn.setObjectName("AccentButton" if locked else "")
+        self.unlock_btn.setObjectName("" if locked else "AccentButton")
+        for b in (self.lock_btn, self.unlock_btn):
+            b.style().unpolish(b)
+            b.style().polish(b)
+            b.update()
+        self.hint_lbl.setText(t("lock_hint_on") if locked else t("lock_hint_off"))
+
+    def _set_locked(self, locked: bool) -> None:
+        self.config.data["lock_layout"] = bool(locked)
+        self.config.save()
+        self._sync_btn_ui()
+        if callable(self._on_apply):
+            self._on_apply()
+
+    def _do_reset(self) -> None:
+        if callable(self._on_reset):
+            self._on_reset()
+        self._set_locked(True)
+
+
+class ChooseFavoriteFolderDialog(QDialog):
+    """Finestra con spunte per inserire un gioco in una o più cartelle preferiti o rimuoverlo da tutte."""
+
+    def __init__(self, parent: QWidget, db: Database, game_id: int, game_title: str):
+        super().__init__(parent)
+        self.db = db
+        self.game_id = game_id
+        self.selected_folder_ids: list[int] = []
+        self._checked_ids: set[int] = db.get_game_favorite_folder_ids(game_id)
+
+        self.setWindowTitle(t("fav_choose_folder_title"))
+        self.resize(430, 320)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        lbl = QLabel(t("fav_choose_folder_msg", title=game_title))
+        lbl.setWordWrap(True)
+        lay.addWidget(lbl)
+
+        self.list_w = QListWidget()
+        self.list_w.setSelectionMode(QListWidget.NoSelection)
+        self.list_w.setFocusPolicy(Qt.NoFocus)
+        cfg = Config(self.db.root)
+        acc = cfg.get("accent_color", "#f58a1f") or "#f58a1f"
+        is_light = cfg.get("theme", "dark") == "light"
+        ind_bg = "#ffffff" if is_light else "#1a1e28"
+        ind_bd = "#94a3b8" if is_light else "#7a8499"
+        row_fg = "#0f172a" if is_light else "#eef1f7"
+        row_hov = "rgba(15, 23, 42, 14)" if is_light else "rgba(255, 255, 255, 14)"
+        self.list_w.setStyleSheet(
+            f"QListWidget::item {{ padding: 6px 8px; color: {row_fg}; border-radius: 6px; }} "
+            f"QListWidget::item:hover {{ background-color: {row_hov}; }} "
+            f"QListWidget::item:selected {{ background-color: transparent; color: {row_fg}; }} "
+            "QListWidget::indicator { width: 18px; height: 18px; border-radius: 4px; "
+            f"border: 2px solid {ind_bd}; background-color: {ind_bg}; }} "
+            f"QListWidget::indicator:hover {{ border-color: {acc}; }} "
+            f"QListWidget::indicator:checked {{ background-color: {acc}; border-color: {acc}; }}"
+        )
+        self.list_w.itemChanged.connect(self._on_item_changed)
+        lay.addWidget(self.list_w, 1)
+
+        bottom = QHBoxLayout()
+        new_btn = QPushButton(t("fav_new_folder"))
+        new_btn.clicked.connect(self._create_new_folder)
+        bottom.addWidget(new_btn)
+
+        if self._checked_ids:
+            rem_btn = QPushButton(t("fav_remove_all"))
+            rem_btn.clicked.connect(self._remove_all)
+            bottom.addWidget(rem_btn)
+
+        bottom.addStretch(1)
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        bottom.addWidget(btns)
+        lay.addLayout(bottom)
+
+        self._reload()
+
+    def _on_item_changed(self, item: QListWidgetItem) -> None:
+        fid = item.data(Qt.UserRole)
+        if fid is None:
+            return
+        if item.checkState() == Qt.Checked:
+            self._checked_ids.add(int(fid))
+        else:
+            self._checked_ids.discard(int(fid))
+
+    def _reload(self) -> None:
+        self.list_w.blockSignals(True)
+        self.list_w.clear()
+        for f in self.db.list_favorite_folders():
+            fid = int(f["id"])
+            it = QListWidgetItem(f["name"])
+            raw_ic = f["icon_path"] if "icon_path" in f.keys() else ""
+            ic_abs = self.db.resolve(raw_ic) if raw_ic else ""
+            if ic_abs and os.path.isfile(ic_abs):
+                it.setIcon(QIcon(ic_abs))
+            else:
+                it.setIcon(self.style().standardIcon(QStyle.SP_DirIcon))
+            it.setData(Qt.UserRole, fid)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if fid in self._checked_ids else Qt.Unchecked)
+            self.list_w.addItem(it)
+        self.list_w.blockSignals(False)
+
+    def _create_new_folder(self) -> None:
+        name, ok = QInputDialog.getText(self, t("fav_new_folder"), t("fav_folder_prompt"))
+        if not ok or not name.strip():
+            return
+        fid = self.db.create_favorite_folder(name.strip())
+        self._checked_ids.add(fid)
+        self._reload()
+
+    def _remove_all(self) -> None:
+        self._checked_ids.clear()
+        self.selected_folder_ids = []
+        super().accept()
+
+    def accept(self) -> None:
+        self.selected_folder_ids = sorted(self._checked_ids)
+        super().accept()
