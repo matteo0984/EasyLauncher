@@ -28,14 +28,14 @@ Whether you want to organize a small folder of favorite classics or thousands of
 
 ## Key Features &amp; Strengths
 
-- **Zero-Friction Setup:** Pick a console name and point to your ROM folder — **file extensions and platform icons are filled in automatically**. Ready to play in 5 quick steps.
+- **Zero-Friction Simplicity (No 1,000 Settings to Tweak):** Pick a console name and point to your ROM folder — **file extensions, platform icons, optimal per-platform scraper profiles, and Multi-Disc grouping (`Disc 1 / Disc 2`, `CD`, `Side`) work automatically**. Optional API keys and per-platform advanced controls stay neatly collapsed by default.
 - **100% Portable (No Installation):** Everything lives inside a single folder (`data/`, `roms/`, `emulators/`, `media/`). Zero Windows Registry clutter; copy it to a USB stick or another PC anytime.
-- **Dual View — ⊞ Covers &amp; ☰ 3-Column List:** Switch in one click between the Cover Grid and a **3-column List View** grouped alphabetically with a quick-jump **`# A–Z` alphabet bar** and independent zoom levels for each mode.
-- **Multi-Source Scraper (Works Without API Keys):** Automatically fetches titles, descriptions, genres, release years, boxart, logos, and **1–3 distinct extra gameplay screenshots** (deduplicated via SHA-256 hash) using free sources (*Libretro*, *LaunchBox*, *ArcadeDB*, *Steam*, *GOG*, *Wikipedia*, *Wikidata*), plus optional *IGDB*, *ScreenScraper*, *TheGamesDB*, and *SteamGridDB* support.
-- **Fullscreen / Gamepad Mode (`F11`):** Couch-friendly interface fully controllable with an **Xbox/XInput controller** or keyboard, including live **LB / RB shoulder-button grid zoom** (`Q` / `E`, justified from 8 covers/row default up to 3 covers/row max with a top zoom bar), a built-in virtual keyboard for search, and favorite folder management.
-- **Deep Visual Customization:** Dark &amp; Light themes, saveable appearance profiles, dynamic blurred backdrops per panel, custom accent colors, independent corner rounding for covers/logos/screenshots, and lockable resizable panels.
-- **5 Built-in Languages:** *English* (default on first launch), *Italiano*, *Français*, *Español*, and *Deutsch*, with automatic persistence.
-- **Built-in Backup &amp; Restore:** Archive and restore your database, settings, and downloaded media in one click.
+- **Dual View — ⊞ Covers & ☰ 3-Column List:** Switch in one click between the Cover Grid and a **3-column List View** grouped alphabetically with a quick-jump **`# A–Z` alphabet bar**, compact **Genre / Year / Status filters**, **Random Game**, and independent zoom levels for each mode.
+- **Advanced Multi-Source Scraping & CRC32/MD5 Hashing:** Works right away without API keys (*Libretro*, *LaunchBox*, *ArcadeDB*, *Nintendo EU*, *Steam*, *GOG*, *Wikipedia*, *Wikidata*) to fetch titles, descriptions, genres, release years, boxart, logos, and **1–3 distinct extra gameplay screenshots** (deduplicated via SHA-256). With optional free credentials, **ScreenScraper.fr** uses exact **CRC32 + MD5 + file size** ROM hashing (with title fallback) and **RetroAchievements** matches by **MD5** — plus optional *IGDB*, *TheGamesDB*, and *SteamGridDB*.
+- **Granular Per-Platform Source Priority (Power Users):** Expand **Advanced Per-Platform Settings** to customize the exact source priority order for every single metadata & media field (Title, Genre, Year, Developer, Publisher, Players, Description, Rating, Boxart, Logo, Screenshot) independently for each platform, plus **on-the-fly description translation** into your chosen app language.
+- **Automatic Multi-Disc Grouping & Per-Game Emulators:** Automatically merges multi-disc ROMs in the same folder into one clean entry with a **Disc selector** in the details panel, and lets you pair multiple emulators per platform (default for normal launch, others via right-click **Launch With…**).
+- **RetroAchievements, Play Stats & Fullscreen Gamepad Mode (`F11`):** Tracks **play count, playtime, completion status**, and **RetroAchievements** progress (auto-synced on exit + trophy viewer). Switch to **Fullscreen / Big Screen Mode (`F11`)** for full **Xbox/XInput controller**, keyboard, and clickable-mouse navigation with virtual keyboard search, full metadata/trophies, and built-in description translation.
+- **Deep Visual Customization & 5 Built-in Languages:** Dark &amp; Light themes, saveable appearance profiles, dynamic blurred backdrops, custom accent colors, independent corner rounding, lockable resizable panels, **English / Italiano / Français / Español / Deutsch**, and one-click **Backup &amp; Restore**.
 
 <div align="center">
   <img src="docs/guide_images/guide_main_list.png" alt="3-Column List View" width="48%" />
@@ -86,9 +86,10 @@ pyinstaller --noconfirm --onedir --windowed --icon=icons\app_icon.ico --name Eas
 | :--- | :--- |
 | `main.py` | Application entry point |
 | `ui_main.py` | 3-column main window, List/Cover views, menus, and themes |
-| `bigscreen.py` | Fullscreen mode with native XInput / Gamepad navigation |
-| `dialogs.py` | Platform, Emulator, Scraper, Appearance, and Backup dialogs |
-| `scraper.py` | Multi-source scraper engine &amp; SHA-256 deduplicated media downloader |
+| `bigscreen.py` | Fullscreen mode with native XInput / Gamepad, keyboard &amp; mouse navigation |
+| `dialogs/` | Modular Platform, Emulator, Scraper, Appearance, and Backup dialogs |
+| `scrapers/` &amp; `scraper.py` | Multi-source scraper engine, CRC32/MD5 hashing, RetroAchievements &amp; SHA-256 media |
+| `ui/` &amp; `ui_main.py` | 3-column main window, List/Cover views, menus, and themes |
 | `database.py` | SQLite (`library.db`) and JSON config (`config.json`) layer |
 | `launcher.py` | Emulator launching &amp; playtime tracking |
 | `i18n.py` | Full 5-language localization (`en`, `it`, `fr`, `es`, `de`) |
