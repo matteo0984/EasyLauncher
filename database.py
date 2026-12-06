@@ -196,7 +196,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "preview_splitter": [195, 325],
     },
     "last_platform_id": None,
-    "api_keys": {"thegamesdb": "", "screenscraper_user": "", "screenscraper_password": "", "igdb_client_id": "", "igdb_client_secret": "", "steamgriddb": ""},
+    "api_keys": {"thegamesdb": "", "screenscraper_user": "", "screenscraper_password": "", "igdb_client_id": "", "igdb_client_secret": "", "steamgriddb": "", "ra_username": "", "ra_api_key": ""},
     "scraper_order": ["thegamesdb", "screenscraper", "igdb", "libretro"],
     "ui_language": "en",
     "metadata_language": "en",
@@ -255,7 +255,7 @@ class Config:
 # Database SQLite
 # --------------------------------------------------------------------------
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _SCHEMA_V1 = """
 CREATE TABLE emulators (
@@ -317,6 +317,12 @@ CREATE TABLE games (
     scraped         INTEGER NOT NULL DEFAULT 0,   -- 0 mai, 1 scaricato, 2 modificato a mano
     emulator_id     INTEGER REFERENCES emulators(id) ON DELETE SET NULL,
     subfolder       TEXT NOT NULL DEFAULT '',
+    completion_status TEXT NOT NULL DEFAULT '',
+    extra_discs     TEXT NOT NULL DEFAULT '[]',
+    ra_game_id      INTEGER,
+    ra_achievements_total INTEGER NOT NULL DEFAULT 0,
+    ra_achievements_unlocked INTEGER NOT NULL DEFAULT 0,
+    ra_last_sync    TEXT NOT NULL DEFAULT '',
     UNIQUE (platform_id, rom_path)
 );
 
@@ -343,6 +349,7 @@ GAME_FIELDS = (
     "players", "rating", "boxart_path", "screenshot_path", "extra_screenshots", "logo_path",
     "logo_offset_x", "logo_offset_y", "video_path",
     "favorite", "scraped", "emulator_id", "rom_path", "rom_file", "subfolder", "platform_id",
+    "completion_status", "extra_discs", "ra_game_id", "ra_achievements_total", "ra_achievements_unlocked", "ra_last_sync",
 )
 
 _ORDERS = {
@@ -502,6 +509,21 @@ class Database:
                 except sqlite3.OperationalError:
                     pass
                 conn.execute("PRAGMA user_version = 10")
+        if version < 11:
+            with conn:
+                for stmt in (
+                    "ALTER TABLE games ADD COLUMN completion_status TEXT NOT NULL DEFAULT ''",
+                    "ALTER TABLE games ADD COLUMN extra_discs TEXT NOT NULL DEFAULT '[]'",
+                    "ALTER TABLE games ADD COLUMN ra_game_id INTEGER",
+                    "ALTER TABLE games ADD COLUMN ra_achievements_total INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE games ADD COLUMN ra_achievements_unlocked INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE games ADD COLUMN ra_last_sync TEXT NOT NULL DEFAULT ''",
+                ):
+                    try:
+                        conn.execute(stmt)
+                    except sqlite3.OperationalError:
+                        pass
+                conn.execute("PRAGMA user_version = 11")
 
     # ----- percorsi -----
     def store(self, path: str) -> str:
@@ -710,7 +732,9 @@ class Database:
 
     def list_games(self, platform_id: Optional[int] = None, search: str = "", favorites_only: bool = False,
                    order: str = "title", include_subplatforms: bool = True,
-                   favorite_folder_id: Optional[int] = None) -> list[sqlite3.Row]:
+                   favorite_folder_id: Optional[int] = None,
+                   genre: str = "", year: Optional[int] = None,
+                   status: Optional[str] = None) -> list[sqlite3.Row]:
         """Giochi filtrati; con platform_id=None restituisce tutte le piattaforme.
         Se include_subplatforms e' True, include anche i giochi delle sotto-sezioni."""
         where, params = [], []
@@ -729,6 +753,16 @@ class Database:
             params.append(int(favorite_folder_id))
         elif favorites_only:
             where.append("(g.favorite = 1 OR EXISTS (SELECT 1 FROM favorite_items fi WHERE fi.game_id = g.id))")
+        if genre and genre.strip():
+            like_g = "%" + genre.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            where.append("g.genre LIKE ? ESCAPE '\\'")
+            params.append(like_g)
+        if year is not None:
+            where.append("g.release_year = ?")
+            params.append(int(year))
+        if status is not None and status != "__all__":
+            where.append("g.completion_status = ?")
+            params.append(status)
         if search.strip():
             where.append("(g.title LIKE ? ESCAPE '\\' OR g.developer LIKE ? ESCAPE '\\' OR g.genre LIKE ? ESCAPE '\\')")
             like = "%" + search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -739,6 +773,34 @@ class Database:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY " + _ORDERS.get(order, _ORDERS["title"])
         return self._conn().execute(sql, params).fetchall()
+
+    def list_filter_options(self, platform_id: Optional[int] = None,
+                            favorites_only: bool = False,
+                            favorite_folder_id: Optional[int] = None,
+                            include_subplatforms: bool = False) -> dict[str, list]:
+        """Restituisce generi e anni distinti presenti nella vista corrente."""
+        rows = self.list_games(
+            platform_id=platform_id,
+            favorites_only=favorites_only,
+            favorite_folder_id=favorite_folder_id,
+            include_subplatforms=include_subplatforms,
+        )
+        genres_set: set[str] = set()
+        years_set: set[int] = set()
+        for r in rows:
+            raw_g = (r["genre"] or "").strip()
+            if raw_g:
+                for part in re.split(r"[,;/]", raw_g):
+                    p = part.strip()
+                    if p:
+                        genres_set.add(p)
+            yr = r["release_year"]
+            if isinstance(yr, int) and yr > 0:
+                years_set.add(yr)
+        return {
+            "genres": sorted(genres_set, key=lambda s: s.lower()),
+            "years": sorted(years_set, reverse=True),
+        }
 
     # ----- cartelle preferiti -----
     def list_favorite_folders(self) -> list[sqlite3.Row]:
@@ -1116,6 +1178,7 @@ class Database:
                     if sub_removed:
                         self.delete_games(sub_removed)
                         total_removed += len(sub_removed)
+                    self._group_multidisc_in_platform(sub_pid)
                     self.link_existing_media(sub_pid)
             else:
                 found: list[str] = []
@@ -1151,9 +1214,55 @@ class Database:
                 self.delete_games(removed_ids)
                 total_removed += len(removed_ids)
 
-        # Collega le immagini gia' presenti su disco ai giochi appena aggiunti.
+        # Raggruppa eventuali ROM multi-disco e collega le immagini gia' presenti su disco.
+        self._group_multidisc_in_platform(platform_id)
         self.link_existing_media(platform_id)
         return {"added": total_added, "removed": total_removed}
+
+    def _group_multidisc_in_platform(self, platform_id: int) -> int:
+        """Raggruppa ROM multi-disco nella stessa cartella (es. Disc 1 / Disc 2) in una sola voce."""
+        disc_re = re.compile(
+            r"\s*[\(\[]?\s*(?:disc|disk|cd|side)\s*([0-9]+|[a-z])\s*[\)\]]?",
+            re.IGNORECASE,
+        )
+        rows = self.list_games(platform_id, include_subplatforms=False)
+        groups: dict[tuple[str, str], list[tuple[tuple[int, str], str, sqlite3.Row]]] = {}
+        for g in rows:
+            rp = self.resolve(g["rom_path"])
+            parent = os.path.normcase(os.path.abspath(os.path.dirname(rp)))
+            stem, _ext = os.path.splitext(g["rom_file"])
+            m = disc_re.search(stem)
+            if not m:
+                continue
+            tag = m.group(1).strip().upper()
+            base_stem = disc_re.sub("", stem).strip(" -_")
+            if not base_stem:
+                continue
+            sort_key = (0, f"{int(tag):04d}") if tag.isdigit() else (1, tag)
+            groups.setdefault((parent, base_stem.lower()), []).append((sort_key, f"Disc {tag}", g))
+
+        merged = 0
+        to_delete: list[int] = []
+        with self._conn() as c:
+            for (_parent, _base), items in groups.items():
+                if len(items) < 2:
+                    continue
+                items.sort(key=lambda x: x[0])
+                primary = items[0][2]
+                discs_payload = [
+                    {"label": label, "path": row["rom_path"]}
+                    for _sk, label, row in items
+                ]
+                c.execute(
+                    "UPDATE games SET extra_discs=? WHERE id=?",
+                    (json.dumps(discs_payload, ensure_ascii=False), primary["id"]),
+                )
+                for _sk, _label, row in items[1:]:
+                    to_delete.append(row["id"])
+                    merged += 1
+        if to_delete:
+            self.delete_games(to_delete)
+        return merged
 
     def link_existing_media(self, platform_id: int) -> int:
         """Per i giochi senza immagine controlla se in media/ esiste un file col nome della ROM."""

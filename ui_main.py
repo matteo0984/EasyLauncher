@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import random
 import re
 import shutil
 import sqlite3
@@ -18,7 +19,7 @@ import time
 from collections import OrderedDict
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QModelIndex, QRectF, QSize, Qt, QThreadPool, QTimer
+from PySide6.QtCore import QEvent, QModelIndex, QRectF, QSize, Qt, QThread, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -26,6 +27,8 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -34,6 +37,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListView,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMenuBar,
@@ -71,6 +76,7 @@ from dialogs import (
 )
 from i18n import LANGUAGES, get_lang, set_lang, t
 from launcher import launch_game
+from scrapers import RetroAchievementsClient
 from ui.theme import _contrast_on_accent, apply_app_theme, apply_window_titlebar, build_qss
 from ui.widgets import (
     BoxArtDelegate,
@@ -95,11 +101,51 @@ from ui.widgets import (
 )
 
 
+class _RASyncWorker(QThread):
+    finished_ra = Signal(int, object, str)
+
+    def __init__(
+        self,
+        game_id: int,
+        username: str,
+        api_key: str,
+        cache_dir: str,
+        platform_name: str,
+        title: str,
+        rom_abs_path: str,
+        known_ra_id: Optional[int],
+    ):
+        super().__init__()
+        self.game_id = game_id
+        self.username = username
+        self.api_key = api_key
+        self.cache_dir = cache_dir
+        self.platform_name = platform_name
+        self.title = title
+        self.rom_abs_path = rom_abs_path
+        self.known_ra_id = known_ra_id
+
+    def run(self) -> None:
+        try:
+            client = RetroAchievementsClient(self.username, self.api_key, cache_dir=self.cache_dir)
+            res = client.fetch_game_progress(
+                self.platform_name,
+                self.title,
+                self.rom_abs_path,
+                known_ra_id=self.known_ra_id,
+            )
+            self.finished_ra.emit(self.game_id, res, "")
+        except Exception as exc:
+            self.finished_ra.emit(self.game_id, None, str(exc))
+
+
 class MainWindow(QMainWindow):
     def __init__(self, db: Database, config: Config):
         super().__init__()
         self.db = db
         self.config = config
+        self._ra_cache: dict[int, dict] = {}
+        self._ra_worker: Optional[_RASyncWorker] = None
         set_lang(self.config.get("ui_language", self.config.get("metadata_language", "en")))
         self.setProperty("app_root", db.root)
         self.setWindowTitle("EasyLauncher")
@@ -345,6 +391,29 @@ class MainWindow(QMainWindow):
             self.sort_cb.setItemText(2, f"{prefix} {t('lbl_developer').rstrip(':：')}")
             self.sort_cb.setItemText(3, f"{prefix} {t('sort_recent')}")
             self.sort_cb.setItemText(4, f"{prefix} {t('sort_rating')}")
+        if hasattr(self, "genre_filter_cb") and self.genre_filter_cb.count() > 0:
+            self.genre_filter_cb.setItemText(0, t("filter_genre_all"))
+        if hasattr(self, "year_filter_cb") and self.year_filter_cb.count() > 0:
+            self.year_filter_cb.setItemText(0, t("filter_year_all"))
+        if hasattr(self, "status_filter_cb") and self.status_filter_cb.count() >= 5:
+            for idx_s, sk in enumerate(("filter_status_all", "status_backlog", "status_playing", "status_completed", "status_dropped")):
+                self.status_filter_cb.setItemText(idx_s, t(sk))
+        if hasattr(self, "random_btn"):
+            self.random_btn.setText(t("btn_random_game"))
+            self.random_btn.setToolTip(t("btn_random_tip"))
+        if hasattr(self, "status_detail_lbl"):
+            self.status_detail_lbl.setText(t("lbl_status"))
+        if hasattr(self, "status_detail_cb") and self.status_detail_cb.count() >= 5:
+            for idx_s, sk in enumerate(("status_none", "status_backlog", "status_playing", "status_completed", "status_dropped")):
+                self.status_detail_cb.setItemText(idx_s, t(sk))
+        if hasattr(self, "disc_key_lbl"):
+            self.disc_key_lbl.setText(t("multidisc_label"))
+        if hasattr(self, "ra_key_lbl"):
+            self.ra_key_lbl.setText(t("ra_title"))
+        if hasattr(self, "ra_sync_btn"):
+            self.ra_sync_btn.setText(t("ra_sync"))
+        if hasattr(self, "ra_view_btn"):
+            self.ra_view_btn.setText(t("ra_view"))
         if hasattr(self, "btn_new_plat"):
             self.btn_new_plat.setToolTip(t("btn_new_plat_tip"))
         if hasattr(self, "btn_scan"):
@@ -435,6 +504,44 @@ class MainWindow(QMainWindow):
         self.sort_cb.addItem("Ordina: Aggiunti di recente", "added")
         self.sort_cb.currentIndexChanged.connect(lambda _: self.reload_games())
         self._title_bar._tools_slot.addWidget(self.sort_cb)
+
+        self.genre_filter_cb = QComboBox()
+        self.genre_filter_cb.setFixedHeight(34)
+        self.genre_filter_cb.setMinimumWidth(110)
+        self.genre_filter_cb.setMaximumWidth(155)
+        self.genre_filter_cb.addItem(t("filter_genre_all"), "")
+        self.genre_filter_cb.currentIndexChanged.connect(lambda _: self.reload_games())
+        self._title_bar._tools_slot.addWidget(self.genre_filter_cb)
+
+        self.year_filter_cb = QComboBox()
+        self.year_filter_cb.setFixedHeight(34)
+        self.year_filter_cb.setMinimumWidth(90)
+        self.year_filter_cb.setMaximumWidth(120)
+        self.year_filter_cb.addItem(t("filter_year_all"), None)
+        self.year_filter_cb.currentIndexChanged.connect(lambda _: self.reload_games())
+        self._title_bar._tools_slot.addWidget(self.year_filter_cb)
+
+        self.status_filter_cb = QComboBox()
+        self.status_filter_cb.setFixedHeight(34)
+        self.status_filter_cb.setMinimumWidth(105)
+        self.status_filter_cb.setMaximumWidth(145)
+        for code, lbl_k in (
+            ("__all__", "filter_status_all"),
+            ("backlog", "status_backlog"),
+            ("playing", "status_playing"),
+            ("completed", "status_completed"),
+            ("dropped", "status_dropped"),
+        ):
+            self.status_filter_cb.addItem(t(lbl_k), code)
+        self.status_filter_cb.currentIndexChanged.connect(lambda _: self.reload_games())
+        self._title_bar._tools_slot.addWidget(self.status_filter_cb)
+
+        self.random_btn = QPushButton(t("btn_random_game"))
+        self.random_btn.setFixedHeight(34)
+        self.random_btn.setToolTip(t("btn_random_tip"))
+        self.random_btn.setCursor(Qt.PointingHandCursor)
+        self.random_btn.clicked.connect(self._pick_random_game)
+        self._title_bar._tools_slot.addWidget(self.random_btn)
 
         self.count_lbl = QLabel(t("games_count", n=0))
         self.count_lbl.setObjectName("MutedHint")
@@ -895,6 +1002,76 @@ class MainWindow(QMainWindow):
             self._meta_labels[key] = v_lbl
             self._meta_key_labels[key] = k_lbl
         td_lay.addWidget(self.meta_card)
+
+        # Riga Stato completamento + Multi-disco + RetroAchievements
+        self.extra_info_card = QFrame()
+        self.extra_info_card.setObjectName("DetailCard")
+        extra_lay = QVBoxLayout(self.extra_info_card)
+        extra_lay.setContentsMargins(12, 6, 12, 6)
+        extra_lay.setSpacing(6)
+
+        st_row = QHBoxLayout()
+        st_row.setSpacing(8)
+        self.status_detail_lbl = QLabel(t("lbl_status"))
+        self.status_detail_lbl.setObjectName("DetailMetaKey")
+        self.status_detail_cb = QComboBox()
+        for code, lbl_k in (
+            ("", "status_none"),
+            ("backlog", "status_backlog"),
+            ("playing", "status_playing"),
+            ("completed", "status_completed"),
+            ("dropped", "status_dropped"),
+        ):
+            self.status_detail_cb.addItem(t(lbl_k), code)
+        self.status_detail_cb.setEnabled(False)
+        self.status_detail_cb.currentIndexChanged.connect(self._on_detail_status_changed)
+        st_row.addWidget(self.status_detail_lbl)
+        st_row.addStretch(1)
+        st_row.addWidget(self.status_detail_cb)
+        extra_lay.addLayout(st_row)
+
+        self.disc_row_w = QWidget()
+        disc_row = QHBoxLayout(self.disc_row_w)
+        disc_row.setContentsMargins(0, 0, 0, 0)
+        disc_row.setSpacing(6)
+        self.disc_key_lbl = QLabel(t("multidisc_label"))
+        self.disc_key_lbl.setObjectName("DetailMetaKey")
+        self.disc_cb = QComboBox()
+        self.disc_launch_btn = QPushButton("▶")
+        self.disc_launch_btn.setObjectName("DetailActionBtn")
+        self.disc_launch_btn.setFixedWidth(34)
+        self.disc_launch_btn.clicked.connect(
+            lambda: self._launch_selected(rom_override_path=self.disc_cb.currentData())
+        )
+        disc_row.addWidget(self.disc_key_lbl)
+        disc_row.addStretch(1)
+        disc_row.addWidget(self.disc_cb)
+        disc_row.addWidget(self.disc_launch_btn)
+        self.disc_row_w.setVisible(False)
+        extra_lay.addWidget(self.disc_row_w)
+
+        ra_row = QHBoxLayout()
+        ra_row.setSpacing(6)
+        self.ra_key_lbl = QLabel(t("ra_title"))
+        self.ra_key_lbl.setObjectName("DetailMetaKey")
+        self.ra_val_lbl = QLabel("—")
+        self.ra_val_lbl.setObjectName("DetailMetaVal")
+        self.ra_sync_btn = QPushButton(t("ra_sync"))
+        self.ra_sync_btn.setObjectName("DetailActionBtn")
+        self.ra_sync_btn.setEnabled(False)
+        self.ra_sync_btn.clicked.connect(self._sync_selected_ra)
+        self.ra_view_btn = QPushButton(t("ra_view"))
+        self.ra_view_btn.setObjectName("DetailActionBtn")
+        self.ra_view_btn.setEnabled(False)
+        self.ra_view_btn.clicked.connect(self._view_selected_ra)
+        ra_row.addWidget(self.ra_key_lbl)
+        ra_row.addStretch(1)
+        ra_row.addWidget(self.ra_val_lbl)
+        ra_row.addWidget(self.ra_sync_btn)
+        ra_row.addWidget(self.ra_view_btn)
+        extra_lay.addLayout(ra_row)
+
+        td_lay.addWidget(self.extra_info_card)
         td_lay.addStretch(1)
         self.detail_stack.addWidget(tab_details)
 
@@ -1063,6 +1240,8 @@ class MainWindow(QMainWindow):
         if self._bg_scrape_worker and self._bg_scrape_worker.isRunning():
             self._bg_scrape_worker.stop()
             self._bg_scrape_worker.wait(3000)
+        if getattr(self, "_ra_worker", None) and self._ra_worker.isRunning():
+            self._ra_worker.wait(2000)
         if getattr(self, "_bigscreen_win", None) is not None:
             try:
                 self._bigscreen_win.close()
@@ -1320,9 +1499,57 @@ class MainWindow(QMainWindow):
             menu.addAction(t("ctx_new_plat"), self._quick_new_platform)
         menu.exec(self.tree.viewport().mapToGlobal(pos))
 
+    def _refresh_filter_combos(self, in_fav_tab: bool) -> None:
+        if not hasattr(self, "genre_filter_cb") or not hasattr(self, "year_filter_cb"):
+            return
+        opts = self.db.list_filter_options(
+            platform_id=None if in_fav_tab else self.current_platform_id,
+            favorites_only=(in_fav_tab and self.current_fav_folder_id is None),
+            favorite_folder_id=self.current_fav_folder_id if in_fav_tab else None,
+            include_subplatforms=False,
+        )
+        cur_genre = self.genre_filter_cb.currentData() or ""
+        self.genre_filter_cb.blockSignals(True)
+        self.genre_filter_cb.clear()
+        self.genre_filter_cb.addItem(t("filter_genre_all"), "")
+        for g_name in opts["genres"]:
+            self.genre_filter_cb.addItem(g_name, g_name)
+        g_idx = self.genre_filter_cb.findData(cur_genre)
+        self.genre_filter_cb.setCurrentIndex(g_idx if g_idx >= 0 else 0)
+        self.genre_filter_cb.blockSignals(False)
+
+        cur_year = self.year_filter_cb.currentData()
+        self.year_filter_cb.blockSignals(True)
+        self.year_filter_cb.clear()
+        self.year_filter_cb.addItem(t("filter_year_all"), None)
+        for yr in opts["years"]:
+            self.year_filter_cb.addItem(str(yr), yr)
+        y_idx = self.year_filter_cb.findData(cur_year) if cur_year is not None else 0
+        self.year_filter_cb.setCurrentIndex(y_idx if y_idx >= 0 else 0)
+        self.year_filter_cb.blockSignals(False)
+
+    def _pick_random_game(self) -> None:
+        game_rows = [
+            r for r in range(self.model.rowCount())
+            if self.model.index(r, 0).data(ROLE_GAME_ID) is not None
+        ]
+        if not game_rows:
+            self.statusBar().showMessage(t("random_game_empty"), 3000)
+            return
+        row = random.choice(game_rows)
+        idx = self.model.index(row, 0)
+        self.grid.setCurrentIndex(idx)
+        self.grid.scrollTo(idx)
+        gid = idx.data(ROLE_GAME_ID)
+        self._show_game(gid)
+
     # ----- Griglia Giochi -----
     def reload_games(self) -> None:
         in_fav_tab = hasattr(self, "left_stack") and self.left_stack.currentIndex() == 1
+        self._refresh_filter_combos(in_fav_tab)
+        f_genre = self.genre_filter_cb.currentData() if hasattr(self, "genre_filter_cb") else ""
+        f_year = self.year_filter_cb.currentData() if hasattr(self, "year_filter_cb") else None
+        f_status = self.status_filter_cb.currentData() if hasattr(self, "status_filter_cb") else "__all__"
         if in_fav_tab:
             games = self.db.list_games(
                 platform_id=None,
@@ -1330,6 +1557,9 @@ class MainWindow(QMainWindow):
                 favorites_only=(self.current_fav_folder_id is None),
                 favorite_folder_id=self.current_fav_folder_id,
                 order=self.sort_cb.currentData() or "title",
+                genre=f_genre or "",
+                year=f_year,
+                status=f_status,
             )
         else:
             games = self.db.list_games(
@@ -1338,6 +1568,9 @@ class MainWindow(QMainWindow):
                 favorites_only=False,
                 order=self.sort_cb.currentData() or "title",
                 include_subplatforms=False,
+                genre=f_genre or "",
+                year=f_year,
+                status=f_status,
             )
         self.model.set_games(games)
         self._update_alpha_bar()
@@ -1504,6 +1737,21 @@ class MainWindow(QMainWindow):
             for e in emus:
                 sub.addAction(e["name"], lambda _chk=False, eid=e["id"]: self._launch_selected(eid))
 
+        try:
+            discs_ctx = json.loads((game["extra_discs"] if "extra_discs" in game.keys() else "[]") or "[]")
+        except (ValueError, TypeError):
+            discs_ctx = []
+        if len(discs_ctx) >= 2:
+            disc_menu = menu.addMenu(f"💿 {t('multidisc_label')}")
+            for d in discs_ctx:
+                lbl = d.get("label", "Disc")
+                dpath = d.get("path", "")
+                if dpath:
+                    disc_menu.addAction(
+                        t("multidisc_launch", label=lbl),
+                        lambda _chk=False, rp=dpath: self._launch_selected(rom_override_path=rp),
+                    )
+
         menu.addSeparator()
         menu.addAction(t("ctx_edit_game"), self._edit_selected)
         
@@ -1556,6 +1804,18 @@ class MainWindow(QMainWindow):
             self.folder_btn.setEnabled(False)
             for lbl in self._meta_labels.values():
                 lbl.setText("—")
+            if hasattr(self, "status_detail_cb"):
+                self.status_detail_cb.blockSignals(True)
+                self.status_detail_cb.setCurrentIndex(0)
+                self.status_detail_cb.setEnabled(False)
+                self.status_detail_cb.blockSignals(False)
+            if hasattr(self, "disc_row_w"):
+                self.disc_row_w.setVisible(False)
+                self.disc_cb.clear()
+            if hasattr(self, "ra_val_lbl"):
+                self.ra_val_lbl.setText("—")
+                self.ra_sync_btn.setEnabled(False)
+                self.ra_view_btn.setEnabled(False)
             self._showing_translated = False
             self.translate_btn.setText(t("btn_translate"))
             self.translate_btn.setEnabled(False)
@@ -1591,6 +1851,35 @@ class MainWindow(QMainWindow):
         self._meta_labels["plays"].setText(str(g["play_count"] or 0))
         pt_sec = int(g["play_time"]) if "play_time" in g.keys() and g["play_time"] else 0
         self._meta_labels["play_time"].setText(self._format_play_time(pt_sec))
+        if hasattr(self, "status_detail_cb"):
+            st_val = (g["completion_status"] if "completion_status" in g.keys() else "") or ""
+            self.status_detail_cb.blockSignals(True)
+            st_idx = self.status_detail_cb.findData(st_val)
+            self.status_detail_cb.setCurrentIndex(st_idx if st_idx >= 0 else 0)
+            self.status_detail_cb.setEnabled(True)
+            self.status_detail_cb.blockSignals(False)
+        if hasattr(self, "disc_row_w"):
+            try:
+                discs = json.loads((g["extra_discs"] if "extra_discs" in g.keys() else "[]") or "[]")
+            except (ValueError, TypeError):
+                discs = []
+            self.disc_cb.clear()
+            if len(discs) >= 2:
+                for d in discs:
+                    self.disc_cb.addItem(d.get("label", "Disc"), d.get("path", ""))
+                self.disc_row_w.setVisible(True)
+            else:
+                self.disc_row_w.setVisible(False)
+        if hasattr(self, "ra_val_lbl"):
+            ra_tot = int(g["ra_achievements_total"] or 0) if "ra_achievements_total" in g.keys() else 0
+            ra_unl = int(g["ra_achievements_unlocked"] or 0) if "ra_achievements_unlocked" in g.keys() else 0
+            if ra_tot > 0:
+                pct = int(round(100 * ra_unl / ra_tot))
+                self.ra_val_lbl.setText(f"🏆 {t('ra_progress', unlocked=ra_unl, total=ra_tot, pct=pct)}")
+            else:
+                self.ra_val_lbl.setText("—")
+            self.ra_sync_btn.setEnabled(True)
+            self.ra_view_btn.setEnabled(ra_tot > 0)
         desc_txt = (g["description"] or "").strip()
         self._showing_translated = False
         self.translate_btn.setText(t("btn_translate"))
@@ -1986,13 +2275,101 @@ class MainWindow(QMainWindow):
         if not self._active_sessions:
             self._session_timer.stop()
 
-    def _launch_selected(self, emulator_override_id: Optional[int] = None) -> None:
+    def _on_detail_status_changed(self) -> None:
+        if self.current_game_id is None:
+            return
+        val = self.status_detail_cb.currentData() or ""
+        self.db.update_game(self.current_game_id, completion_status=val)
+
+    def _sync_selected_ra(self) -> None:
+        if self.current_game_id is None:
+            return
+        keys = self.config.get("api_keys", {}) or {}
+        ra_user = (keys.get("ra_username") or "").strip()
+        ra_key = (keys.get("ra_api_key") or "").strip()
+        if not ra_user or not ra_key:
+            QMessageBox.information(self, t("ra_title"), t("ra_not_configured"))
+            return
+        gid = self.current_game_id
+        g = self.db.get_game(gid)
+        if g is None:
+            return
+        plat = self.db.get_platform(g["platform_id"])
+        plat_name = plat["name"] if plat else ""
+        if self._ra_worker is not None and self._ra_worker.isRunning():
+            return
+        self.ra_sync_btn.setEnabled(False)
+        known_id = g["ra_game_id"] if "ra_game_id" in g.keys() else None
+        self._ra_worker = _RASyncWorker(
+            gid,
+            ra_user,
+            ra_key,
+            os.path.join(self.db.root, "data"),
+            plat_name,
+            g["title"],
+            self.db.resolve(g["rom_path"]),
+            known_id,
+        )
+        self._ra_worker.finished_ra.connect(self._on_ra_synced)
+        self._ra_worker.start()
+
+    def _on_ra_synced(self, gid: int, res: object, err: str) -> None:
+        if hasattr(self, "ra_sync_btn"):
+            self.ra_sync_btn.setEnabled(self.current_game_id is not None)
+        if err:
+            QMessageBox.warning(self, t("ra_title"), err)
+            return
+        if not isinstance(res, dict):
+            self.statusBar().showMessage(t("ra_not_found"), 4000)
+            return
+        self._ra_cache[gid] = res
+        self.db.update_game(
+            gid,
+            ra_game_id=res["ra_game_id"],
+            ra_achievements_total=res["total"],
+            ra_achievements_unlocked=res["unlocked"],
+            ra_last_sync=time.strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        if self.current_game_id == gid:
+            self._show_game(gid)
+
+    def _view_selected_ra(self) -> None:
+        if self.current_game_id is None:
+            return
+        gid = self.current_game_id
+        cached = self._ra_cache.get(gid)
+        if cached is None:
+            self._sync_selected_ra()
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"{t('ra_title')} - {cached.get('title', '')}")
+        dlg.resize(560, 440)
+        lay = QVBoxLayout(dlg)
+        tot = cached.get("total", 0)
+        unl = cached.get("unlocked", 0)
+        pct = int(round(100 * unl / tot)) if tot else 0
+        lay.addWidget(QLabel(f"<b>{t('ra_progress', unlocked=unl, total=tot, pct=pct)}</b>"))
+        lw = QListWidget(dlg)
+        for a in cached.get("achievements", []):
+            mark = "✅" if a.get("unlocked") else "🔒"
+            pts = a.get("points", 0)
+            lw.addItem(QListWidgetItem(f"{mark} {a.get('title', '')} ({pts} pt) — {a.get('description', '')}"))
+        lay.addWidget(lw, 1)
+        btns = QDialogButtonBox(QDialogButtonBox.Close)
+        btns.rejected.connect(dlg.reject)
+        btns.accepted.connect(dlg.accept)
+        lay.addWidget(btns)
+        dlg.exec()
+
+    def _launch_selected(self, emulator_override_id: Optional[int] = None, rom_override_path: Optional[str] = None) -> None:
         if isinstance(emulator_override_id, bool):
             emulator_override_id = None
         if self.current_game_id is None:
             return
         gid = self.current_game_id
-        res = launch_game(self.db, gid, emulator_override_id)
+        if rom_override_path is None and hasattr(self, "disc_row_w") and self.disc_row_w.isVisible():
+            rom_override_path = self.disc_cb.currentData() or None
+        res = launch_game(self.db, gid, emulator_override_id, rom_override_path=rom_override_path)
         if not res.ok:
             QMessageBox.warning(self, "Avvio non riuscito", res.message)
             return

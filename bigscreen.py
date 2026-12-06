@@ -7,6 +7,7 @@ import ctypes
 import json
 import math
 import os
+import random
 import time
 from typing import Callable, Optional
 
@@ -2386,6 +2387,13 @@ class BigScreenWindow(QWidget):
             return
         if k == Qt.Key_F:
             self._on_pad_action("x")
+            return
+        if k == Qt.Key_R and self.stack.currentIndex() == 1:
+            entries = getattr(self.game_model, "_entries", [])
+            game_rows = [i for i, e in enumerate(entries) if e.get("kind") == "game"]
+            if game_rows:
+                row = random.choice(game_rows)
+                self.game_view.setCurrentIndex(self.game_model.index(row, 0))
             return
         wasd = {Qt.Key_W: "up", Qt.Key_S: "down", Qt.Key_A: "left", Qt.Key_D: "right"}
         if k in wasd:

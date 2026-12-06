@@ -73,7 +73,12 @@ def build_command(exe_path: str, args_template: str, rom_path: str) -> list[str]
     return [exe_path] + tokens
 
 
-def launch_game(db: Database, game_id: int, emulator_override_id: Optional[int] = None) -> LaunchResult:
+def launch_game(
+    db: Database,
+    game_id: int,
+    emulator_override_id: Optional[int] = None,
+    rom_override_path: Optional[str] = None,
+) -> LaunchResult:
     """Avvia un gioco dal database usando l'emulatore abbinato (o un override).
 
     Aggiorna play_count e last_played nel database solo se il processo parte
@@ -98,7 +103,7 @@ def launch_game(db: Database, game_id: int, emulator_override_id: Optional[int] 
         )
 
     exe_path = db.resolve(emu["exe_path"])
-    rom_path = db.resolve(game["rom_path"])
+    rom_path = db.resolve(rom_override_path or game["rom_path"])
 
     if not exe_path or not os.path.isfile(exe_path):
         return LaunchResult(False, f"Eseguibile emulatore non trovato:\n{exe_path}", [])
