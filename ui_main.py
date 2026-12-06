@@ -3007,6 +3007,7 @@ class MainWindow(QMainWindow):
                 search=self.search_ed.text(),
                 favorites_only=False,
                 order=self.sort_cb.currentData() or "title",
+                include_subplatforms=False,
             )
         self.model.set_games(games)
         self._update_alpha_bar()
