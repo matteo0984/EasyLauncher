@@ -1283,7 +1283,7 @@ class BigScreenWindow(QWidget):
         self._cur_section_title: str = ""
         self._cur_section_fav: bool = False
         self._search_query: str = ""
-        self._search_include_subfolders: bool = True
+        self._search_include_subfolders: bool = False
         self._folder_history: list[tuple[Optional[int], str, bool]] = []
         self._last_folder_open_ts: float = 0.0
         self._detail_game_id: Optional[int] = None
