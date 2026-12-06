@@ -1288,3 +1288,75 @@ class ChooseFavoriteFolderDialog(QDialog):
     def accept(self) -> None:
         self.selected_folder_ids = sorted(self._checked_ids)
         super().accept()
+
+
+class RetroAchievementsDialog(QDialog):
+    """Finestra dedicata a Trofei / RetroAchievements (Username, Web API Key e riepilogo libreria)."""
+
+    def __init__(self, parent: QWidget, db: Database, config: Config):
+        super().__init__(parent)
+        self.db = db
+        self.config = config
+        self.setWindowTitle("RetroAchievements")
+        self.resize(520, 320)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        intro = QLabel(
+            "<b>RetroAchievements</b> aggiunge obiettivi / trofei ai giochi retro.<br>"
+            "Inserisci il tuo Username e la Web API Key personale (gratuita) per "
+            "sincronizzare i tuoi progressi nel pannello dettagli dei giochi."
+        )
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+
+        keys = config.get("api_keys", {}) or {}
+        form = QFormLayout()
+        form.setVerticalSpacing(8)
+        self.ra_user_ed = QLineEdit(keys.get("ra_username", ""))
+        self.ra_user_ed.setPlaceholderText("Es. tuo_username")
+        self.ra_key_ed = QLineEdit(keys.get("ra_api_key", ""))
+        self.ra_key_ed.setEchoMode(QLineEdit.Password)
+        self.ra_key_ed.setPlaceholderText("Web API Key da retroachievements.org")
+        form.addRow("Username:", self.ra_user_ed)
+        form.addRow("Web API Key:", self.ra_key_ed)
+        lay.addLayout(form)
+
+        hint = QLabel(
+            'Ottieni la Web API Key gratuita su: '
+            '<a style="color:#f58a1f;" href="https://retroachievements.org/controlpanel.php">'
+            'https://retroachievements.org/controlpanel.php</a>'
+        )
+        hint.setOpenExternalLinks(True)
+        hint.setObjectName("MutedHint")
+        lay.addWidget(hint)
+
+        # Riepilogo giochi sincronizzati in libreria
+        row_stats = self.db._conn().execute(
+            "SELECT COUNT(*), COALESCE(SUM(ra_achievements_unlocked), 0), COALESCE(SUM(ra_achievements_total), 0) "
+            "FROM games WHERE ra_achievements_total > 0"
+        ).fetchone()
+        synced_games = int(row_stats[0] or 0) if row_stats else 0
+        sum_unl = int(row_stats[1] or 0) if row_stats else 0
+        sum_tot = int(row_stats[2] or 0) if row_stats else 0
+        stats_lbl = QLabel(
+            f"Giochi sincronizzati in libreria: <b>{synced_games}</b>  ·  "
+            f"Obiettivi sbloccati: <b>{sum_unl} / {sum_tot}</b>"
+        )
+        stats_lbl.setObjectName("MutedHint")
+        lay.addWidget(stats_lbl)
+        lay.addStretch(1)
+
+        btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        btns.accepted.connect(self._save)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+    def _save(self) -> None:
+        api_keys = dict(self.config.get("api_keys", {}) or {})
+        api_keys["ra_username"] = self.ra_user_ed.text().strip()
+        api_keys["ra_api_key"] = self.ra_key_ed.text().strip()
+        self.config.data["api_keys"] = api_keys
+        self.config.save()
+        self.accept()

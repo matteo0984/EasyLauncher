@@ -18,6 +18,7 @@ from .settings import (
     BackupRestoreDialog,
     ChooseFavoriteFolderDialog,
     LayoutLockDialog,
+    RetroAchievementsDialog,
     SettingsDialog,
 )
 
@@ -34,6 +35,7 @@ __all__ = [
     "MetadataSettingsWidget",
     "PlatformDialog",
     "PlatformManagerDialog",
+    "RetroAchievementsDialog",
     "ScrapeBatchDialog",
     "SettingsDialog",
     "SingleScrapeWorker",

@@ -640,26 +640,6 @@ class MetadataSettingsWidget(QWidget):
             )
         )
 
-        # RetroAchievements
-        ra_lbl = QLabel("<b>RetroAchievements</b>  <span style='color:#9ba2b2;'>(Obiettivi / Trofei Retro)</span>")
-        lay.addWidget(ra_lbl)
-        form5 = QFormLayout()
-        form5.setVerticalSpacing(4)
-        form5.setContentsMargins(0, 0, 0, 0)
-        self.ra_user_ed = QLineEdit(keys.get("ra_username", ""))
-        self.ra_key_ed = QLineEdit(keys.get("ra_api_key", ""))
-        self.ra_key_ed.setEchoMode(QLineEdit.Password)
-        form5.addRow("Username:", self.ra_user_ed)
-        form5.addRow("Web API Key:", self.ra_key_ed)
-        lay.addLayout(form5)
-        lay.addWidget(
-            make_hint(
-                'Sito web / Account & Web API Key: '
-                '<a style="color:#f58a1f;" href="https://retroachievements.org/controlpanel.php">'
-                'https://retroachievements.org/controlpanel.php</a>'
-            )
-        )
-
         # Barra inferiore fissa
         bottom = QHBoxLayout()
         note = QLabel("Impostazioni salvate in data/config.json nella cartella del programma.")
@@ -696,7 +676,7 @@ class MetadataSettingsWidget(QWidget):
         select_all_btn.clicked.connect(self._update_dirty_state)
         deselect_all_btn.clicked.connect(self._update_dirty_state)
         self.reset_defaults_btn.clicked.connect(self._update_dirty_state)
-        for ed in (self.igdb_id_ed, self.igdb_sec_ed, self.ss_user_ed, self.ss_pass_ed, self.tgdb_ed, self.sgdb_key_ed, self.ra_user_ed, self.ra_key_ed):
+        for ed in (self.igdb_id_ed, self.igdb_sec_ed, self.ss_user_ed, self.ss_pass_ed, self.tgdb_ed, self.sgdb_key_ed):
             ed.textChanged.connect(self._update_dirty_state)
 
     def _collect_matrix_dict(self) -> dict:
@@ -720,6 +700,7 @@ class MetadataSettingsWidget(QWidget):
             per_plat_draft[key] = current_snap
         else:
             global_draft = current_snap
+        cur_keys = self.config.get("api_keys", {}) or {}
         return {
             "api_keys": {
                 "thegamesdb": self.tgdb_ed.text().strip(),
@@ -728,8 +709,8 @@ class MetadataSettingsWidget(QWidget):
                 "igdb_client_id": self.igdb_id_ed.text().strip(),
                 "igdb_client_secret": self.igdb_sec_ed.text().strip(),
                 "steamgriddb": self.sgdb_key_ed.text().strip(),
-                "ra_username": self.ra_user_ed.text().strip(),
-                "ra_api_key": self.ra_key_ed.text().strip(),
+                "ra_username": cur_keys.get("ra_username", ""),
+                "ra_api_key": cur_keys.get("ra_api_key", ""),
             },
             "metadata_scope": "per_platform",
             "metadata_fields": global_draft,
