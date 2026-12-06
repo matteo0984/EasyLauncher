@@ -324,7 +324,7 @@ class MainWindow(QMainWindow):
         self.act_github = QAction("GitHub", self)
         self.act_github.setToolTip("https://github.com/matteo0984/EasyLauncher")
         self.act_github.triggered.connect(self._open_github)
-        mb.addAction(self.act_github)
+        self.info_m.addAction(self.act_github)
 
     def _set_ui_language(self, lang: str) -> None:
         code = set_lang(lang)
