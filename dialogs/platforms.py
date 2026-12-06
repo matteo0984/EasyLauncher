@@ -50,6 +50,8 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -764,15 +766,20 @@ class PlatformManagerDialog(QDialog):
         super().__init__(parent)
         self.db = db
         self.changed = False
-        self.setWindowTitle("Gestisci Piattaforme")
-        self.resize(640, 400)
+        self.setWindowTitle(t("act_plats"))
+        self.resize(680, 440)
 
         lay = QHBoxLayout(self)
-        self.list_w = QListWidget()
-        self.list_w.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.list_w.customContextMenuRequested.connect(self._on_context_menu)
-        self.list_w.itemDoubleClicked.connect(lambda _: self._edit())
-        lay.addWidget(self.list_w, 1)
+        self.tree_w = QTreeWidget()
+        self.tree_w.setHeaderHidden(True)
+        self.tree_w.setIndentation(20)
+        self.tree_w.setAnimated(True)
+        self.tree_w.setExpandsOnDoubleClick(False)
+        self.tree_w.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree_w.customContextMenuRequested.connect(self._on_context_menu)
+        self.tree_w.itemDoubleClicked.connect(lambda _it, _col: self._edit())
+        self.list_w = self.tree_w
+        lay.addWidget(self.tree_w, 1)
 
         col = QVBoxLayout()
         for label, slot in (
@@ -793,17 +800,71 @@ class PlatformManagerDialog(QDialog):
         self._reload()
 
     def _reload(self) -> None:
-        self.list_w.clear()
-        for p in self.db.list_platforms():
-            emus = self.db.platform_emulators(p["id"])
+        expanded_ids: set[int] = set()
+        def _collect_expanded(it: QTreeWidgetItem) -> None:
+            if it.isExpanded():
+                pid = it.data(0, Qt.UserRole)
+                if pid is not None:
+                    expanded_ids.add(int(pid))
+            for idx in range(it.childCount()):
+                _collect_expanded(it.child(idx))
+
+        for i in range(self.tree_w.topLevelItemCount()):
+            _collect_expanded(self.tree_w.topLevelItem(i))
+
+        self.tree_w.clear()
+        all_plats = self.db.list_platforms()
+        by_id = {int(p["id"]): p for p in all_plats}
+        children: dict[Optional[int], list] = {}
+        for p in all_plats:
+            par = p["parent_id"] if "parent_id" in p.keys() and p["parent_id"] else None
+            if par is not None and int(par) not in by_id:
+                par = None
+            children.setdefault(int(par) if par is not None else None, []).append(p)
+
+        def _family_count(pid: int, seen: set[int]) -> int:
+            if pid in seen:
+                return 0
+            seen.add(pid)
+            p_row = by_id.get(pid)
+            tot = int(p_row["game_count"] or 0) if p_row is not None else 0
+            for ch in children.get(pid, []):
+                tot += _family_count(int(ch["id"]), seen)
+            return tot
+
+        def _make_item(p) -> QTreeWidgetItem:
+            pid = int(p["id"])
+            emus = self.db.platform_emulators(pid)
             emu_lbl = emus[0]["name"] if emus else "Nessun emulatore"
-            it = QListWidgetItem(f"{p['name']}  ({p['game_count']} giochi)   —   {emu_lbl}")
-            it.setData(Qt.UserRole, p["id"])
-            self.list_w.addItem(it)
+            sub_rows = children.get(pid, [])
+            cnt = _family_count(pid, set()) if sub_rows else int(p["game_count"] or 0)
+            sub_txt = f", {len(sub_rows)} sottocartelle" if sub_rows else ""
+            it = QTreeWidgetItem([f"{p['name']}  ({cnt} giochi{sub_txt})   —   {emu_lbl}"])
+            it.setData(0, Qt.UserRole, pid)
+            for ch in sub_rows:
+                it.addChild(_make_item(ch))
+            return it
+
+        for root_p in children.get(None, []):
+            top_it = _make_item(root_p)
+            self.tree_w.addTopLevelItem(top_it)
+            if int(root_p["id"]) in expanded_ids:
+                top_it.setExpanded(True)
+
+        def _restore_children(it: QTreeWidgetItem) -> None:
+            for idx in range(it.childCount()):
+                ch = it.child(idx)
+                cid = ch.data(0, Qt.UserRole)
+                if cid is not None and int(cid) in expanded_ids:
+                    ch.setExpanded(True)
+                _restore_children(ch)
+
+        for i in range(self.tree_w.topLevelItemCount()):
+            _restore_children(self.tree_w.topLevelItem(i))
 
     def _selected_id(self) -> Optional[int]:
-        it = self.list_w.currentItem()
-        return it.data(Qt.UserRole) if it else None
+        it = self.tree_w.currentItem()
+        return it.data(0, Qt.UserRole) if it else None
 
     def _new(self) -> None:
         dlg = PlatformDialog(self, self.db)
@@ -864,16 +925,16 @@ class PlatformManagerDialog(QDialog):
             self.platforms_changed.emit()
 
     def _on_context_menu(self, pos) -> None:
-        it = self.list_w.itemAt(pos)
+        it = self.tree_w.itemAt(pos)
         if it is None:
             return
-        self.list_w.setCurrentItem(it)
+        self.tree_w.setCurrentItem(it)
         menu = QMenu(self)
         menu.addAction("Modifica…", self._edit)
         menu.addAction("Scansiona ROM", self._scan)
         menu.addSeparator()
         menu.addAction("Elimina", self._delete)
-        menu.exec(self.list_w.viewport().mapToGlobal(pos))
+        menu.exec(self.tree_w.viewport().mapToGlobal(pos))
 
 
 # --------------------------------------------------------------------------
