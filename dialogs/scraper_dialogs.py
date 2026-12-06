@@ -589,7 +589,7 @@ class MetadataSettingsWidget(QWidget):
         lay.addLayout(igdb_guide_row)
 
         # ScreenScraper
-        ss_lbl = QLabel("<b>ScreenScraper.fr</b>  <span style='color:#9ba2b2;'>(Retrogaming IT/EN)</span>")
+        ss_lbl = QLabel("<b>ScreenScraper.fr</b>  <span style='color:#9ba2b2;'>(Hash CRC32/MD5 + IT/EN)</span>")
         lay.addWidget(ss_lbl)
         form2 = QFormLayout()
         form2.setVerticalSpacing(4)
