@@ -619,17 +619,23 @@ class IGDBScraper(BaseScraper):
         if not best:
             return None
 
+        def _ts_year(ts_val) -> Optional[int]:
+            try:
+                return (datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=int(ts_val))).year
+            except (TypeError, ValueError, OverflowError):
+                return None
+
         year = None
         if plat_id and best.get("release_dates"):
             plat_years = [
-                datetime.datetime.utcfromtimestamp(rd["date"]).year
-                for rd in best["release_dates"]
+                y for rd in best["release_dates"]
                 if rd.get("platform") == plat_id and rd.get("date")
+                and (y := _ts_year(rd["date"])) is not None
             ]
             if plat_years:
                 year = min(plat_years)
         if year is None and best.get("first_release_date"):
-            year = datetime.datetime.utcfromtimestamp(best["first_release_date"]).year
+            year = _ts_year(best["first_release_date"])
 
         devs, pubs = [], []
         for ic in best.get("involved_companies") or []:
@@ -753,8 +759,9 @@ class LibretroScraper(BaseScraper):
 
     def _list_folder_pngs(self, repo: str, folder: str) -> list[str]:
         key = (repo, folder)
-        if key in self._dir_cache:
-            return self._dir_cache[key]
+        with self._meta_lock:
+            if key in self._dir_cache:
+                return self._dir_cache[key]
 
         # thumbnails.libretro.com restituisce 404 sui listing HTML delle cartelle:
         # usiamo l'albero git pubblico di GitHub (1 sola chiamata per console).
@@ -1489,12 +1496,18 @@ class LaunchBoxScraper(BaseScraper):
                 conn.execute("CREATE INDEX idx_lb_alt_norm ON alt_names(norm)")
                 conn.commit()
                 conn.close()
+                conn = None
                 os.replace(db_tmp, db_path)
                 LaunchBoxScraper._plat_rows_cache.clear()
                 return db_path
             except Exception:
                 return db_path if os.path.isfile(db_path) else ""
             finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except sqlite3.Error:
+                        pass
                 for p in (zip_tmp, db_tmp):
                     try:
                         if os.path.exists(p):
@@ -1537,14 +1550,16 @@ class LaunchBoxScraper(BaseScraper):
                 break
 
         if row is None:
-            plat_rows = LaunchBoxScraper._plat_rows_cache.get(aliases)
+            with LaunchBoxScraper._xml_lock:
+                plat_rows = LaunchBoxScraper._plat_rows_cache.get(aliases)
             if plat_rows is None:
                 plat_rows = conn.execute(
                     f"SELECT name, overview, genres, release_year, developer, publisher, players, rating "
                     f"FROM games WHERE LOWER(platform) IN ({ph})",
                     aliases,
                 ).fetchall()
-                LaunchBoxScraper._plat_rows_cache[aliases] = plat_rows
+                with LaunchBoxScraper._xml_lock:
+                    LaunchBoxScraper._plat_rows_cache[aliases] = plat_rows
             q_inst = LibretroScraper._installment_numbers(_norm_title(clean))
             best = _best_title_match(
                 clean,
@@ -2641,7 +2656,9 @@ class ScraperManager:
         pname = (platform_name or "").lower()
         if not any(t in pname for t in ("mame", "arcade", "neo geo", "neogeo", "fba", "fbneo")):
             return title
-        if self._mame_dat_map is None:
+        with self._cache_lock:
+            mame_map_ref = self._mame_dat_map
+        if mame_map_ref is None:
             mame_map: dict[str, str] = {}
             try:
                 r = self.session.get(
@@ -2674,10 +2691,13 @@ class ScraperManager:
                                         cur_rom = rname[:-4]
             except Exception:
                 pass
-            self._mame_dat_map = mame_map
+            with self._cache_lock:
+                if self._mame_dat_map is None:
+                    self._mame_dat_map = mame_map
+                mame_map_ref = self._mame_dat_map
         stem = os.path.splitext(os.path.basename(rom_file or ""))[0].strip().lower()
-        if stem and stem in self._mame_dat_map:
-            return self._mame_dat_map[stem]
+        if stem and stem in mame_map_ref:
+            return mame_map_ref[stem]
         return title
 
     def _build_registry(self) -> dict[str, BaseScraper]:
@@ -2690,6 +2710,7 @@ class ScraperManager:
         ls._dir_cache = self._shared_dir_cache
         ls._dat_only_keys = self._shared_dat_only_keys
         ls._meta_cache = self._shared_meta_cache
+        ls._meta_lock = self._cache_lock
         lb = LaunchBoxScraper(self.session, lang=lang)
         lb._cache_dir = os.path.join(self.db.root, "data")
         reg = {
@@ -2760,7 +2781,8 @@ class ScraperManager:
             )
         if not _is_valid_img(r.content) and len(r.content) < 512:
             # raw.githubusercontent.com restituisce il testo del symlink (es. "Ikari (Japan).png")
-            sym = r.content.decode("utf-8", "ignore").strip().splitlines()[0].strip() if r.content else ""
+            sym_lines = r.content.decode("utf-8", "ignore").strip().splitlines() if r.content else []
+            sym = sym_lines[0].strip() if sym_lines else ""
             if sym.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
                 base_dir = (raw_url if "raw_url" in locals() else url).rsplit("/", 1)[0]
                 sym_name = sym.lstrip("./").rsplit("/", 1)[-1]
@@ -2774,8 +2796,15 @@ class ScraperManager:
             if digest in seen_hashes:
                 return ""
             seen_hashes.add(digest)
-        ctype = (r.headers.get("Content-Type") or "").lower()
-        ext = ".jpg" if "jpeg" in ctype or url.lower().endswith((".jpg", ".jpeg")) else ".png"
+        b = r.content
+        if b[:2] == b"\xff\xd8":
+            ext = ".jpg"
+        elif b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+            ext = ".webp"
+        elif b[:4] == b"GIF8":
+            ext = ".gif"
+        else:
+            ext = ".png"
         dest = os.path.splitext(dest_without_ext)[0] + ext
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "wb") as f:

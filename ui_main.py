@@ -2741,7 +2741,15 @@ class MainWindow(QMainWindow):
         if self._bg_scrape_worker and self._bg_scrape_worker.isRunning():
             self._bg_scrape_worker.stop()
             self._bg_scrape_worker.wait(3000)
-        self.config.data["grid_zoom"] = self.zoom_slider.value()
+        if getattr(self, "_bigscreen_win", None) is not None:
+            try:
+                self._bigscreen_win.close()
+            except Exception:
+                pass
+        if getattr(self, "delegate", None) is not None and self.delegate.list_mode:
+            self.config.data["list_zoom"] = self.zoom_slider.value()
+        else:
+            self.config.data["grid_zoom"] = self.zoom_slider.value()
         self.config.data["last_platform_id"] = self.current_platform_id
         prev_pv = (self.config.get("window") or {}).get("preview_splitter")
         cur_pv = self.preview_splitter.sizes()
@@ -3172,7 +3180,7 @@ class MainWindow(QMainWindow):
         if len(emus) > 1:
             sub = menu.addMenu(t("ctx_play_with"))
             for e in emus:
-                sub.addAction(e["name"], lambda eid=e["id"]: self._launch_selected(eid))
+                sub.addAction(e["name"], lambda _chk=False, eid=e["id"]: self._launch_selected(eid))
 
         menu.addSeparator()
         menu.addAction(t("ctx_edit_game"), self._edit_selected)
@@ -3192,7 +3200,7 @@ class MainWindow(QMainWindow):
                 if game["platform_id"] == base_plat_id:
                     act_root.setEnabled(False)
                 for s in subs:
-                    act_sub = move_menu.addAction(s["name"], lambda target_id=s["id"]: self._move_game_to_plat(gid, target_id))
+                    act_sub = move_menu.addAction(s["name"], lambda _chk=False, target_id=s["id"]: self._move_game_to_plat(gid, target_id))
                     if game["platform_id"] == s["id"]:
                         act_sub.setEnabled(False)
 
@@ -3531,7 +3539,11 @@ class MainWindow(QMainWindow):
                 if not src or not os.path.isfile(src):
                     continue
                 src_abs = os.path.abspath(src)
-                if os.path.commonpath([src_abs, shots_dir_abs]) == shots_dir_abs:
+                try:
+                    in_shots_dir = os.path.normcase(os.path.commonpath([src_abs, shots_dir_abs])) == os.path.normcase(shots_dir_abs)
+                except ValueError:
+                    in_shots_dir = False
+                if in_shots_dir:
                     extra_stored.append(self.db.store(src_abs))
                     continue
                 ext = os.path.splitext(src)[1].lower() or ".png"
@@ -3700,6 +3712,7 @@ class MainWindow(QMainWindow):
             return
         dlg = GameEditDialog(self, self.db, self.current_game_id)
         if dlg.exec() == GameEditDialog.Accepted or getattr(dlg, "metadata_cleared", False):
+            self._translated_cache.pop(self.current_game_id, None)
             self.thumb_cache.clear()
             self.reload_games()
 

@@ -48,7 +48,6 @@ def main() -> int:
             app.setWindowIcon(QIcon(icon_file))
             break
     app.setStyle("Fusion")
-    config.load()
     apply_app_theme(
         app,
         config.get("theme", "dark"),
@@ -102,7 +101,29 @@ def main() -> int:
         if config.get("start_fullscreen", False):
             QTimer.singleShot(0, win._open_bigscreen)
 
-    return app.exec()
+    def _global_excepthook(exc_type, exc_value, exc_tb) -> None:
+        import traceback
+        msg = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        try:
+            crash_path = os.path.join(root, "data", "crash.log")
+            with open(crash_path, "a", encoding="utf-8") as cf:
+                cf.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n{msg}\n")
+        except OSError:
+            pass
+        try:
+            from PySide6.QtWidgets import QMessageBox
+            if QApplication.instance() is not None:
+                QMessageBox.critical(None, "EasyLauncher - Errore", str(exc_value))
+        except Exception:
+            pass
+        sys.__excepthook__(exc_type, exc_value, exc_tb)
+
+    sys.excepthook = _global_excepthook
+
+    try:
+        return app.exec()
+    finally:
+        db.close_all()
 
 
 if __name__ == "__main__":

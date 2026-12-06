@@ -217,6 +217,8 @@ class XInputPoller(QObject):
         self._timer.stop()
 
     def set_paused(self, paused: bool) -> None:
+        if paused == self._paused:
+            return
         self._paused = paused
         if paused:
             self._hold_dir = None
@@ -725,6 +727,10 @@ class _VirtualKeyboardSearchDialog(QDialog):
             return
         super().keyPressEvent(event)
 
+    def done(self, r: int) -> None:
+        self._poller.stop()
+        super().done(r)
+
     def closeEvent(self, event) -> None:
         self._poller.stop()
         super().closeEvent(event)
@@ -860,6 +866,10 @@ class _BigConfirmDialog(QDialog):
             self.reject()
             return
         super().keyPressEvent(event)
+
+    def done(self, r: int) -> None:
+        self._poller.stop()
+        super().done(r)
 
     def closeEvent(self, event) -> None:
         self._poller.stop()
@@ -1240,6 +1250,10 @@ class _BigFavoriteFolderDialog(QDialog):
             self._confirm()
             return
         super().keyPressEvent(event)
+
+    def done(self, r: int) -> None:
+        self._poller.stop()
+        super().done(r)
 
     def closeEvent(self, event) -> None:
         self._poller.stop()
@@ -2320,6 +2334,7 @@ class BigScreenWindow(QWidget):
                 self._back_from_detail()
             elif cur == 1:
                 if self._folder_history:
+                    self._search_query = ""
                     prev_id, prev_title, prev_fav = self._folder_history.pop()
                     self._load_section(prev_id, prev_title, fav=prev_fav)
                 else:
@@ -2366,11 +2381,11 @@ class BigScreenWindow(QWidget):
         if k in (Qt.Key_E, Qt.Key_PageDown):
             self._on_pad_action("rb")
             return
+        if k == Qt.Key_Slash or (k == Qt.Key_F and (event.modifiers() & Qt.ControlModifier)):
+            self._open_search_keyboard()
+            return
         if k == Qt.Key_F:
             self._on_pad_action("x")
-            return
-        if k == Qt.Key_Slash or (k == Qt.Key_F and event.modifiers() & Qt.ControlModifier):
-            self._open_search_keyboard()
             return
         wasd = {Qt.Key_W: "up", Qt.Key_S: "down", Qt.Key_A: "left", Qt.Key_D: "right"}
         if k in wasd:

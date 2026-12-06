@@ -76,7 +76,7 @@ def to_stored_path(path: str, root: str) -> str:
     except ValueError:  # dischi diversi su Windows
         return absolute
     rel = os.path.relpath(absolute, root_abs).replace("\\", "/")
-    if common == root_abs:
+    if os.path.normcase(common) == os.path.normcase(root_abs):
         return rel
     up_levels = 0
     for part in rel.split("/"):
@@ -228,7 +228,10 @@ class Config:
             return
         try:
             with open(self.path, encoding="utf-8") as f:
-                self.data = _merge_defaults(DEFAULT_CONFIG, json.load(f))
+                loaded = json.load(f)
+            if not isinstance(loaded, dict):
+                raise ValueError("config root is not a JSON object")
+            self.data = _merge_defaults(DEFAULT_CONFIG, loaded)
         except (OSError, ValueError):
             # File corrotto: lo conservo come .bak e riparto dai default.
             os.replace(self.path, self.path + ".bak")
@@ -365,6 +368,8 @@ class Database:
         ensure_tree(self.root)
         self.path = os.path.join(self.root, "data", "library.db")
         self._local = threading.local()
+        self._conns_lock = threading.Lock()
+        self._conns: dict[int, sqlite3.Connection] = {}
         self._migrate()
 
     # ----- connessione e migrazioni -----
@@ -376,14 +381,33 @@ class Database:
             conn.execute("PRAGMA foreign_keys = ON")
             conn.execute("PRAGMA journal_mode = DELETE")
             self._local.conn = conn
+            with self._conns_lock:
+                self._conns[threading.get_ident()] = conn
         return conn
 
     def close(self) -> None:
         """Chiude la connessione del thread corrente."""
         conn = getattr(self._local, "conn", None)
         if conn is not None:
-            conn.close()
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
             self._local.conn = None
+            with self._conns_lock:
+                self._conns.pop(threading.get_ident(), None)
+
+    def close_all(self) -> None:
+        """Chiude tutte le connessioni SQLite aperte da qualsiasi thread."""
+        with self._conns_lock:
+            conns = list(self._conns.values())
+            self._conns.clear()
+        for conn in conns:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        self._local.conn = None
 
     def _migrate(self) -> None:
         conn = self._conn()
@@ -839,6 +863,20 @@ class Database:
     def total_games(self) -> int:
         return self._conn().execute("SELECT COUNT(*) FROM games").fetchone()[0]
 
+    def _delete_managed_media(self, media_root: str, rel_path: str) -> None:
+        if not rel_path:
+            return
+        abs_p = os.path.normpath(os.path.abspath(self.resolve(rel_path)))
+        try:
+            common = os.path.commonpath([abs_p, media_root])
+        except ValueError:
+            return
+        if os.path.normcase(common) == os.path.normcase(media_root) and os.path.isfile(abs_p):
+            try:
+                os.remove(abs_p)
+            except OSError:
+                pass
+
     def clear_game_image(self, game_id: int, col: str) -> None:
         """Elimina dal disco (solo dentro media/) e azzera una singola immagine del gioco."""
         if col not in ("boxart_path", "screenshot_path", "logo_path"):
@@ -847,14 +885,7 @@ class Database:
         if g is None:
             return
         media_root = os.path.normpath(os.path.abspath(os.path.join(self.root, "media")))
-        rel = g[col]
-        if rel:
-            abs_p = os.path.normpath(os.path.abspath(self.resolve(rel)))
-            if os.path.commonpath([abs_p, media_root]) == media_root and os.path.isfile(abs_p):
-                try:
-                    os.remove(abs_p)
-                except OSError:
-                    pass
+        self._delete_managed_media(media_root, g[col])
         with self._conn() as c:
             c.execute(f"UPDATE games SET {col}='' WHERE id=?", (game_id,))
 
@@ -865,14 +896,14 @@ class Database:
             return
         media_root = os.path.normpath(os.path.abspath(os.path.join(self.root, "media")))
         for col in ("boxart_path", "screenshot_path", "logo_path"):
-            rel = g[col]
-            if rel:
-                abs_p = os.path.normpath(os.path.abspath(self.resolve(rel)))
-                if os.path.commonpath([abs_p, media_root]) == media_root and os.path.isfile(abs_p):
-                    try:
-                        os.remove(abs_p)
-                    except OSError:
-                        pass
+            self._delete_managed_media(media_root, g[col])
+        try:
+            extra_list = json.loads(g["extra_screenshots"] or "[]")
+        except (ValueError, TypeError):
+            extra_list = []
+        for ep in extra_list:
+            if isinstance(ep, str):
+                self._delete_managed_media(media_root, ep)
         t = clean_title(g["rom_file"])
         with self._conn() as c:
             c.execute(
@@ -891,7 +922,7 @@ class Database:
         conn = self._conn()
 
         if platform_id is None:
-            games = conn.execute("SELECT id, rom_file, boxart_path, screenshot_path, logo_path FROM games").fetchall()
+            games = conn.execute("SELECT id, rom_file, boxart_path, screenshot_path, logo_path, extra_screenshots FROM games").fetchall()
         else:
             pids: list[int] = []
             queue = [platform_id]
@@ -904,21 +935,21 @@ class Database:
                     queue.append(sub["id"])
             placeholders = ",".join("?" for _ in pids)
             games = conn.execute(
-                f"SELECT id, rom_file, boxart_path, screenshot_path, logo_path FROM games WHERE platform_id IN ({placeholders})",
+                f"SELECT id, rom_file, boxart_path, screenshot_path, logo_path, extra_screenshots FROM games WHERE platform_id IN ({placeholders})",
                 pids,
             ).fetchall()
 
         updates: list[tuple[str, str, int]] = []
         for g in games:
             for col in ("boxart_path", "screenshot_path", "logo_path"):
-                rel = g[col]
-                if rel:
-                    abs_p = os.path.normpath(os.path.abspath(self.resolve(rel)))
-                    if os.path.commonpath([abs_p, media_root]) == media_root and os.path.isfile(abs_p):
-                        try:
-                            os.remove(abs_p)
-                        except OSError:
-                            pass
+                self._delete_managed_media(media_root, g[col])
+            try:
+                extra_list = json.loads(g["extra_screenshots"] or "[]")
+            except (ValueError, TypeError):
+                extra_list = []
+            for ep in extra_list:
+                if isinstance(ep, str):
+                    self._delete_managed_media(media_root, ep)
             t = clean_title(g["rom_file"])
             updates.append((t, search_title(t), g["id"]))
 

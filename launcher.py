@@ -50,9 +50,12 @@ def build_command(exe_path: str, args_template: str, rom_path: str) -> list[str]
     if args_template.strip():
         raw_tokens = shlex.split(args_template, posix=False)
         for tok in raw_tokens:
-            # Rimuove eventuali doppi apici esterni: Popen su Windows gestisce il quoting.
+            # Rimuove eventuali doppi apici esterni o in --flag="valore": Popen su Windows gestisce il quoting.
             if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
                 tok = tok[1:-1]
+            elif '="' in tok and tok.endswith('"'):
+                eq_idx = tok.index('="')
+                tok = tok[: eq_idx + 1] + tok[eq_idx + 2 : -1]
             if "{rom_path}" in tok or "{rom}" in tok:
                 has_rom_placeholder = True
             tok = (
@@ -107,7 +110,10 @@ def launch_game(db: Database, game_id: int, emulator_override_id: Optional[int] 
     if not os.path.isdir(work_dir):
         work_dir = os.path.dirname(exe_path)
 
-    cmd = build_command(exe_path, emu.get("args", ""), rom_path)
+    try:
+        cmd = build_command(exe_path, emu.get("args", ""), rom_path)
+    except ValueError as exc:
+        return LaunchResult(False, f"Argomenti emulatore non validi:\n{exc}", [])
 
     try:
         # Su Windows subprocess.Popen accetta una lista e gestisce correttamente spazi nei percorsi.

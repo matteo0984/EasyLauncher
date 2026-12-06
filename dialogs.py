@@ -1117,6 +1117,7 @@ class PlatformDialog(QDialog):
         self.emu_table.verticalHeader().setVisible(False)
         self.emu_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.emu_table.customContextMenuRequested.connect(self._on_emu_table_context)
+        self.emu_table.cellClicked.connect(self._on_table_cell_clicked)
         lay.addWidget(self.emu_table, 1)
 
         self._populate_emulators()
@@ -1171,9 +1172,6 @@ class PlatformDialog(QDialog):
             self.emu_table.setCellWidget(row_idx, 1, rb_wrap)
             self.emu_table.setItem(row_idx, 2, name_it)
             self.emu_table.setItem(row_idx, 3, override_it)
-
-        # Se clicco sulla riga dell'emulatore, seleziono automaticamente la checkbox
-        self.emu_table.cellClicked.connect(self._on_table_cell_clicked)
 
     def _on_table_cell_clicked(self, row: int, column: int) -> None:
         wrap_chk = self.emu_table.cellWidget(row, 0)
@@ -2374,6 +2372,14 @@ class WebImagePickerDialog(QDialog):
         self.search_btn.setEnabled(False)
         self.status_lbl.setText("Ricerca immagini in corso…")
         gen = self._generation
+        prev_w = getattr(self, "_worker", None)
+        if prev_w is not None and prev_w.isRunning():
+            try:
+                prev_w.results_ready.disconnect(self._on_results)
+                prev_w.failed.disconnect(self._on_failed)
+            except (RuntimeError, TypeError):
+                pass
+            prev_w.wait(1000)
         self._worker = _ImageSearchWorker(
             q,
             self.platform_name,
@@ -2479,6 +2485,12 @@ class WebImagePickerDialog(QDialog):
             f.write(raw)
         self.saved_path = dest
         self.accept()
+
+    def done(self, r: int) -> None:
+        w = getattr(self, "worker", None)
+        if w is not None and w.isRunning():
+            w.wait(2000)
+        super().done(r)
 
 
 # --------------------------------------------------------------------------
@@ -3070,7 +3082,7 @@ class GameEditDialog(QDialog):
                 ox = float(g["logo_offset_x"]) if ("logo_offset_x" in g.keys() and g["logo_offset_x"] is not None) else 0.5
                 oy = float(g["logo_offset_y"]) if ("logo_offset_y" in g.keys() and g["logo_offset_y"] is not None) else 0.0
                 self.logo_prev.setOffsets(ox, oy)
-            self.logo_ed.setText(logo_resolved or box_resolved)
+            self.logo_ed.setText(logo_resolved)
             self.shot_ed.setText(self.db.resolve(g["screenshot_path"]) if g["screenshot_path"] else "")
         finally:
             self._loading_fields = False
@@ -3125,7 +3137,11 @@ class GameEditDialog(QDialog):
     def _pick_from_google(self, kind: str, target_ed: QLineEdit) -> None:
         title = self.title_ed.text().strip()
         g = self.db.get_game(self.game_id)
-        plat = self.db.get_platform(g["platform_id"]) if g else None
+        if g is None:
+            return
+        plat = self.db.get_platform(g["platform_id"])
+        if plat is None:
+            return
         while plat is not None and plat["parent_id"]:
             parent_p = self.db.get_platform(plat["parent_id"])
             if parent_p is None:
@@ -3203,7 +3219,11 @@ class GameEditDialog(QDialog):
         year = int(year_txt) if year_txt.isdigit() else None
 
         g = self.db.get_game(self.game_id)
+        if g is None:
+            return
         plat = self.db.get_platform(g["platform_id"])
+        if plat is None:
+            return
         box_stored = self._copy_if_needed(plat, "boxart", g["rom_file"], self.box_ed.text(), g["boxart_path"])
         logo_stored = self._copy_if_needed(plat, "logos", g["rom_file"], self.logo_ed.text(), g["logo_path"])
         shot_stored = self._copy_if_needed(plat, "screenshots", g["rom_file"], self.shot_ed.text(), g["screenshot_path"])
@@ -3216,7 +3236,11 @@ class GameEditDialog(QDialog):
             if not src or not os.path.isfile(src):
                 continue
             src_abs = os.path.abspath(src)
-            if os.path.commonpath([src_abs, os.path.abspath(shots_dir)]) == os.path.abspath(shots_dir):
+            try:
+                in_shots = os.path.normcase(os.path.commonpath([src_abs, os.path.abspath(shots_dir)])) == os.path.normcase(os.path.abspath(shots_dir))
+            except ValueError:
+                in_shots = False
+            if in_shots:
                 extra_stored.append(self.db.store(src_abs))
                 continue
             ext = os.path.splitext(src)[1].lower() or ".png"
@@ -3248,6 +3272,12 @@ class GameEditDialog(QDialog):
             scraped=2,
         )
         self.accept()
+
+    def done(self, r: int) -> None:
+        w = getattr(self, "worker", None)
+        if w is not None and w.isRunning():
+            w.wait(2000)
+        super().done(r)
 
 
 # --------------------------------------------------------------------------
@@ -4243,26 +4273,30 @@ class ScrapeBatchDialog(QDialog):
         counts = self._missing_report.get("counts") or {}
         items = self._missing_report.get("items") or []
         field_order = ("boxart", "logo", "screenshot", "description", "developer", "publisher", "release_year", "genre", "players")
-        if path.lower().endswith(".csv"):
-            import csv
-            with open(path, "w", newline="", encoding="utf-8-sig") as fh:
-                w = csv.writer(fh)
-                w.writerow(["Platform", "Title", "ROM", "Missing"])
+        try:
+            if path.lower().endswith(".csv"):
+                import csv
+                with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+                    w = csv.writer(fh)
+                    w.writerow(["Platform", "Title", "ROM", "Missing"])
+                    for it in items:
+                        miss_lbls = ", ".join(t(f"mf_{k}") for k in it.get("missing", []))
+                        w.writerow([it.get("platform", ""), it.get("title", ""), it.get("rom_file", ""), miss_lbls])
+            else:
+                lines = [t("scrape_summary_header"), ""]
+                for fk in field_order:
+                    cnt = int(counts.get(fk, 0) or 0)
+                    if cnt > 0:
+                        lines.append(f"- {t(f'mf_{fk}')}: {cnt}")
+                lines.extend(["", f"Dettaglio giochi ({len(items)}):", ""])
                 for it in items:
                     miss_lbls = ", ".join(t(f"mf_{k}") for k in it.get("missing", []))
-                    w.writerow([it.get("platform", ""), it.get("title", ""), it.get("rom_file", ""), miss_lbls])
-        else:
-            lines = [t("scrape_summary_header"), ""]
-            for fk in field_order:
-                cnt = int(counts.get(fk, 0) or 0)
-                if cnt > 0:
-                    lines.append(f"- {t(f'mf_{fk}')}: {cnt}")
-            lines.extend(["", f"Dettaglio giochi ({len(items)}):", ""])
-            for it in items:
-                miss_lbls = ", ".join(t(f"mf_{k}") for k in it.get("missing", []))
-                lines.append(f"[{it.get('platform', '')}] {it.get('title', '')} ({it.get('rom_file', '')}) -> {miss_lbls}")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write("\n".join(lines))
+                    lines.append(f"[{it.get('platform', '')}] {it.get('title', '')} ({it.get('rom_file', '')}) -> {miss_lbls}")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(lines))
+        except OSError as exc:
+            QMessageBox.warning(self, t("scrape_export_missing_btn"), str(exc))
+            return
         QMessageBox.information(self, t("scrape_export_missing_btn"), t("scrape_export_saved", path=path))
 
     def done(self, r: int) -> None:
@@ -4385,6 +4419,19 @@ class BackupRestoreDialog(QDialog):
         self.close_btn.setEnabled(not busy)
         self.pbar.setVisible(busy)
 
+    def reject(self) -> None:
+        w = getattr(self, "_worker", None)
+        if w is not None and w.isRunning():
+            return
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        w = getattr(self, "_worker", None)
+        if w is not None and w.isRunning():
+            event.ignore()
+            return
+        super().closeEvent(event)
+
     def _start_backup(self) -> None:
         import datetime
 
@@ -4439,8 +4486,8 @@ class BackupRestoreDialog(QDialog):
         if QMessageBox.question(self, "Conferma Ripristino", msg) != QMessageBox.Yes:
             return
 
-        # Chiude la connessione DB sul thread principale prima di sostituire i file
-        self.db.close()
+        # Chiude tutte le connessioni DB prima di sostituire i file
+        self.db.close_all()
         self._set_busy(True)
         self.pbar.setRange(0, 0)
         self.status_lbl.setText("Ripristino dati e immagini in corso…")
