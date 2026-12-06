@@ -776,12 +776,14 @@ class PlatformManagerDialog(QDialog):
         self.tree_w.setAnimated(True)
         self.tree_w.setExpandsOnDoubleClick(False)
         self.tree_w.setStyleSheet(
-            "QTreeWidget { background-color: #16181e; border: 1px solid #2b303c; border-radius: 6px; outline: none; padding: 4px; } "
-            "QTreeWidget::item { padding: 5px 8px; border-radius: 5px; color: #e2e8f0; } "
+            "QTreeWidget { background-color: #16181e; border: 1px solid #2b303c; border-radius: 6px; "
+            "outline: none; padding: 4px; show-decoration-selected: 0; } "
+            "QTreeWidget::branch, QTreeWidget::branch:selected, QTreeWidget::branch:hover { "
+            "background-color: transparent; } "
+            "QTreeWidget::item { padding: 5px 10px; border-radius: 6px; color: #e2e8f0; } "
             "QTreeWidget::item:hover { background-color: rgba(245, 138, 31, 45); } "
             "QTreeWidget::item:selected, QTreeWidget::item:selected:!active { "
-            "background-color: #f58a1f; color: #111318; font-weight: bold; } "
-            "QTreeWidget::branch:selected, QTreeWidget::branch:selected:!active { background-color: #f58a1f; }"
+            "background-color: #f58a1f; color: #111318; font-weight: bold; border-radius: 6px; }"
         )
         self.tree_w.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree_w.customContextMenuRequested.connect(self._on_context_menu)
