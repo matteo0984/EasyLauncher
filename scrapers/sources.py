@@ -149,9 +149,95 @@ class TheGamesDBScraper(BaseScraper):
 
 
 
+_SS_SYSTEM_IDS: dict[str, int] = {
+    "mega drive": 1,
+    "sega mega drive": 1,
+    "genesis": 1,
+    "sega genesis": 1,
+    "master system": 2,
+    "sega master system": 2,
+    "nintendo entertainment system": 3,
+    "nes": 3,
+    "famicom": 3,
+    "super nintendo": 4,
+    "super nintendo entertainment system": 4,
+    "snes": 4,
+    "super famicom": 4,
+    "game boy": 9,
+    "gb": 9,
+    "game boy color": 10,
+    "gbc": 10,
+    "game boy advance": 12,
+    "gba": 12,
+    "gamecube": 13,
+    "nintendo gamecube": 13,
+    "nintendo 64": 14,
+    "n64": 14,
+    "nintendo ds": 15,
+    "nds": 15,
+    "wii": 16,
+    "nintendo wii": 16,
+    "nintendo 3ds": 17,
+    "3ds": 17,
+    "sega 32x": 19,
+    "32x": 19,
+    "sega cd": 20,
+    "mega cd": 20,
+    "game gear": 21,
+    "sega game gear": 21,
+    "sega saturn": 22,
+    "saturn": 22,
+    "dreamcast": 23,
+    "sega dreamcast": 23,
+    "atari 2600": 26,
+    "atari lynx": 28,
+    "lynx": 28,
+    "pc engine": 31,
+    "turbografx": 31,
+    "turbografx 16": 31,
+    "playstation": 57,
+    "sony playstation": 57,
+    "ps1": 57,
+    "psx": 57,
+    "playstation 2": 58,
+    "sony playstation 2": 58,
+    "ps2": 58,
+    "psp": 61,
+    "playstation portable": 61,
+    "amiga": 64,
+    "commodore 64": 66,
+    "c64": 66,
+    "arcade": 75,
+    "mame": 75,
+    "fbneo": 75,
+    "final burn": 75,
+    "msx": 113,
+    "dos": 135,
+    "neo geo": 142,
+    "neogeo": 142,
+    "nintendo switch": 225,
+    "switch": 225,
+}
+
+_SS_ISO_EXTS = {".iso", ".cue", ".bin", ".chd", ".pbp", ".cso", ".rvz", ".wbfs", ".nsp", ".xci"}
+
+
+def _resolve_ss_system_id(platform_name: str) -> Optional[int]:
+    low = _norm(platform_name)
+    if not low:
+        return None
+    if low in _SS_SYSTEM_IDS:
+        return _SS_SYSTEM_IDS[low]
+    for k, sid in sorted(_SS_SYSTEM_IDS.items(), key=lambda kv: -len(kv[0])):
+        if re.search(rf"\b{re.escape(k)}\b", low):
+            return sid
+    return None
+
+
 class ScreenScraper(BaseScraper):
     name = "screenscraper"
     URL = "https://api.screenscraper.fr/api2/jeuInfos.php"
+    SEARCH_URL = "https://api.screenscraper.fr/api2/jeuRecherche.php"
 
     def __init__(self, user: str, password: str, session: Optional[requests.Session] = None, lang: str = "it"):
         super().__init__(session, lang=lang)
@@ -161,30 +247,15 @@ class ScreenScraper(BaseScraper):
     def is_configured(self) -> bool:
         return bool(self.user and self.password)
 
-    def search(self, title: str, platform_name: str, rom_file: str = "", rom_path: str = "") -> Optional[ScrapeResult]:
-        if not self.is_configured():
-            return None
-        params = {
+    def _base_params(self) -> dict[str, str]:
+        return {
             "ssid": self.user,
             "sspassword": self.password,
             "softname": "EasyLauncher",
             "output": "json",
-            "romnom": rom_file or f"{title}.zip",
         }
-        crc, md5, rom_size = _compute_rom_hashes(rom_path)
-        if crc:
-            params["crc"] = crc
-        if md5:
-            params["md5"] = md5
-        if rom_size > 0:
-            params["romtaille"] = str(rom_size)
-        r = self.session.get(self.URL, params=params, timeout=TIMEOUT)
-        if r.status_code != 200:
-            return None
-        jeu = r.json().get("response", {}).get("jeu")
-        if not jeu:
-            return None
 
+    def _parse_jeu(self, jeu: dict) -> ScrapeResult:
         # Priorita': lingua scelta, poi inglese/USA/Europa, poi resto
         lang_order = []
         for code in (self.lang, "en", "us", "eu", "wor", "jp"):
@@ -205,28 +276,37 @@ class ScreenScraper(BaseScraper):
                         return item["text"]
             return (entries[0].get("text", "") if entries else "")
 
-        box_candidates: list[dict] = []
+        def pick_media(candidates: list[dict]) -> str:
+            for reg in reg_order:
+                for m in candidates:
+                    if (m.get("region") or "").lower() == reg:
+                        return m["url"]
+            return candidates[0]["url"] if candidates else ""
+
+        box2d_candidates: list[dict] = []
+        box3d_candidates: list[dict] = []
+        wheel_hd_candidates: list[dict] = []
+        wheel_candidates: list[dict] = []
         shot_urls: list[str] = []
         for m in jeu.get("medias") or []:
-            t = m.get("type", "")
-            if t == "box-2D" and m.get("url"):
-                box_candidates.append(m)
-            elif t in ("ss", "sstitle") and m.get("url"):
-                u = m.get("url", "")
-                if u and u not in shot_urls:
+            mt = m.get("type", "")
+            u = m.get("url", "")
+            if not u:
+                continue
+            if mt == "box-2D":
+                box2d_candidates.append(m)
+            elif mt == "box-3D":
+                box3d_candidates.append(m)
+            elif mt == "wheel-hd":
+                wheel_hd_candidates.append(m)
+            elif mt == "wheel":
+                wheel_candidates.append(m)
+            elif mt in ("ss", "sstitle"):
+                if u not in shot_urls:
                     shot_urls.append(u)
         shot_url = shot_urls[0] if shot_urls else ""
-
-        box_url = ""
-        for reg in reg_order:
-            for m in box_candidates:
-                if (m.get("region") or "").lower() == reg:
-                    box_url = m["url"]
-                    break
-            if box_url:
-                break
-        if not box_url and box_candidates:
-            box_url = box_candidates[0]["url"]
+        box_url = pick_media(box2d_candidates) or pick_media(box3d_candidates)
+        logo_url = pick_media(wheel_hd_candidates) or pick_media(wheel_candidates)
 
         rating = None
         note = (jeu.get("note") or {}).get("text")
@@ -251,8 +331,67 @@ class ScreenScraper(BaseScraper):
             rating=rating,
             boxart_url=box_url,
             screenshot_url=shot_url,
+            logo_url=logo_url,
             extra={"screenshots": shot_urls[:10]},
         )
+
+    def search(self, title: str, platform_name: str, rom_file: str = "", rom_path: str = "") -> Optional[ScrapeResult]:
+        if not self.is_configured():
+            return None
+        sys_id = _resolve_ss_system_id(platform_name)
+        ext = os.path.splitext((rom_file or rom_path or "").lower())[1]
+        params = self._base_params()
+        params["romnom"] = rom_file or f"{title}.zip"
+        params["romtype"] = "iso" if ext in _SS_ISO_EXTS else "rom"
+        if sys_id is not None:
+            params["systemeid"] = str(sys_id)
+        crc, md5, rom_size = _compute_rom_hashes(rom_path)
+        if crc:
+            params["crc"] = crc
+        if md5:
+            params["md5"] = md5
+        if rom_size > 0:
+            params["romtaille"] = str(rom_size)
+
+        r = self.session.get(self.URL, params=params, timeout=TIMEOUT)
+        if r.status_code in (401, 403, 429):
+            return None
+        jeu = None
+        if r.status_code == 200:
+            try:
+                jeu = r.json().get("response", {}).get("jeu")
+            except ValueError:
+                jeu = None
+
+        # Fallback per titolo se l'hash/romnom non trova corrispondenza esatta
+        if not jeu and title:
+            q_clean = clean_title(title) or title
+            sparams = self._base_params()
+            sparams["recherche"] = q_clean
+            if sys_id is not None:
+                sparams["systemeid"] = str(sys_id)
+            sr = self.session.get(self.SEARCH_URL, params=sparams, timeout=TIMEOUT)
+            if sr.status_code == 200:
+                try:
+                    jeux = sr.json().get("response", {}).get("jeux") or []
+                except ValueError:
+                    jeux = []
+                if isinstance(jeux, dict):
+                    jeux = [jeux]
+                if jeux:
+                    def _jeu_title(j: dict) -> str:
+                        noms = j.get("noms") or []
+                        for n in noms:
+                            if n.get("text"):
+                                return n["text"]
+                        return ""
+                    best = _best_title_match(q_clean, jeux, _jeu_title)
+                    if best is not None:
+                        jeu = best
+
+        if not jeu:
+            return None
+        return self._parse_jeu(jeu)
 
 
 # --------------------------------------------------------------------------
