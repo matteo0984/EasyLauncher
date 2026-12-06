@@ -1535,8 +1535,84 @@ class BigScreenWindow(QWidget):
 
         self.detail_meta_lbl = QLabel("")
         self.detail_meta_lbl.setWordWrap(True)
-        self.detail_meta_lbl.setStyleSheet(f"font-size: 14.5px; font-weight: 600; color: {self._accent}; border: none; background: transparent;")
+        self.detail_meta_lbl.setStyleSheet(f"font-size: 14px; font-weight: 600; color: #ff6b6b; border: none; background: transparent;")
+        self.detail_meta_lbl.setVisible(False)
         dl_lay.addWidget(self.detail_meta_lbl)
+
+        # Scheda metadati testuali completi + stato + statistiche + RetroAchievements
+        meta_card = QFrame()
+        meta_card.setStyleSheet(
+            "QFrame { background-color: rgba(255, 255, 255, 10); "
+            "border: 1px solid rgba(255, 255, 255, 22); border-radius: 10px; }"
+        )
+        mc_lay = QVBoxLayout(meta_card)
+        mc_lay.setContentsMargins(14, 10, 14, 10)
+        mc_lay.setSpacing(8)
+
+        meta_grid = QGridLayout()
+        meta_grid.setContentsMargins(0, 0, 0, 0)
+        meta_grid.setHorizontalSpacing(18)
+        meta_grid.setVerticalSpacing(5)
+        meta_grid.setColumnStretch(0, 1)
+        meta_grid.setColumnStretch(1, 1)
+
+        self._detail_meta_vals: dict[str, QLabel] = {}
+        meta_items = (
+            ("platform", t("lbl_platform"), 0, 0),
+            ("genre", t("lbl_genre"), 1, 0),
+            ("year", t("lbl_year"), 2, 0),
+            ("players", t("lbl_players"), 3, 0),
+            ("developer", t("lbl_developer"), 0, 1),
+            ("publisher", t("lbl_publisher"), 1, 1),
+            ("rating", t("lbl_rating"), 2, 1),
+            ("status", t("lbl_status"), 3, 1),
+        )
+        for key, cap, r, c in meta_items:
+            cell = QWidget()
+            cell.setStyleSheet("background: transparent; border: none;")
+            cl = QHBoxLayout(cell)
+            cl.setContentsMargins(0, 1, 0, 1)
+            cl.setSpacing(8)
+            k_lbl = QLabel(cap.rstrip(":："))
+            k_lbl.setStyleSheet("font-size: 12.5px; font-weight: 600; color: #9aa4b8; border: none; background: transparent;")
+            v_lbl = QLabel("—")
+            v_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            v_lbl.setWordWrap(True)
+            v_lbl.setStyleSheet("font-size: 13px; font-weight: bold; color: #eef1f7; border: none; background: transparent;")
+            cl.addWidget(k_lbl, 0, Qt.AlignTop)
+            cl.addWidget(v_lbl, 1, Qt.AlignTop)
+            meta_grid.addWidget(cell, r, c)
+            self._detail_meta_vals[key] = v_lbl
+        mc_lay.addLayout(meta_grid)
+
+        stats_row = QHBoxLayout()
+        stats_row.setContentsMargins(0, 2, 0, 0)
+        stats_row.setSpacing(8)
+        for s_key, s_cap in (
+            ("plays", t("lbl_plays")),
+            ("play_time", t("lbl_playtime")),
+            ("ra", t("ra_title")),
+        ):
+            s_box = QFrame()
+            s_box.setStyleSheet(
+                "QFrame { background-color: rgba(16, 20, 30, 160); "
+                "border: 1px solid rgba(255, 255, 255, 18); border-radius: 8px; }"
+            )
+            sl = QHBoxLayout(s_box)
+            sl.setContentsMargins(10, 5, 10, 5)
+            sl.setSpacing(6)
+            sk = QLabel(s_cap.rstrip(":："))
+            sk.setStyleSheet("font-size: 12px; font-weight: 600; color: #9aa4b8; border: none; background: transparent;")
+            sv = QLabel("—")
+            sv.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            sv.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {self._accent}; border: none; background: transparent;")
+            sl.addWidget(sk)
+            sl.addStretch(1)
+            sl.addWidget(sv)
+            stats_row.addWidget(s_box, 1 if s_key != "ra" else 2)
+            self._detail_meta_vals[s_key] = sv
+        mc_lay.addLayout(stats_row)
+        dl_lay.addWidget(meta_card)
 
         desc_hdr = QLabel(t("bs_desc_hdr"))
         desc_hdr.setStyleSheet("font-size: 12px; font-weight: bold; letter-spacing: 1px; color: #9aa4b8; border: none; background: transparent;")
@@ -2046,20 +2122,62 @@ class BigScreenWindow(QWidget):
         if self.stack.currentIndex() == 2:
             self._update_detail_photo()
 
+    @staticmethod
+    def _format_play_time(seconds: int) -> str:
+        if seconds <= 0:
+            return "—"
+        if seconds < 60:
+            return f"{seconds}s"
+        if seconds < 3600:
+            return f"{seconds // 60}m {seconds % 60:02d}s"
+        return f"{seconds // 3600}h {(seconds % 3600) // 60:02d}m"
+
     def _open_game_detail(self, g) -> None:
         self._detail_game_id = int(g["id"])
+        fresh = self.db.get_game(self._detail_game_id)
+        if fresh is not None:
+            g = fresh
         fav_star = "★ " if g["favorite"] else ""
         self.detail_title_lbl.setText(f"{fav_star}{g['title']}")
+        self.detail_meta_lbl.setText("")
+        self.detail_meta_lbl.setVisible(False)
         plat = self.db.get_platform(g["platform_id"])
-        meta_parts = [p for p in (
-            plat["name"] if plat else "",
-            str(g["release_year"]) if g["release_year"] else "",
-            g["genre"] or "",
-            g["developer"] or "",
-            g["publisher"] or "",
-            f"{g['players']} gioc." if g["players"] else "",
-        ) if p]
-        self.detail_meta_lbl.setText("  •  ".join(meta_parts))
+
+        rating_txt = "—"
+        if g["rating"]:
+            stars = int(round(float(g["rating"])))
+            rating_txt = f"{'★' * stars}{'☆' * (5 - stars)} ({g['rating']:.1f}/5)"
+
+        status_map = {
+            "": t("status_none"),
+            "backlog": t("status_backlog"),
+            "playing": t("status_playing"),
+            "completed": t("status_completed"),
+            "dropped": t("status_dropped"),
+        }
+        st_code = (g["completion_status"] if "completion_status" in g.keys() else "") or ""
+        st_txt = status_map.get(st_code, t("status_none"))
+
+        pt_sec = int(g["play_time"]) if "play_time" in g.keys() and g["play_time"] else 0
+        ra_tot = int(g["ra_achievements_total"] or 0) if "ra_achievements_total" in g.keys() else 0
+        ra_unl = int(g["ra_achievements_unlocked"] or 0) if "ra_achievements_unlocked" in g.keys() else 0
+        if ra_tot > 0:
+            pct = int(round(100 * ra_unl / ra_tot))
+            ra_txt = f"🏆 {t('ra_progress', unlocked=ra_unl, total=ra_tot, pct=pct)}"
+        else:
+            ra_txt = "—"
+
+        self._detail_meta_vals["platform"].setText(plat["name"] if plat else "—")
+        self._detail_meta_vals["genre"].setText(g["genre"] or "—")
+        self._detail_meta_vals["year"].setText(str(g["release_year"]) if g["release_year"] else "—")
+        self._detail_meta_vals["players"].setText(g["players"] or "—")
+        self._detail_meta_vals["developer"].setText(g["developer"] or "—")
+        self._detail_meta_vals["publisher"].setText(g["publisher"] or "—")
+        self._detail_meta_vals["rating"].setText(rating_txt)
+        self._detail_meta_vals["status"].setText(st_txt)
+        self._detail_meta_vals["plays"].setText(str(g["play_count"] or 0))
+        self._detail_meta_vals["play_time"].setText(self._format_play_time(pt_sec))
+        self._detail_meta_vals["ra"].setText(ra_txt)
         desc = (g["description"] or "").strip()
         self.detail_desc_lbl.setText(desc or t("no_desc"))
         self.detail_desc_scroll.verticalScrollBar().setValue(0)
@@ -2198,6 +2316,7 @@ class BigScreenWindow(QWidget):
         if not res.ok:
             if self.stack.currentIndex() == 2:
                 self.detail_meta_lbl.setText(f"Errore avvio: {res.message}")
+                self.detail_meta_lbl.setVisible(True)
             else:
                 self.game_meta_lbl.setText(f"Errore avvio: {res.message}")
             return
