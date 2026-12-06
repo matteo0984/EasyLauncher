@@ -18,6 +18,7 @@ from .base import (
     _strip_accents,
     get_platform_default_fields,
 )
+from .retroachievements import RetroAchievementsClient, resolve_ra_console_id
 from .sources import (
     ArcadeDBScraper,
     GOGScraper,
