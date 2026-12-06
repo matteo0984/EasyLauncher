@@ -1159,8 +1159,23 @@ class MainWindow(QMainWindow):
     # ----- Stato finestra & Config -----
     def _restore_window_state(self) -> None:
         win = self.config.get("window", {})
-        self.resize(int(win.get("width", 1380)), int(win.get("height", 840)))
-        self._start_maximized = bool(win.get("maximized"))
+        w = int(win.get("width", 1380))
+        h = int(win.get("height", 840))
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            w = min(max(w, 900), avail.width())
+            h = min(max(h, 600), avail.height())
+        self.resize(w, h)
+        wx = win.get("x")
+        wy = win.get("y")
+        if isinstance(wx, int) and isinstance(wy, int):
+            if screen is not None:
+                avail = screen.availableGeometry()
+                wx = max(avail.left(), min(wx, avail.right() - min(w, 200)))
+                wy = max(avail.top(), min(wy, avail.bottom() - min(h, 120)))
+            self.move(wx, wy)
+        self._start_maximized = bool(win.get("maximized", True))
         sizes = win.get("splitter")
         if isinstance(sizes, list) and len(sizes) == 3:
             self.main_splitter.setSizes([int(x) for x in sizes])
@@ -1247,10 +1262,16 @@ class MainWindow(QMainWindow):
             save_pv = [int(x) for x in prev_pv]
         else:
             save_pv = [195, 325]
+        is_max = self.isMaximized()
+        geom = self.normalGeometry() if is_max else self.geometry()
+        if not geom.isValid() or geom.width() < 400 or geom.height() < 300:
+            geom = self.geometry()
         self.config.data["window"] = {
-            "width": self.width(),
-            "height": self.height(),
-            "maximized": self.isMaximized(),
+            "x": geom.x(),
+            "y": geom.y(),
+            "width": geom.width(),
+            "height": geom.height(),
+            "maximized": is_max,
             "splitter": self.main_splitter.sizes(),
             "right_splitter": self.right_splitter.sizes(),
             "preview_splitter": save_pv,
