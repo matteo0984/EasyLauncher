@@ -860,8 +860,8 @@ class MainWindow(QMainWindow):
         self.detail_inner = QWidget()
         self.detail_inner.setObjectName("DetailInner")
         dl = QVBoxLayout(self.detail_inner)
-        dl.setContentsMargins(12, 8, 12, 8)
-        dl.setSpacing(6)
+        dl.setContentsMargins(10, 5, 10, 5)
+        dl.setSpacing(4)
 
         self.d_title = QLabel("Seleziona un gioco")
         self.d_title.setObjectName("DetailGameTitle")
@@ -927,41 +927,17 @@ class MainWindow(QMainWindow):
         self._detail_tab_group.idClicked.connect(self.detail_stack.setCurrentIndex)
         self.detail_stack.currentChanged.connect(self._on_detail_tab_changed)
 
-        # Tab 1: Statistiche compatte + Metadati
+        # Tab 1: Metadati + Statistiche + Stato + RetroAchievements
         tab_details = QWidget()
         tab_details.setObjectName("DetailTabPage")
         td_lay = QVBoxLayout(tab_details)
-        td_lay.setContentsMargins(0, 6, 0, 0)
-        td_lay.setSpacing(6)
-
-        self.stats_card = QFrame()
-        self.stats_card.setObjectName("DetailCard")
-        stats_cols = QHBoxLayout(self.stats_card)
-        stats_cols.setContentsMargins(8, 5, 8, 5)
-        stats_cols.setSpacing(8)
-        for s_key, s_cap in (("plays", t("lbl_plays")), ("play_time", t("lbl_playtime"))):
-            box = QFrame()
-            box.setObjectName("DetailStatBox")
-            bl = QHBoxLayout(box)
-            bl.setContentsMargins(8, 4, 8, 4)
-            bl.setSpacing(6)
-            k_lbl = QLabel(s_cap.rstrip(":："))
-            k_lbl.setObjectName("DetailMetaKey")
-            v_lbl = QLabel("—")
-            v_lbl.setObjectName("DetailStatVal")
-            v_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            bl.addWidget(k_lbl)
-            bl.addStretch(1)
-            bl.addWidget(v_lbl)
-            stats_cols.addWidget(box, 1)
-            self._meta_key_labels[s_key] = k_lbl
-            self._meta_labels[s_key] = v_lbl
-        td_lay.addWidget(self.stats_card)
+        td_lay.setContentsMargins(0, 4, 0, 0)
+        td_lay.setSpacing(4)
 
         self.meta_card = QFrame()
         self.meta_card.setObjectName("DetailCard")
         meta_lay = QVBoxLayout(self.meta_card)
-        meta_lay.setContentsMargins(12, 6, 12, 6)
+        meta_lay.setContentsMargins(10, 4, 10, 4)
         meta_lay.setSpacing(0)
         meta_fields = (
             ("platform", t("lbl_platform")),
@@ -976,8 +952,8 @@ class MainWindow(QMainWindow):
             row_f = QFrame()
             row_f.setObjectName("DetailMetaRowLast" if row_idx == len(meta_fields) - 1 else "DetailMetaRow")
             rl = QHBoxLayout(row_f)
-            rl.setContentsMargins(0, 5, 0, 5)
-            rl.setSpacing(10)
+            rl.setContentsMargins(0, 2, 0, 2)
+            rl.setSpacing(8)
             k_lbl = QLabel(caption)
             k_lbl.setObjectName("DetailMetaKey")
             v_lbl = QLabel("—")
@@ -991,18 +967,42 @@ class MainWindow(QMainWindow):
             self._meta_key_labels[key] = k_lbl
         td_lay.addWidget(self.meta_card)
 
-        # Riga Stato completamento + Multi-disco + RetroAchievements
+        # Scheda unica: Partite + Tempo di gioco + Stato + Multi-disco + RetroAchievements
         self.extra_info_card = QFrame()
         self.extra_info_card.setObjectName("DetailCard")
         extra_lay = QVBoxLayout(self.extra_info_card)
-        extra_lay.setContentsMargins(12, 6, 12, 6)
-        extra_lay.setSpacing(6)
+        extra_lay.setContentsMargins(10, 5, 10, 5)
+        extra_lay.setSpacing(4)
+
+        stats_cols = QHBoxLayout()
+        stats_cols.setContentsMargins(0, 0, 0, 0)
+        stats_cols.setSpacing(6)
+        for s_key, s_cap in (("plays", t("lbl_plays")), ("play_time", t("lbl_playtime"))):
+            box = QFrame()
+            box.setObjectName("DetailStatBox")
+            bl = QHBoxLayout(box)
+            bl.setContentsMargins(6, 2, 6, 2)
+            bl.setSpacing(4)
+            k_lbl = QLabel(s_cap.rstrip(":："))
+            k_lbl.setObjectName("DetailMetaKey")
+            v_lbl = QLabel("—")
+            v_lbl.setObjectName("DetailStatVal")
+            v_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            bl.addWidget(k_lbl)
+            bl.addStretch(1)
+            bl.addWidget(v_lbl)
+            stats_cols.addWidget(box, 1)
+            self._meta_key_labels[s_key] = k_lbl
+            self._meta_labels[s_key] = v_lbl
+        extra_lay.addLayout(stats_cols)
 
         st_row = QHBoxLayout()
-        st_row.setSpacing(8)
+        st_row.setSpacing(6)
         self.status_detail_lbl = QLabel(t("lbl_status"))
         self.status_detail_lbl.setObjectName("DetailMetaKey")
         self.status_detail_cb = QComboBox()
+        self.status_detail_cb.setFixedHeight(24)
+        self.status_detail_cb.setStyleSheet("QComboBox { min-width: 0px; padding: 1px 6px; }")
         for code, lbl_k in (
             ("", "status_none"),
             ("backlog", "status_backlog"),
@@ -1046,10 +1046,14 @@ class MainWindow(QMainWindow):
         self.ra_val_lbl.setObjectName("DetailMetaVal")
         self.ra_sync_btn = QPushButton(t("ra_sync"))
         self.ra_sync_btn.setObjectName("DetailActionBtn")
+        self.ra_sync_btn.setFixedHeight(24)
+        self.ra_sync_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 1px 8px; }")
         self.ra_sync_btn.setEnabled(False)
         self.ra_sync_btn.clicked.connect(self._sync_selected_ra)
         self.ra_view_btn = QPushButton(t("ra_view"))
         self.ra_view_btn.setObjectName("DetailActionBtn")
+        self.ra_view_btn.setFixedHeight(24)
+        self.ra_view_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 1px 8px; }")
         self.ra_view_btn.setEnabled(False)
         self.ra_view_btn.clicked.connect(self._view_selected_ra)
         ra_row.addWidget(self.ra_key_lbl)
