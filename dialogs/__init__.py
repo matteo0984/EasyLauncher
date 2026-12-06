@@ -1,0 +1,41 @@
+"""
+dialogs - Pacchetto modulare delle finestre modali di EasyLauncher (PySide6).
+"""
+from __future__ import annotations
+
+from .emulators import EmulatorEditDialog, EmulatorManagerDialog
+from .game_edit import ExtraScreenshotsDialog, GameEditDialog
+from .image_picker import WebImagePickerDialog
+from .platforms import PlatformDialog, PlatformManagerDialog
+from .scraper_dialogs import (
+    BatchScrapeWorker,
+    MetadataSettingsWidget,
+    ScrapeBatchDialog,
+    SingleScrapeWorker,
+)
+from .settings import (
+    AppearanceDialog,
+    BackupRestoreDialog,
+    ChooseFavoriteFolderDialog,
+    LayoutLockDialog,
+    SettingsDialog,
+)
+
+__all__ = [
+    "AppearanceDialog",
+    "BackupRestoreDialog",
+    "BatchScrapeWorker",
+    "ChooseFavoriteFolderDialog",
+    "EmulatorEditDialog",
+    "EmulatorManagerDialog",
+    "ExtraScreenshotsDialog",
+    "GameEditDialog",
+    "LayoutLockDialog",
+    "MetadataSettingsWidget",
+    "PlatformDialog",
+    "PlatformManagerDialog",
+    "ScrapeBatchDialog",
+    "SettingsDialog",
+    "SingleScrapeWorker",
+    "WebImagePickerDialog",
+]
