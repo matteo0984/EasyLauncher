@@ -147,6 +147,7 @@ class MainWindow(QMainWindow):
         self.config = config
         self._ra_cache: dict[int, dict] = {}
         self._ra_worker: Optional[_RASyncWorker] = None
+        self._ra_silent: bool = False
         self._filter_genre: str = ""
         self._filter_year: Optional[int] = None
         self._filter_status: str = "__all__"
@@ -2340,6 +2341,7 @@ class MainWindow(QMainWindow):
                     pt_sec = int(g["play_time"]) if g and g["play_time"] else elapsed
                     self._meta_labels["play_time"].setText(self._format_play_time(pt_sec))
                 self.statusBar().showMessage(f"Sessione terminata: +{self._format_play_time(elapsed)}", 5000)
+                self._start_ra_sync(gid, silent=True)
         self._active_sessions = still_running
         if not self._active_sessions:
             self._session_timer.stop()
@@ -2353,13 +2355,16 @@ class MainWindow(QMainWindow):
     def _sync_selected_ra(self) -> None:
         if self.current_game_id is None:
             return
+        self._start_ra_sync(self.current_game_id, silent=False)
+
+    def _start_ra_sync(self, gid: int, silent: bool = False) -> None:
         keys = self.config.get("api_keys", {}) or {}
         ra_user = (keys.get("ra_username") or "").strip()
         ra_key = (keys.get("ra_api_key") or "").strip()
         if not ra_user or not ra_key:
-            QMessageBox.information(self, t("ra_title"), t("ra_not_configured"))
+            if not silent:
+                QMessageBox.information(self, t("ra_title"), t("ra_not_configured"))
             return
-        gid = self.current_game_id
         g = self.db.get_game(gid)
         if g is None:
             return
@@ -2367,6 +2372,7 @@ class MainWindow(QMainWindow):
         plat_name = plat["name"] if plat else ""
         if self._ra_worker is not None and self._ra_worker.isRunning():
             return
+        self._ra_silent = silent
         self.ra_sync_btn.setEnabled(False)
         known_id = g["ra_game_id"] if "ra_game_id" in g.keys() else None
         self._ra_worker = _RASyncWorker(
@@ -2386,10 +2392,12 @@ class MainWindow(QMainWindow):
         if hasattr(self, "ra_sync_btn"):
             self.ra_sync_btn.setEnabled(self.current_game_id is not None)
         if err:
-            QMessageBox.warning(self, t("ra_title"), err)
+            if not self._ra_silent:
+                QMessageBox.warning(self, t("ra_title"), err)
             return
         if not isinstance(res, dict):
-            self.statusBar().showMessage(t("ra_not_found"), 4000)
+            if not self._ra_silent:
+                self.statusBar().showMessage(t("ra_not_found"), 4000)
             return
         self._ra_cache[gid] = res
         self.db.update_game(
