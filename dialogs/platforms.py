@@ -15,7 +15,7 @@ from typing import Optional
 
 import requests
 from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPainterPath, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QStyle,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -759,6 +760,38 @@ class PlatformDialog(QDialog):
         self.accept()
 
 
+class _TreePillDelegate(QStyledItemDelegate):
+    """Disegna la pillola arancione arrotondata su entrambi i lati senza sbavature nell'area ramo."""
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = option.rect.adjusted(2, 2, -4, -2)
+        is_sel = bool(option.state & QStyle.State_Selected)
+        is_hov = bool(option.state & QStyle.State_MouseOver)
+        if is_sel:
+            painter.setBrush(QColor("#f58a1f"))
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(rect, 6, 6)
+        elif is_hov:
+            painter.setBrush(QColor(245, 138, 31, 45))
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(rect, 6, 6)
+        text_rect = rect.adjusted(10, 0, -8, 0)
+        painter.setPen(QColor("#111318") if is_sel else QColor("#e2e8f0"))
+        font = QFont(option.font)
+        font.setBold(is_sel)
+        painter.setFont(font)
+        txt = index.data(Qt.DisplayRole) or ""
+        elided = painter.fontMetrics().elidedText(txt, Qt.ElideRight, max(10, text_rect.width()))
+        painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, elided)
+        painter.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        sz = super().sizeHint(option, index)
+        return QSize(sz.width(), max(sz.height(), 32))
+
+
 class PlatformManagerDialog(QDialog):
     platforms_changed = Signal()
 
@@ -775,15 +808,19 @@ class PlatformManagerDialog(QDialog):
         self.tree_w.setIndentation(20)
         self.tree_w.setAnimated(True)
         self.tree_w.setExpandsOnDoubleClick(False)
+        self.tree_w.setItemDelegate(_TreePillDelegate(self.tree_w))
+        pal = self.tree_w.palette()
+        pal.setColor(QPalette.Highlight, Qt.transparent)
+        pal.setColor(QPalette.HighlightedText, QColor("#111318"))
+        self.tree_w.setPalette(pal)
         self.tree_w.setStyleSheet(
             "QTreeWidget { background-color: #16181e; border: 1px solid #2b303c; border-radius: 6px; "
             "outline: none; padding: 4px; show-decoration-selected: 0; } "
-            "QTreeWidget::branch, QTreeWidget::branch:selected, QTreeWidget::branch:hover { "
+            "QTreeWidget::branch, QTreeWidget::branch:selected, QTreeWidget::branch:hover, "
+            "QTreeWidget::branch:open, QTreeWidget::branch:closed, QTreeWidget::branch:has-children { "
             "background-color: transparent; } "
-            "QTreeWidget::item { padding: 5px 10px; border-radius: 6px; color: #e2e8f0; } "
-            "QTreeWidget::item:hover { background-color: rgba(245, 138, 31, 45); } "
-            "QTreeWidget::item:selected, QTreeWidget::item:selected:!active { "
-            "background-color: #f58a1f; color: #111318; font-weight: bold; border-radius: 6px; }"
+            "QTreeWidget::item, QTreeWidget::item:hover, QTreeWidget::item:selected, QTreeWidget::item:selected:!active { "
+            "background-color: transparent; border: none; }"
         )
         self.tree_w.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree_w.customContextMenuRequested.connect(self._on_context_menu)
