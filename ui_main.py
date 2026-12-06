@@ -14,6 +14,7 @@ import ctypes
 import json
 import math
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -2687,7 +2688,7 @@ class MainWindow(QMainWindow):
             self.right_splitter.setSizes([520, 462])
 
         pv_sizes = win.get("preview_splitter")
-        if isinstance(pv_sizes, list) and len(pv_sizes) == 2:
+        if isinstance(pv_sizes, list) and len(pv_sizes) == 2 and int(pv_sizes[0]) >= 30 and int(pv_sizes[1]) >= 30:
             self.preview_splitter.setSizes([int(x) for x in pv_sizes])
         else:
             self.preview_splitter.setSizes([195, 325])
@@ -2705,9 +2706,12 @@ class MainWindow(QMainWindow):
         self._apply_layout_lock()
 
     def _on_preview_splitter_moved(self, _pos: int, _index: int) -> None:
-        win_cfg = self.config.data.setdefault("window", {})
-        win_cfg["preview_splitter"] = self.preview_splitter.sizes()
-        self.config.save()
+        if self.banner_lbl.isVisible() and self.preview_lbl.isVisible():
+            sizes = self.preview_splitter.sizes()
+            if len(sizes) == 2 and sizes[0] >= 30 and sizes[1] >= 30:
+                win_cfg = self.config.data.setdefault("window", {})
+                win_cfg["preview_splitter"] = sizes
+                self.config.save()
         self._update_preview_pixmap()
 
     def _save_zoom(self) -> None:
@@ -2739,13 +2743,21 @@ class MainWindow(QMainWindow):
             self._bg_scrape_worker.wait(3000)
         self.config.data["grid_zoom"] = self.zoom_slider.value()
         self.config.data["last_platform_id"] = self.current_platform_id
+        prev_pv = (self.config.get("window") or {}).get("preview_splitter")
+        cur_pv = self.preview_splitter.sizes()
+        if self.banner_lbl.isVisible() and self.preview_lbl.isVisible() and len(cur_pv) == 2 and cur_pv[0] >= 30 and cur_pv[1] >= 30:
+            save_pv = cur_pv
+        elif isinstance(prev_pv, list) and len(prev_pv) == 2 and int(prev_pv[0]) >= 30 and int(prev_pv[1]) >= 30:
+            save_pv = [int(x) for x in prev_pv]
+        else:
+            save_pv = [195, 325]
         self.config.data["window"] = {
             "width": self.width(),
             "height": self.height(),
             "maximized": self.isMaximized(),
             "splitter": self.main_splitter.sizes(),
             "right_splitter": self.right_splitter.sizes(),
-            "preview_splitter": self.preview_splitter.sizes(),
+            "preview_splitter": save_pv,
         }
         self.config.save()
         self.db.close()
@@ -3587,9 +3599,11 @@ class MainWindow(QMainWindow):
             if self.current_game_id is not None:
                 self.preview_lbl.setText("Nessuna immagine disponibile")
 
-        if has_banner and has_shot and visibility_changed:
+        cur_pv = self.preview_splitter.sizes()
+        collapsed = len(cur_pv) == 2 and (cur_pv[0] < 30 or cur_pv[1] < 30)
+        if has_banner and has_shot and (visibility_changed or collapsed):
             pv_saved = self.config.get("window", {}).get("preview_splitter")
-            if isinstance(pv_saved, list) and len(pv_saved) == 2 and pv_saved[0] > 0 and pv_saved[1] > 0:
+            if isinstance(pv_saved, list) and len(pv_saved) == 2 and int(pv_saved[0]) >= 30 and int(pv_saved[1]) >= 30:
                 self.preview_splitter.setSizes([int(x) for x in pv_saved])
             elif self.preview_splitter.height() > 120:
                 tot = self.preview_splitter.height()
