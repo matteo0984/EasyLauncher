@@ -485,18 +485,19 @@ class MainWindow(QMainWindow):
         self.search_ed = QLineEdit()
         self.search_ed.setPlaceholderText(t("search_placeholder"))
         self.search_ed.setClearButtonEnabled(True)
-        self.search_ed.setFixedHeight(34)
-        self.search_ed.setMinimumWidth(200)
-        self.search_ed.setMaximumWidth(280)
+        self.search_ed.setFixedHeight(32)
+        self.search_ed.setMinimumWidth(120)
+        self.search_ed.setMaximumWidth(220)
         self.search_ed.textChanged.connect(lambda _: self._search_timer.start())
         self._title_bar._tools_slot.addWidget(self.search_ed)
 
         self.sort_cb = QComboBox()
-        self.sort_cb.setFixedHeight(34)
-        self.sort_cb.setMinimumWidth(135)
-        self.sort_cb.setMaximumWidth(185)
+        self.sort_cb.setFixedHeight(32)
+        self.sort_cb.setMinimumWidth(95)
+        self.sort_cb.setMaximumWidth(145)
+        self.sort_cb.setStyleSheet("QComboBox { min-width: 0px; padding: 2px 6px; }")
         self.sort_cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.sort_cb.setMinimumContentsLength(8)
+        self.sort_cb.setMinimumContentsLength(5)
         self.sort_cb.addItem("Ordina: Titolo", "title")
         self.sort_cb.addItem("Ordina: Anno", "year")
         self.sort_cb.addItem("Ordina: Sviluppatore", "developer")
@@ -506,7 +507,8 @@ class MainWindow(QMainWindow):
         self._title_bar._tools_slot.addWidget(self.sort_cb)
 
         self.filter_btn = QPushButton(t("filter_btn"))
-        self.filter_btn.setFixedHeight(34)
+        self.filter_btn.setFixedHeight(32)
+        self.filter_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 2px 10px; }")
         self.filter_btn.setCursor(Qt.PointingHandCursor)
         self.filter_menu = QMenu(self)
         self.filter_menu.aboutToShow.connect(self._rebuild_filter_menu)
@@ -515,7 +517,9 @@ class MainWindow(QMainWindow):
 
         self.count_lbl = QLabel(t("games_count", n=0))
         self.count_lbl.setObjectName("MutedHint")
-        self.count_lbl.setStyleSheet("background: transparent; padding-left: 6px;")
+        self.count_lbl.setStyleSheet("background: transparent; padding-left: 4px;")
+        self.count_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.count_lbl.setMinimumWidth(90)
         self._title_bar._tools_slot.addWidget(self.count_lbl)
 
         self.zoom_lbl = QLabel(t("zoom_label"))
@@ -523,14 +527,14 @@ class MainWindow(QMainWindow):
         self._title_bar._zoom_slot.addWidget(self.zoom_lbl)
         self.zoom_slider = QSlider(Qt.Horizontal)
         self.zoom_slider.setRange(100, 360)
-        self.zoom_slider.setFixedWidth(140)
+        self.zoom_slider.setFixedWidth(96)
         self.zoom_slider.setStyleSheet("background: transparent;")
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
         self.zoom_slider.sliderReleased.connect(self._save_zoom)
         self._title_bar._zoom_slot.addWidget(self.zoom_slider)
 
         view_btn_qss = (
-            "QPushButton { padding: 2px 10px; font-size: 12px; font-weight: 600; "
+            "QPushButton { min-width: 0px; padding: 2px 8px; font-size: 12px; font-weight: 600; "
             "border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.16); }"
             "QPushButton:hover { border: 1px solid rgba(255, 255, 255, 0.35); }"
             "QPushButton:checked { border: 2px solid #f58a1f; "
@@ -563,17 +567,18 @@ class MainWindow(QMainWindow):
         self.bigscreen_btn.setFixedSize(38, 30)
         self.bigscreen_btn.setCursor(Qt.PointingHandCursor)
         self.bigscreen_btn.setToolTip(t("bigscreen_btn_tip"))
-        self.bigscreen_btn.setStyleSheet("padding: 0px;")
+        self.bigscreen_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 0px; }")
         self.bigscreen_btn.clicked.connect(self._open_bigscreen)
-        self._title_bar._zoom_slot.addSpacing(8)
+        self._title_bar._zoom_slot.addSpacing(4)
         self._title_bar._zoom_slot.addWidget(self.bigscreen_btn)
 
         self.random_btn = QPushButton(t("btn_random_game"))
-        self.random_btn.setFixedHeight(30)
+        self.random_btn.setFixedHeight(28)
+        self.random_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 2px 8px; }")
         self.random_btn.setToolTip(t("btn_random_tip"))
         self.random_btn.setCursor(Qt.PointingHandCursor)
         self.random_btn.clicked.connect(self._pick_random_game)
-        self._title_bar._zoom_slot.addSpacing(6)
+        self._title_bar._zoom_slot.addSpacing(4)
         self._title_bar._zoom_slot.addWidget(self.random_btn)
 
         # Splitter orizzontale a 3 colonne
