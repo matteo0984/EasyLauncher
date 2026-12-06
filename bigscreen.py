@@ -1663,8 +1663,8 @@ class BigScreenWindow(QWidget):
             "padding: 3px 11px; font-size: 12px; font-weight: bold; outline: none; } "
             f"QPushButton:hover:enabled {{ border: 1px solid {self._accent}; color: #ffffff; }} "
             'QPushButton[navActive="true"]:enabled { border: 2px solid #ffffff; } '
-            "QPushButton:disabled { background-color: rgba(24, 29, 42, 80); color: rgba(154, 164, 184, 90); "
-            "border: 1px solid rgba(255, 255, 255, 18); }"
+            "QPushButton:disabled { background-color: #131722; color: #566074; "
+            "border: 1px solid #2b3344; }"
         )
         self.detail_ra_sync_btn = QPushButton(t("ra_sync"))
         self.detail_ra_sync_btn.setFocusPolicy(Qt.NoFocus)
