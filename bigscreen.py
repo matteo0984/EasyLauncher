@@ -20,6 +20,7 @@ from PySide6.QtCore import (
     QRect,
     QSize,
     Qt,
+    QThreadPool,
     QTimer,
     Signal,
 )
@@ -40,6 +41,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QDialog,
+    QDialogButtonBox,
     QFrame,
     QGraphicsOpacityEffect,
     QGridLayout,
@@ -50,6 +52,7 @@ from PySide6.QtWidgets import (
     QListView,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -63,8 +66,9 @@ from PySide6.QtWidgets import (
 
 from database import Config, Database
 from dialogs import ChooseFavoriteFolderDialog
-from i18n import t
+from i18n import get_lang, t
 from launcher import LaunchResult, launch_game
+from ui.widgets import _TranslateSignals, _TranslateTask, _is_text_in_lang
 
 
 def _make_abxy_icon(active: str, size: int = 24) -> QIcon:
@@ -1305,6 +1309,14 @@ class BigScreenWindow(QWidget):
         self._detail_logo_pm: Optional[QPixmap] = None
         self._detail_photos: list[QPixmap] = []
         self._detail_photo_idx: int = 0
+        self._detail_nav_btn: Optional[QPushButton] = None
+        self._translated_cache: dict[int, tuple[str, str]] = {}
+        self._showing_translated: bool = False
+        self._translate_signals = _TranslateSignals()
+        self._translate_signals.done.connect(self._on_desc_translated)
+        self._translate_signals.failed.connect(self._on_desc_translate_failed)
+        self._ra_worker = None
+        self._ra_cache: dict[int, dict] = {}
         self._active_procs: list = []
         saved_cols = self.config.get("bigscreen_cols", 8)
         self._grid_cols: int = int(saved_cols) if isinstance(saved_cols, int) and saved_cols >= 3 else 8
@@ -1614,9 +1626,29 @@ class BigScreenWindow(QWidget):
         mc_lay.addLayout(stats_row)
         dl_lay.addWidget(meta_card)
 
+        desc_hdr_row = QHBoxLayout()
+        desc_hdr_row.setContentsMargins(0, 0, 0, 0)
+        desc_hdr_row.setSpacing(8)
         desc_hdr = QLabel(t("bs_desc_hdr"))
         desc_hdr.setStyleSheet("font-size: 12px; font-weight: bold; letter-spacing: 1px; color: #9aa4b8; border: none; background: transparent;")
-        dl_lay.addWidget(desc_hdr)
+        self.detail_translate_btn = QPushButton(t("btn_translate"))
+        self.detail_translate_btn.setFocusPolicy(Qt.NoFocus)
+        self.detail_translate_btn.setFixedHeight(28)
+        self.detail_translate_btn.setStyleSheet(
+            "QPushButton { background-color: rgba(24, 29, 42, 210); color: #eef1f7; "
+            "border: 1.5px solid rgba(255, 255, 255, 38); border-radius: 8px; "
+            "padding: 2px 12px; font-size: 12px; font-weight: bold; } "
+            f"QPushButton:hover:enabled {{ border-color: {self._accent}; }} "
+            'QPushButton[navActive="true"]:enabled { border: 2px solid #ffffff; } '
+            "QPushButton:disabled { background-color: rgba(24, 29, 42, 80); color: rgba(154, 164, 184, 90); "
+            "border: 1px solid rgba(255, 255, 255, 16); }"
+        )
+        self.detail_translate_btn.setEnabled(False)
+        self.detail_translate_btn.clicked.connect(self._toggle_or_translate_desc)
+        desc_hdr_row.addWidget(desc_hdr)
+        desc_hdr_row.addStretch(1)
+        desc_hdr_row.addWidget(self.detail_translate_btn)
+        dl_lay.addLayout(desc_hdr_row)
 
         self.detail_desc_scroll = QScrollArea()
         self.detail_desc_scroll.setWidgetResizable(True)
@@ -1635,8 +1667,9 @@ class BigScreenWindow(QWidget):
         self.detail_play_btn.setMinimumHeight(74)
         self.detail_play_btn.setStyleSheet(
             f"QPushButton {{ background-color: {self._accent}; color: #111318; "
-            "border: none; border-radius: 14px; font-size: 24px; font-weight: 900; letter-spacing: 1px; } "
+            "border: 3px solid transparent; border-radius: 14px; font-size: 24px; font-weight: 900; letter-spacing: 1px; } "
             "QPushButton:hover { background-color: #ff9f3f; } "
+            'QPushButton[navActive="true"] { border: 3px solid #ffffff; } '
             "QPushButton:pressed { padding-top: 4px; }"
         )
         self.detail_play_btn.clicked.connect(self._launch_current_game)
@@ -1644,17 +1677,21 @@ class BigScreenWindow(QWidget):
 
         det_btn_row = QHBoxLayout()
         det_btn_row.setSpacing(10)
+        sec_btn_ss = (
+            "QPushButton { background-color: rgba(24, 29, 42, 210); color: #eef1f7; "
+            "border: 1.5px solid rgba(255, 255, 255, 38); border-radius: 10px; font-size: 14px; font-weight: bold; } "
+            f"QPushButton:hover:enabled {{ border-color: {self._accent}; }} "
+            'QPushButton[navActive="true"]:enabled { border: 2.5px solid #ffffff; } '
+            "QPushButton:disabled { background-color: rgba(24, 29, 42, 80); color: rgba(154, 164, 184, 90); "
+            "border: 1px solid rgba(255, 255, 255, 16); }"
+        )
         self.detail_fav_btn = QPushButton(t("btn_fav"))
         self.detail_fav_btn.setIcon(_make_abxy_icon("x", 22))
         self.detail_fav_btn.setIconSize(QSize(22, 22))
         self.detail_fav_btn.setFocusPolicy(Qt.NoFocus)
         self.detail_fav_btn.setCursor(Qt.PointingHandCursor)
         self.detail_fav_btn.setMinimumHeight(42)
-        self.detail_fav_btn.setStyleSheet(
-            "QPushButton { background-color: rgba(24, 29, 42, 210); color: #eef1f7; "
-            "border: 1.5px solid rgba(255, 255, 255, 38); border-radius: 10px; font-size: 14px; font-weight: bold; } "
-            f"QPushButton:hover {{ border-color: {self._accent}; }}"
-        )
+        self.detail_fav_btn.setStyleSheet(sec_btn_ss)
         self.detail_fav_btn.clicked.connect(self._toggle_current_favorite)
         self.detail_back_btn = QPushButton(t("bs_btn_back"))
         self.detail_back_btn.setIcon(_make_abxy_icon("b", 22))
@@ -1662,15 +1699,29 @@ class BigScreenWindow(QWidget):
         self.detail_back_btn.setFocusPolicy(Qt.NoFocus)
         self.detail_back_btn.setCursor(Qt.PointingHandCursor)
         self.detail_back_btn.setMinimumHeight(42)
-        self.detail_back_btn.setStyleSheet(
-            "QPushButton { background-color: rgba(24, 29, 42, 210); color: #eef1f7; "
-            "border: 1.5px solid rgba(255, 255, 255, 38); border-radius: 10px; font-size: 14px; font-weight: bold; } "
-            f"QPushButton:hover {{ border-color: {self._accent}; }}"
-        )
+        self.detail_back_btn.setStyleSheet(sec_btn_ss)
         self.detail_back_btn.clicked.connect(self._back_from_detail)
         det_btn_row.addWidget(self.detail_fav_btn, 1)
         det_btn_row.addWidget(self.detail_back_btn, 1)
         dl_lay.addLayout(det_btn_row)
+
+        det_ra_row = QHBoxLayout()
+        det_ra_row.setSpacing(10)
+        self.detail_ra_sync_btn = QPushButton(t("ra_sync"))
+        self.detail_ra_sync_btn.setFocusPolicy(Qt.NoFocus)
+        self.detail_ra_sync_btn.setCursor(Qt.PointingHandCursor)
+        self.detail_ra_sync_btn.setMinimumHeight(38)
+        self.detail_ra_sync_btn.setStyleSheet(sec_btn_ss)
+        self.detail_ra_sync_btn.clicked.connect(self._sync_detail_ra)
+        self.detail_ra_view_btn = QPushButton(t("ra_view"))
+        self.detail_ra_view_btn.setFocusPolicy(Qt.NoFocus)
+        self.detail_ra_view_btn.setMinimumHeight(38)
+        self.detail_ra_view_btn.setStyleSheet(sec_btn_ss)
+        self.detail_ra_view_btn.setEnabled(False)
+        self.detail_ra_view_btn.clicked.connect(self._view_detail_ra)
+        det_ra_row.addWidget(self.detail_ra_sync_btn, 1)
+        det_ra_row.addWidget(self.detail_ra_view_btn, 1)
+        dl_lay.addLayout(det_ra_row)
 
         det_lay.addWidget(det_left, 54)
 
@@ -2179,9 +2230,19 @@ class BigScreenWindow(QWidget):
         self._detail_meta_vals["play_time"].setText(self._format_play_time(pt_sec))
         self._detail_meta_vals["ra"].setText(ra_txt)
         desc = (g["description"] or "").strip()
+        self._showing_translated = False
+        self.detail_translate_btn.setText(t("btn_translate"))
+        can_trans = bool(desc) and not _is_text_in_lang(desc, get_lang())
+        self.detail_translate_btn.setEnabled(can_trans)
+        self.detail_translate_btn.setCursor(Qt.PointingHandCursor if can_trans else Qt.ArrowCursor)
+        self.detail_ra_sync_btn.setEnabled(True)
+        self.detail_ra_sync_btn.setCursor(Qt.PointingHandCursor)
+        self.detail_ra_view_btn.setEnabled(ra_tot > 0)
+        self.detail_ra_view_btn.setCursor(Qt.PointingHandCursor if ra_tot > 0 else Qt.ArrowCursor)
         self.detail_desc_lbl.setText(desc or t("no_desc"))
         self.detail_desc_scroll.verticalScrollBar().setValue(0)
         self.detail_fav_btn.setText(t("btn_fav_remove") if g["favorite"] else t("btn_fav"))
+        self._set_detail_nav_btn(self.detail_play_btn)
 
         # Logo in alto a destra (logo_path, fallback boxart_path)
         self._detail_logo_pm = None
@@ -2214,6 +2275,228 @@ class BigScreenWindow(QWidget):
         self._detail_photo_idx = 0
         self.stack.setCurrentIndex(2)
         QTimer.singleShot(0, self._update_detail_photo)
+
+    def _detail_nav_rows(self) -> list[list[QPushButton]]:
+        rows: list[list[QPushButton]] = []
+        if self.detail_translate_btn.isEnabled():
+            rows.append([self.detail_translate_btn])
+        rows.append([self.detail_play_btn])
+        rows.append([self.detail_fav_btn, self.detail_back_btn])
+        ra_row = [b for b in (self.detail_ra_sync_btn, self.detail_ra_view_btn) if b.isEnabled()]
+        if ra_row:
+            rows.append(ra_row)
+        return rows
+
+    def _set_detail_nav_btn(self, btn: Optional[QPushButton]) -> None:
+        self._detail_nav_btn = btn
+        all_btns = (
+            self.detail_translate_btn,
+            self.detail_play_btn,
+            self.detail_fav_btn,
+            self.detail_back_btn,
+            self.detail_ra_sync_btn,
+            self.detail_ra_view_btn,
+        )
+        for b in all_btns:
+            b.setProperty("navActive", b is btn)
+            b.style().unpolish(b)
+            b.style().polish(b)
+            b.update()
+
+    def _move_detail_nav(self, direction: str) -> None:
+        rows = self._detail_nav_rows()
+        if not rows:
+            return
+        cur_btn = self._detail_nav_btn
+        r_idx, c_idx = 0, 0
+        found = False
+        for ri, row in enumerate(rows):
+            for ci, b in enumerate(row):
+                if b is cur_btn:
+                    r_idx, c_idx = ri, ci
+                    found = True
+                    break
+            if found:
+                break
+        if not found:
+            self._set_detail_nav_btn(self.detail_play_btn)
+            return
+
+        if direction in ("left", "right"):
+            row = rows[r_idx]
+            if len(row) > 1:
+                nc = (c_idx + (-1 if direction == "left" else 1)) % len(row)
+                self._set_detail_nav_btn(row[nc])
+            else:
+                self._step_detail_photo(-1 if direction == "left" else 1)
+            return
+
+        if direction == "up":
+            if r_idx > 0:
+                nr = r_idx - 1
+                nc = min(c_idx, len(rows[nr]) - 1)
+                self._set_detail_nav_btn(rows[nr][nc])
+            else:
+                sb = self.detail_desc_scroll.verticalScrollBar()
+                sb.setValue(sb.value() - 64)
+        elif direction == "down":
+            if r_idx < len(rows) - 1:
+                nr = r_idx + 1
+                nc = min(c_idx, len(rows[nr]) - 1)
+                self._set_detail_nav_btn(rows[nr][nc])
+            else:
+                sb = self.detail_desc_scroll.verticalScrollBar()
+                sb.setValue(sb.value() + 64)
+
+    def _toggle_or_translate_desc(self) -> None:
+        gid = self._detail_game_id
+        if gid is None:
+            return
+        if gid in self._translated_cache:
+            orig, trans = self._translated_cache[gid]
+            if self._showing_translated:
+                self.detail_desc_lbl.setText(orig)
+                self._showing_translated = False
+                self.detail_translate_btn.setText(t("btn_translate"))
+            else:
+                self.detail_desc_lbl.setText(trans)
+                self._showing_translated = True
+                self.detail_translate_btn.setText(t("btn_original"))
+            return
+        orig = self.detail_desc_lbl.text().strip()
+        if not orig or orig == t("no_desc"):
+            return
+        self.detail_translate_btn.setEnabled(False)
+        self.detail_translate_btn.setCursor(Qt.ArrowCursor)
+        self.detail_translate_btn.setText(t("btn_translating"))
+        QThreadPool.globalInstance().start(
+            _TranslateTask(gid, orig, self._translate_signals, target_lang=get_lang())
+        )
+
+    def _on_desc_translated(self, gid: int, orig: str, trans: str) -> None:
+        self._translated_cache[gid] = (orig, trans)
+        if gid == self._detail_game_id:
+            self.detail_desc_lbl.setText(trans)
+            self._showing_translated = True
+            self.detail_translate_btn.setText(t("btn_original"))
+            self.detail_translate_btn.setEnabled(True)
+            self.detail_translate_btn.setCursor(Qt.PointingHandCursor)
+
+    def _on_desc_translate_failed(self, gid: int, err: str) -> None:
+        if gid == self._detail_game_id:
+            self.detail_translate_btn.setText(t("btn_translate"))
+            self.detail_translate_btn.setEnabled(True)
+            self.detail_translate_btn.setCursor(Qt.PointingHandCursor)
+            self.detail_meta_lbl.setText(f"Errore traduzione: {err}")
+            self.detail_meta_lbl.setVisible(True)
+
+    def _sync_detail_ra(self) -> None:
+        gid = self._detail_game_id
+        if gid is None:
+            return
+        keys = self.config.get("api_keys", {}) or {}
+        ra_user = (keys.get("ra_username") or "").strip()
+        ra_key = (keys.get("ra_api_key") or "").strip()
+        if not ra_user or not ra_key:
+            self._poller.set_paused(True)
+            try:
+                QMessageBox.information(self, t("ra_title"), t("ra_not_configured"))
+            finally:
+                self._poller.set_paused(False)
+            return
+        g = self.db.get_game(gid)
+        if g is None:
+            return
+        if self._ra_worker is not None and self._ra_worker.isRunning():
+            return
+        from ui_main import _RASyncWorker
+
+        plat = self.db.get_platform(g["platform_id"])
+        plat_name = plat["name"] if plat else ""
+        known_id = g["ra_game_id"] if "ra_game_id" in g.keys() else None
+        self.detail_ra_sync_btn.setEnabled(False)
+        self.detail_ra_sync_btn.setCursor(Qt.ArrowCursor)
+        self._ra_worker = _RASyncWorker(
+            gid,
+            ra_user,
+            ra_key,
+            os.path.join(self.db.root, "data"),
+            plat_name,
+            g["title"],
+            self.db.resolve(g["rom_path"]),
+            known_id,
+        )
+        self._ra_worker.finished_ra.connect(self._on_ra_synced)
+        self._ra_worker.start()
+
+    def _on_ra_synced(self, gid: int, res: object, err: str) -> None:
+        self.detail_ra_sync_btn.setEnabled(True)
+        self.detail_ra_sync_btn.setCursor(Qt.PointingHandCursor)
+        if err:
+            self.detail_meta_lbl.setText(err)
+            self.detail_meta_lbl.setVisible(True)
+            return
+        if not isinstance(res, dict):
+            self.detail_meta_lbl.setText(t("ra_not_found"))
+            self.detail_meta_lbl.setVisible(True)
+            return
+        self._ra_cache[gid] = res
+        self.db.update_game(
+            gid,
+            ra_game_id=res["ra_game_id"],
+            ra_achievements_total=res["total"],
+            ra_achievements_unlocked=res["unlocked"],
+            ra_last_sync=time.strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        if self._detail_game_id == gid:
+            tot = int(res.get("total", 0) or 0)
+            unl = int(res.get("unlocked", 0) or 0)
+            if tot > 0:
+                pct = int(round(100 * unl / tot))
+                self._detail_meta_vals["ra"].setText(f"🏆 {t('ra_progress', unlocked=unl, total=tot, pct=pct)}")
+            else:
+                self._detail_meta_vals["ra"].setText("—")
+            self.detail_ra_view_btn.setEnabled(tot > 0)
+            self.detail_ra_view_btn.setCursor(Qt.PointingHandCursor if tot > 0 else Qt.ArrowCursor)
+
+    def _view_detail_ra(self) -> None:
+        gid = self._detail_game_id
+        if gid is None:
+            return
+        cached = self._ra_cache.get(gid)
+        if cached is None:
+            self._sync_detail_ra()
+            return
+        self._poller.set_paused(True)
+        try:
+            dlg = QDialog(self)
+            dlg.setWindowTitle(f"{t('ra_title')} - {cached.get('title', '')}")
+            dlg.resize(620, 480)
+            dlg.setStyleSheet(
+                "QDialog { background-color: #141822; color: #eef1f7; } "
+                "QLabel { color: #eef1f7; font-size: 14px; } "
+                "QListWidget { background-color: #0e121b; color: #eef1f7; border: 1px solid rgba(255,255,255,28); border-radius: 8px; padding: 6px; font-size: 13px; } "
+                "QListWidget::item { padding: 6px; border-bottom: 1px solid rgba(255,255,255,14); } "
+                "QPushButton { background-color: #202738; color: #eef1f7; border: 1px solid rgba(255,255,255,35); border-radius: 8px; padding: 8px 18px; font-weight: bold; }"
+            )
+            lay = QVBoxLayout(dlg)
+            tot = cached.get("total", 0)
+            unl = cached.get("unlocked", 0)
+            pct = int(round(100 * unl / tot)) if tot else 0
+            lay.addWidget(QLabel(f"<b>{t('ra_progress', unlocked=unl, total=tot, pct=pct)}</b>"))
+            lw = QListWidget(dlg)
+            for a in cached.get("achievements", []):
+                mark = "✅" if a.get("unlocked") else "🔒"
+                pts = a.get("points", 0)
+                lw.addItem(QListWidgetItem(f"{mark} {a.get('title', '')} ({pts} pt) — {a.get('description', '')}"))
+            lay.addWidget(lw, 1)
+            btns = QDialogButtonBox(QDialogButtonBox.Close)
+            btns.rejected.connect(dlg.reject)
+            btns.accepted.connect(dlg.accept)
+            lay.addWidget(btns)
+            dlg.exec()
+        finally:
+            self._poller.set_paused(False)
 
     def _step_detail_photo(self, delta: int) -> None:
         if len(self._detail_photos) <= 1:
@@ -2398,13 +2681,7 @@ class BigScreenWindow(QWidget):
         elif cur == 1:
             self._move_view_selection(self.game_grid, direction)
         elif cur == 2:
-            if direction == "left":
-                self._step_detail_photo(-1)
-            elif direction == "right":
-                self._step_detail_photo(1)
-            elif direction in ("up", "down"):
-                sb = self.detail_desc_scroll.verticalScrollBar()
-                sb.setValue(sb.value() + (-64 if direction == "up" else 64))
+            self._move_detail_nav(direction)
 
     @staticmethod
     def _move_view_selection(view: QAbstractItemView, direction: str) -> None:
@@ -2444,7 +2721,11 @@ class BigScreenWindow(QWidget):
             elif cur == 1:
                 self._activate_current_grid_item()
             elif cur == 2:
-                self._launch_current_game()
+                btn = self._detail_nav_btn
+                if btn is not None and btn.isEnabled():
+                    btn.click()
+                else:
+                    self._launch_current_game()
         elif act == "b":
             if cur == 2:
                 self._back_from_detail()
@@ -2509,6 +2790,10 @@ class BigScreenWindow(QWidget):
             if game_rows:
                 row = random.choice(game_rows)
                 self.game_view.setCurrentIndex(self.game_model.index(row, 0))
+            return
+        arrow_map = {Qt.Key_Up: "up", Qt.Key_Down: "down", Qt.Key_Left: "left", Qt.Key_Right: "right"}
+        if k in arrow_map and self.stack.currentIndex() == 2:
+            self._on_pad_nav(arrow_map[k])
             return
         wasd = {Qt.Key_W: "up", Qt.Key_S: "down", Qt.Key_A: "left", Qt.Key_D: "right"}
         if k in wasd:
