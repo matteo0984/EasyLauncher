@@ -513,13 +513,6 @@ class MainWindow(QMainWindow):
         self.filter_btn.setMenu(self.filter_menu)
         self._title_bar._tools_slot.addWidget(self.filter_btn)
 
-        self.random_btn = QPushButton(t("btn_random_game"))
-        self.random_btn.setFixedHeight(34)
-        self.random_btn.setToolTip(t("btn_random_tip"))
-        self.random_btn.setCursor(Qt.PointingHandCursor)
-        self.random_btn.clicked.connect(self._pick_random_game)
-        self._title_bar._tools_slot.addWidget(self.random_btn)
-
         self.count_lbl = QLabel(t("games_count", n=0))
         self.count_lbl.setObjectName("MutedHint")
         self.count_lbl.setStyleSheet("background: transparent; padding-left: 6px;")
@@ -574,6 +567,14 @@ class MainWindow(QMainWindow):
         self.bigscreen_btn.clicked.connect(self._open_bigscreen)
         self._title_bar._zoom_slot.addSpacing(8)
         self._title_bar._zoom_slot.addWidget(self.bigscreen_btn)
+
+        self.random_btn = QPushButton(t("btn_random_game"))
+        self.random_btn.setFixedHeight(30)
+        self.random_btn.setToolTip(t("btn_random_tip"))
+        self.random_btn.setCursor(Qt.PointingHandCursor)
+        self.random_btn.clicked.connect(self._pick_random_game)
+        self._title_bar._zoom_slot.addSpacing(6)
+        self._title_bar._zoom_slot.addWidget(self.random_btn)
 
         # Splitter orizzontale a 3 colonne
         self.main_splitter = _GripSplitter(Qt.Horizontal)
