@@ -350,6 +350,14 @@ class PlatformDialog(QDialog):
         hdr.addWidget(add_emu_btn)
         lay.addLayout(hdr)
 
+        emu_hint = QLabel(
+            "L'emulatore <b>Predefinito</b> ha la priorità e avvia i giochi con doppio clic o <b>Avvia Gioco</b>; "
+            "gli altri emulatori abbinati possono essere scelti con il <b>tasto destro del mouse sul gioco → Avvia con…</b>."
+        )
+        emu_hint.setWordWrap(True)
+        emu_hint.setStyleSheet("font-size: 11px; color: #9ba2b2;")
+        lay.addWidget(emu_hint)
+
         self.emu_table = QTableWidget(0, 4)
         self.emu_table.setHorizontalHeaderLabels(["Abbina", "Predefinito", "Emulatore", "Argomenti specifici (opz.)"])
         self.emu_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
