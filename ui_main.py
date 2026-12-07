@@ -1833,25 +1833,6 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(t("ctx_edit_game"), self._edit_selected)
         
-        # Sottomenu rapido Sposta nella sotto-sezione
-        cur_plat = self.db.get_platform(game["platform_id"])
-        base_plat_id = cur_plat["parent_id"] if (cur_plat and cur_plat["parent_id"]) else game["platform_id"]
-        base_plat = self.db.get_platform(base_plat_id)
-        if base_plat:
-            subs = self.db.list_subplatforms(base_plat_id)
-            if subs:
-                move_menu = menu.addMenu(t("ctx_move_folder"))
-                act_root = move_menu.addAction(
-                    t("ctx_root", name=base_plat["name"]),
-                    lambda: self._move_game_to_plat(gid, base_plat_id),
-                )
-                if game["platform_id"] == base_plat_id:
-                    act_root.setEnabled(False)
-                for s in subs:
-                    act_sub = move_menu.addAction(s["name"], lambda _chk=False, target_id=s["id"]: self._move_game_to_plat(gid, target_id))
-                    if game["platform_id"] == s["id"]:
-                        act_sub.setEnabled(False)
-
         menu.addAction(
             t("ctx_fav_remove") if game["favorite"] else t("ctx_fav_add"),
             self._toggle_favorite,
@@ -2567,12 +2548,6 @@ class MainWindow(QMainWindow):
         folder = os.path.dirname(self.db.resolve(game["rom_path"]))
         if os.path.isdir(folder):
             os.startfile(folder)
-
-    def _move_game_to_plat(self, game_id: int, target_plat_id: int) -> None:
-        self.db.update_game(game_id, platform_id=target_plat_id)
-        self.reload_platforms()
-        self.reload_games()
-        self.statusBar().showMessage("Gioco spostato nella sotto-sezione.", 3000)
 
     # ----- Azioni Menu & Piattaforme -----
     def _quick_new_platform(self, parent_id: Optional[int] = None) -> None:
