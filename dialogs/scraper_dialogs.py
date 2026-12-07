@@ -482,24 +482,47 @@ class MetadataSettingsWidget(QWidget):
             )
         )
 
-        self._api_dlg = QDialog(self)
+        self._api_dlg = QDialog(self.window())
         self._api_dlg.setWindowTitle("Chiavi API (opzionali)")
-        self._api_dlg.setMinimumWidth(720)
-        api_dlg_lay = QVBoxLayout(self._api_dlg)
+        self._api_dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self._api_dlg.setAttribute(Qt.WA_TranslucentBackground, True)
+        self._api_dlg.setWindowModality(Qt.WindowModal)
+        self._api_dlg.setMinimumWidth(740)
+        api_outer = QVBoxLayout(self._api_dlg)
+        api_outer.setContentsMargins(0, 0, 0, 0)
+        api_card = QFrame(self._api_dlg)
+        api_card.setObjectName("FramelessCard")
+        api_card.setStyleSheet(
+            "QFrame#FramelessCard { background-color: #16181e; border: 1px solid #353b4a; border-radius: 9px; }"
+        )
+        api_outer.addWidget(api_card)
+        api_dlg_lay = QVBoxLayout(api_card)
         api_dlg_lay.setContentsMargins(16, 14, 16, 14)
         api_dlg_lay.setSpacing(10)
         api_dlg_lay.addWidget(self.api_section, 1)
-        api_dlg_btns = QDialogButtonBox(QDialogButtonBox.Ok)
-        api_dlg_btns.accepted.connect(self._api_dlg.accept)
-        api_dlg_lay.addWidget(api_dlg_btns)
+        api_btn_row = QHBoxLayout()
+        api_btn_row.addStretch(1)
+        self._api_save_btn = QPushButton("Salva")
+        self._api_save_btn.setObjectName("AccentButton")
+        self._api_save_btn.setStyleSheet(
+            "QPushButton#AccentButton:disabled { background-color: #1f232c; color: #5c6375; border: 1px solid #2b303c; }"
+        )
+        self._api_save_btn.setEnabled(False)
+        self._api_save_btn.clicked.connect(self.save_to_config)
+        api_close_btn = QPushButton("Chiudi")
+        api_close_btn.clicked.connect(self._api_dlg.accept)
+        api_btn_row.addWidget(self._api_save_btn)
+        api_btn_row.addWidget(api_close_btn)
+        api_dlg_lay.addLayout(api_btn_row)
 
         def _open_api_dialog() -> None:
+            self._update_dirty_state()
             self._api_dlg.adjustSize()
-            scr = self.screen()
+            scr = self.window().screen() or self.screen()
             if scr is not None:
                 ag = scr.availableGeometry()
                 self._api_dlg.resize(
-                    min(max(720, self._api_dlg.sizeHint().width()), ag.width() - 60),
+                    min(max(740, self._api_dlg.sizeHint().width()), ag.width() - 60),
                     min(self._api_dlg.sizeHint().height(), ag.height() - 60),
                 )
             self._api_dlg.exec()
@@ -697,24 +720,47 @@ class MetadataSettingsWidget(QWidget):
         vid_chk_ctrl.toggled.connect(_on_video_chk_toggled)
         adv_lay.addWidget(self.video_account_warn)
 
-        self._adv_dlg = QDialog(self)
+        self._adv_dlg = QDialog(self.window())
         self._adv_dlg.setWindowTitle("Impostazioni avanzate per piattaforma")
-        self._adv_dlg.setMinimumWidth(980)
-        adv_dlg_lay = QVBoxLayout(self._adv_dlg)
+        self._adv_dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self._adv_dlg.setAttribute(Qt.WA_TranslucentBackground, True)
+        self._adv_dlg.setWindowModality(Qt.WindowModal)
+        self._adv_dlg.setMinimumWidth(1000)
+        adv_outer = QVBoxLayout(self._adv_dlg)
+        adv_outer.setContentsMargins(0, 0, 0, 0)
+        adv_card = QFrame(self._adv_dlg)
+        adv_card.setObjectName("FramelessCard")
+        adv_card.setStyleSheet(
+            "QFrame#FramelessCard { background-color: #16181e; border: 1px solid #353b4a; border-radius: 9px; }"
+        )
+        adv_outer.addWidget(adv_card)
+        adv_dlg_lay = QVBoxLayout(adv_card)
         adv_dlg_lay.setContentsMargins(16, 14, 16, 14)
         adv_dlg_lay.setSpacing(10)
         adv_dlg_lay.addWidget(self.adv_section, 1)
-        adv_dlg_btns = QDialogButtonBox(QDialogButtonBox.Ok)
-        adv_dlg_btns.accepted.connect(self._adv_dlg.accept)
-        adv_dlg_lay.addWidget(adv_dlg_btns)
+        adv_btn_row = QHBoxLayout()
+        adv_btn_row.addStretch(1)
+        self._adv_save_btn = QPushButton("Salva")
+        self._adv_save_btn.setObjectName("AccentButton")
+        self._adv_save_btn.setStyleSheet(
+            "QPushButton#AccentButton:disabled { background-color: #1f232c; color: #5c6375; border: 1px solid #2b303c; }"
+        )
+        self._adv_save_btn.setEnabled(False)
+        self._adv_save_btn.clicked.connect(self.save_to_config)
+        adv_close_btn = QPushButton("Chiudi")
+        adv_close_btn.clicked.connect(self._adv_dlg.accept)
+        adv_btn_row.addWidget(self._adv_save_btn)
+        adv_btn_row.addWidget(adv_close_btn)
+        adv_dlg_lay.addLayout(adv_btn_row)
 
         def _open_adv_dialog() -> None:
+            self._update_dirty_state()
             self._adv_dlg.adjustSize()
-            scr = self.screen()
+            scr = self.window().screen() or self.screen()
             if scr is not None:
                 ag = scr.availableGeometry()
                 self._adv_dlg.resize(
-                    min(max(980, self._adv_dlg.sizeHint().width()), ag.width() - 60),
+                    min(max(1000, self._adv_dlg.sizeHint().width()), ag.width() - 60),
                     min(self._adv_dlg.sizeHint().height(), ag.height() - 60),
                 )
             self._adv_dlg.exec()
@@ -910,9 +956,13 @@ class MetadataSettingsWidget(QWidget):
         }
 
     def _update_dirty_state(self) -> None:
+        dirty = self._build_payload() != self._saved_snapshot
         if self.save_btn is not None:
-            dirty = self._build_payload() != self._saved_snapshot
             self.save_btn.setEnabled(dirty)
+        if hasattr(self, "_api_save_btn") and self._api_save_btn is not None:
+            self._api_save_btn.setEnabled(dirty)
+        if hasattr(self, "_adv_save_btn") and self._adv_save_btn is not None:
+            self._adv_save_btn.setEnabled(dirty)
 
     def save_to_config(self) -> None:
         payload = self._build_payload()
