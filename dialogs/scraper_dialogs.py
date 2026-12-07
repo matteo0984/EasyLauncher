@@ -361,6 +361,26 @@ class MetadataSettingsWidget(QWidget):
         lay.addLayout(lang_row)
         lay.addWidget(lang_hint)
 
+        # Modalita' Anteprima Video (Disattivati / Streaming 0 MB / Download Locale)
+        vid_row = QHBoxLayout()
+        vid_row.setSpacing(10)
+        vid_lbl = QLabel(t("meta_video_lbl"))
+        self.video_mode_cb = QComboBox()
+        for v_lbl, v_code in (
+            (t("meta_video_stream"), "stream"),
+            (t("meta_video_download"), "download"),
+            (t("meta_video_off"), "off"),
+        ):
+            self.video_mode_cb.addItem(v_lbl, v_code)
+        cur_vm = str(config.get("video_mode", "stream") or "stream").lower()
+        v_idx = self.video_mode_cb.findData(cur_vm)
+        self.video_mode_cb.setCurrentIndex(v_idx if v_idx >= 0 else 0)
+        vid_row.addWidget(vid_lbl)
+        vid_row.addWidget(self.video_mode_cb)
+        vid_row.addStretch(1)
+        lay.addLayout(vid_row)
+        lay.addWidget(make_hint(t("meta_video_hint")))
+
         # --- 2. Account / Chiavi API (opzionali, collassabile) ---
         api_hdr_row = QHBoxLayout()
         api_hdr_row.setSpacing(10)
@@ -775,6 +795,7 @@ class MetadataSettingsWidget(QWidget):
             "metadata_fields": global_draft,
             "metadata_fields_by_platform": per_plat_draft,
             "metadata_language": self.lang_cb.currentData() or "it",
+            "video_mode": self.video_mode_cb.currentData() or "stream",
         }
 
     def _update_dirty_state(self) -> None:
