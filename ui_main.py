@@ -3275,7 +3275,7 @@ class MainWindow(QMainWindow):
 
     def _on_bg_scrape_progress(self, idx: int, total: int, msg: str) -> None:
         self._bg_scrape_last = (idx, total, msg)
-        self._bg_scrape_logs.append(f"[{idx}/{total}] {msg}")
+        self._bg_scrape_logs.append(ScrapeBatchDialog.format_log_html(idx, total, msg))
         self.bg_scrape_pbar.setMaximum(max(total, 1))
         self.bg_scrape_pbar.setValue(idx)
         eta = ScrapeBatchDialog._format_eta(time.monotonic() - self._bg_scrape_start_ts, idx, total) if self._bg_scrape_start_ts else ""
@@ -3294,8 +3294,7 @@ class MainWindow(QMainWindow):
         self.thumb_cache.clear()
         self.reload_games()
         self.statusBar().showMessage(
-            f"Download metadati completato — Analizzati: {stats.get('total', 0)}, "
-            f"Aggiornati: {stats.get('updated', 0)}, Non trovati: {stats.get('missed', 0)}",
+            t("scrape_new_metadata_found", count=int(stats.get("new_metadata", 0) or 0)),
             8000,
         )
 

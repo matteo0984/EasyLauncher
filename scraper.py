@@ -926,6 +926,7 @@ class ScraperManager:
         total = len(games)
         ok_count = 0
         fail_count = 0
+        new_meta_count = 0
         video_found = 0
         video_missing = 0
         _check_fields = (
@@ -963,15 +964,54 @@ class ScraperManager:
             if not g["boxart_path"] and g["rom_path"]:
                 self._resolve_nointro_by_crc(pl["name"], self.db.resolve(g["rom_path"]))
 
-        def _process_one(g_row: sqlite3.Row, plat_row: sqlite3.Row) -> tuple[bool, str, dict, list[str], bool, bool]:
+        def _count_extra_shots(g_obj: sqlite3.Row) -> int:
+            raw = g_obj["extra_screenshots"] if "extra_screenshots" in g_obj.keys() else "[]"
+            try:
+                lst = json.loads(raw) if raw else []
+                return len(lst) if isinstance(lst, list) else 0
+            except Exception:
+                return 0
+
+        def _process_one(g_row: sqlite3.Row, plat_row: sqlite3.Row) -> tuple[bool, str, dict, list[str], bool, bool, int]:
             if should_stop and should_stop():
-                return False, "", {}, [], False, False
+                return False, "", {}, [], False, False, 0
             had_vid_before = _has_video_for_mode(g_row)
-            ok, msg = self.scrape_game(g_row, plat_row, overwrite_manual=not only_missing)
+            extra_before = _count_extra_shots(g_row)
+            ok, _msg = self.scrape_game(g_row, plat_row, overwrite_manual=not only_missing)
             cur_g = self.db.get_game(g_row["id"]) or g_row
             has_vid_after = _has_video_for_mode(cur_g)
             vid_new = (not had_vid_before) and has_vid_after
             vid_miss = (video_mode != "off") and (not has_vid_after)
+            extra_after = _count_extra_shots(cur_g)
+            shot_count = (1 if cur_g["screenshot_path"] else 0) + extra_after
+
+            g_new_meta = 0
+            for _fk, col in _check_fields:
+                if not g_row[col] and cur_g[col]:
+                    g_new_meta += 1
+            if (g_row["rating"] is None) and (cur_g["rating"] is not None):
+                g_new_meta += 1
+            if extra_after > extra_before:
+                g_new_meta += (extra_after - extra_before)
+            if vid_new:
+                g_new_meta += 1
+
+            payload = {
+                "title": cur_g["title"] or g_row["title"],
+                "boxart": bool(cur_g["boxart_path"]),
+                "logo": bool(cur_g["logo_path"]),
+                "screenshots": shot_count,
+                "video_mode": video_mode,
+                "video": has_vid_after,
+                "release_year": bool(cur_g["release_year"]),
+                "developer": bool(cur_g["developer"]),
+                "publisher": bool(cur_g["publisher"]),
+                "genre": bool(cur_g["genre"]),
+                "players": bool(cur_g["players"]),
+                "description": bool(cur_g["description"]),
+            }
+            msg = "LOGJSON:" + json.dumps(payload, ensure_ascii=False)
+
             miss_keys = [k for k, col in _check_fields if not cur_g[col]]
             item = {
                 "platform": plat_row["name"],
@@ -979,7 +1019,7 @@ class ScraperManager:
                 "rom_file": cur_g["rom_file"],
                 "missing": miss_keys,
             } if miss_keys else {}
-            return ok, msg, item, miss_keys, vid_new, vid_miss
+            return ok, msg, item, miss_keys, vid_new, vid_miss, g_new_meta
 
         if total <= 1:
             for idx, g in enumerate(games, start=1):
@@ -988,7 +1028,8 @@ class ScraperManager:
                 plat = plat_cache.get(g["platform_id"])
                 if plat is None:
                     continue
-                ok, msg, item, miss_keys, vid_new, vid_miss = _process_one(g, plat)
+                ok, msg, item, miss_keys, vid_new, vid_miss, g_new_meta = _process_one(g, plat)
+                new_meta_count += g_new_meta
                 if ok:
                     ok_count += 1
                 else:
@@ -1022,9 +1063,10 @@ class ScraperManager:
                         break
                     done_idx += 1
                     try:
-                        ok, msg, item, miss_keys, vid_new, vid_miss = fut.result()
+                        ok, msg, item, miss_keys, vid_new, vid_miss, g_new_meta = fut.result()
                     except Exception as exc:
-                        ok, msg, item, miss_keys, vid_new, vid_miss = False, f"Errore: {exc}", {}, [], False, False
+                        ok, msg, item, miss_keys, vid_new, vid_miss, g_new_meta = False, f"Errore: {exc}", {}, [], False, False, 0
+                    new_meta_count += g_new_meta
                     if ok:
                         ok_count += 1
                     else:
@@ -1044,6 +1086,7 @@ class ScraperManager:
             "total": total,
             "updated": ok_count,
             "missed": fail_count,
+            "new_metadata": new_meta_count,
             "video_mode": video_mode,
             "video_found": video_found,
             "video_missing": video_missing,
