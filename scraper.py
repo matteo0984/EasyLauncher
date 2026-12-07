@@ -773,13 +773,14 @@ class ScraperManager:
 
         video_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
         cur_vid_url = (game["video_url"] if "video_url" in game.keys() else "") or ""
-        if video_mode != "off" and merged.video_url:
-            if not cur_vid_url or overwrite_manual:
+        vid_src_url = merged.video_url or cur_vid_url
+        if video_mode != "off" and vid_src_url:
+            if merged.video_url and (not cur_vid_url or overwrite_manual):
                 updates["video_url"] = merged.video_url
             if video_mode == "download" and (not game["video_path"] or overwrite_manual):
                 try:
                     v_target = self.db.media_file(platform, "videos", game["rom_file"])
-                    v_stored = self._download_video(merged.video_url, v_target)
+                    v_stored = self._download_video(vid_src_url, v_target)
                     if v_stored:
                         updates["video_path"] = v_stored
                 except Exception:
@@ -878,6 +879,15 @@ class ScraperManager:
         """Scraping in batch per una piattaforma (o tutte se platform_id is None)."""
         plat_cache = {p["id"]: p for p in self.db.list_platforms()}
         games = self.db.list_games(platform_id=platform_id)
+        video_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
+
+        def _has_video_for_mode(g_row: sqlite3.Row) -> bool:
+            if video_mode == "stream":
+                return bool((g_row["video_url"] if "video_url" in g_row.keys() else "") or "")
+            if video_mode == "download":
+                return bool((g_row["video_path"] if "video_path" in g_row.keys() else "") or "")
+            return True
+
         if only_missing:
             def _needs_extra(g_row: sqlite3.Row) -> bool:
                 pl = plat_cache.get(g_row["platform_id"])
@@ -909,12 +919,15 @@ class ScraperManager:
                     or not g["boxart_path"]
                     or not g["screenshot_path"]
                     or _needs_extra(g)
+                    or not _has_video_for_mode(g)
                 )
             ]
 
         total = len(games)
         ok_count = 0
         fail_count = 0
+        video_found = 0
+        video_missing = 0
         _check_fields = (
             ("boxart", "boxart_path"),
             ("logo", "logo_path"),
@@ -950,11 +963,15 @@ class ScraperManager:
             if not g["boxart_path"] and g["rom_path"]:
                 self._resolve_nointro_by_crc(pl["name"], self.db.resolve(g["rom_path"]))
 
-        def _process_one(g_row: sqlite3.Row, plat_row: sqlite3.Row) -> tuple[bool, str, dict, list[str]]:
+        def _process_one(g_row: sqlite3.Row, plat_row: sqlite3.Row) -> tuple[bool, str, dict, list[str], bool, bool]:
             if should_stop and should_stop():
-                return False, "", {}, []
+                return False, "", {}, [], False, False
+            had_vid_before = _has_video_for_mode(g_row)
             ok, msg = self.scrape_game(g_row, plat_row, overwrite_manual=not only_missing)
             cur_g = self.db.get_game(g_row["id"]) or g_row
+            has_vid_after = _has_video_for_mode(cur_g)
+            vid_new = (not had_vid_before) and has_vid_after
+            vid_miss = (video_mode != "off") and (not has_vid_after)
             miss_keys = [k for k, col in _check_fields if not cur_g[col]]
             item = {
                 "platform": plat_row["name"],
@@ -962,7 +979,7 @@ class ScraperManager:
                 "rom_file": cur_g["rom_file"],
                 "missing": miss_keys,
             } if miss_keys else {}
-            return ok, msg, item, miss_keys
+            return ok, msg, item, miss_keys, vid_new, vid_miss
 
         if total <= 1:
             for idx, g in enumerate(games, start=1):
@@ -971,11 +988,15 @@ class ScraperManager:
                 plat = plat_cache.get(g["platform_id"])
                 if plat is None:
                     continue
-                ok, msg, item, miss_keys = _process_one(g, plat)
+                ok, msg, item, miss_keys, vid_new, vid_miss = _process_one(g, plat)
                 if ok:
                     ok_count += 1
                 else:
                     fail_count += 1
+                if vid_new:
+                    video_found += 1
+                if vid_miss:
+                    video_missing += 1
                 if miss_keys:
                     for mk in miss_keys:
                         missing_counts[mk] += 1
@@ -1001,13 +1022,17 @@ class ScraperManager:
                         break
                     done_idx += 1
                     try:
-                        ok, msg, item, miss_keys = fut.result()
+                        ok, msg, item, miss_keys, vid_new, vid_miss = fut.result()
                     except Exception as exc:
-                        ok, msg, item, miss_keys = False, f"Errore: {exc}", {}, []
+                        ok, msg, item, miss_keys, vid_new, vid_miss = False, f"Errore: {exc}", {}, [], False, False
                     if ok:
                         ok_count += 1
                     else:
                         fail_count += 1
+                    if vid_new:
+                        video_found += 1
+                    if vid_miss:
+                        video_missing += 1
                     if miss_keys:
                         for mk in miss_keys:
                             missing_counts[mk] += 1
@@ -1019,6 +1044,9 @@ class ScraperManager:
             "total": total,
             "updated": ok_count,
             "missed": fail_count,
+            "video_mode": video_mode,
+            "video_found": video_found,
+            "video_missing": video_missing,
             "missing_counts": missing_counts,
             "missing_items": missing_items,
         }
