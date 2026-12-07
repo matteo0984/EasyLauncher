@@ -941,6 +941,10 @@ class ScraperManager:
             ("players", "players"),
         )
         missing_counts: dict[str, int] = {k: 0 for k, _ in _check_fields}
+        if video_mode == "stream":
+            missing_counts["video_link"] = 0
+        elif video_mode == "download":
+            missing_counts["video_downloaded"] = 0
         missing_items: list[dict[str, object]] = []
 
         # Pre-riscalda indice Libretro, DB locale LaunchBox XML e cache CRC32 una sola volta prima dei worker paralleli
@@ -1013,6 +1017,11 @@ class ScraperManager:
             msg = "LOGJSON:" + json.dumps(payload, ensure_ascii=False)
 
             miss_keys = [k for k, col in _check_fields if not cur_g[col]]
+            if vid_miss:
+                if video_mode == "stream":
+                    miss_keys.insert(3 if len(miss_keys) >= 3 else len(miss_keys), "video_link")
+                elif video_mode == "download":
+                    miss_keys.insert(3 if len(miss_keys) >= 3 else len(miss_keys), "video_downloaded")
             item = {
                 "platform": plat_row["name"],
                 "title": cur_g["title"],
