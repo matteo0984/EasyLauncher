@@ -361,33 +361,6 @@ class MetadataSettingsWidget(QWidget):
         lay.addLayout(lang_row)
         lay.addWidget(lang_hint)
 
-        # Modalita' Anteprima Video (Disattivati / Streaming 0 MB / Download Locale)
-        vid_row = QHBoxLayout()
-        vid_row.setSpacing(10)
-        vid_lbl = QLabel(t("meta_video_lbl"))
-        self.video_mode_cb = QComboBox()
-        for v_lbl, v_code in (
-            (t("meta_video_stream"), "stream"),
-            (t("meta_video_download"), "download"),
-            (t("meta_video_off"), "off"),
-        ):
-            self.video_mode_cb.addItem(v_lbl, v_code)
-        cur_vm = str(config.get("video_mode", "stream") or "stream").lower()
-        v_idx = self.video_mode_cb.findData(cur_vm)
-        self.video_mode_cb.setCurrentIndex(v_idx if v_idx >= 0 else 0)
-        vid_row.addWidget(vid_lbl)
-        vid_row.addWidget(self.video_mode_cb)
-        vid_row.addStretch(1)
-        lay.addLayout(vid_row)
-        lay.addWidget(make_hint(t("meta_video_hint")))
-        self.video_account_warn = make_hint(t("meta_video_account_warn"))
-        self.video_account_warn.setStyleSheet("color: #f58a1f; font-size: 11px;")
-        self.video_account_warn.setVisible(cur_vm != "off")
-        self.video_mode_cb.currentIndexChanged.connect(
-            lambda _i: self.video_account_warn.setVisible((self.video_mode_cb.currentData() or "stream") != "off")
-        )
-        lay.addWidget(self.video_account_warn)
-
         # --- 2. Account / Chiavi API (opzionali, collassabile) ---
         api_hdr_row = QHBoxLayout()
         api_hdr_row.setSpacing(10)
@@ -540,6 +513,34 @@ class MetadataSettingsWidget(QWidget):
         adv_lay = QVBoxLayout(self.adv_section)
         adv_lay.setContentsMargins(0, 4, 0, 4)
         adv_lay.setSpacing(8)
+
+        # Modalita' Anteprima Video (spostata in Impostazioni avanzate)
+        vid_row = QHBoxLayout()
+        vid_row.setSpacing(10)
+        vid_lbl = QLabel(t("meta_video_lbl"))
+        self.video_mode_cb = QComboBox()
+        for v_lbl, v_code in (
+            (t("meta_video_stream"), "stream"),
+            (t("meta_video_download"), "download"),
+            (t("meta_video_off"), "off"),
+        ):
+            self.video_mode_cb.addItem(v_lbl, v_code)
+        cur_vm = str(config.get("video_mode", "stream") or "stream").lower()
+        v_idx = self.video_mode_cb.findData(cur_vm)
+        self.video_mode_cb.setCurrentIndex(v_idx if v_idx >= 0 else 0)
+        vid_row.addWidget(vid_lbl)
+        vid_row.addWidget(self.video_mode_cb)
+        vid_row.addStretch(1)
+        adv_lay.addLayout(vid_row)
+        adv_lay.addWidget(make_hint(t("meta_video_hint")))
+        self.video_account_warn = make_hint(t("meta_video_account_warn"))
+        self.video_account_warn.setStyleSheet("color: #f58a1f; font-size: 11px;")
+        self.video_account_warn.setVisible(cur_vm != "off")
+        self.video_mode_cb.currentIndexChanged.connect(
+            lambda _i: self.video_account_warn.setVisible((self.video_mode_cb.currentData() or "stream") != "off")
+        )
+        adv_lay.addWidget(self.video_account_warn)
+
         adv_lay.addWidget(make_section_title(t("meta_sources_title")))
 
         self._global_draft: dict = json.loads(json.dumps(saved_fields)) if saved_fields else {}
@@ -853,22 +854,39 @@ class ScrapeBatchDialog(QDialog):
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setMouseTracking(True)
-        self.setMinimumSize(620, 480)
-        self.resize(980, 800)
+        self.setMinimumSize(720, 520)
+        scr = self.screen()
+        if scr is not None:
+            ag = scr.availableGeometry()
+            self.resize(min(1260, max(760, ag.width() - 80)), min(820, max(540, ag.height() - 80)))
+        else:
+            self.resize(1260, 820)
         self._drag_pos = None
 
         outer_lay = QVBoxLayout(self)
-        outer_lay.setContentsMargins(0, 0, 0, 0)
-        card = QFrame(self)
-        card.setObjectName("FramelessCard")
-        card.setStyleSheet(
+        outer_lay.setContentsMargins(5, 5, 5, 5)
+        self._card = QFrame(self)
+        self._card.setObjectName("FramelessCard")
+        self._card.setMouseTracking(True)
+        self._card.installEventFilter(self)
+        self._card.setStyleSheet(
             "QFrame#FramelessCard { background-color: #16181e; border: 1px solid #353b4a; border-radius: 9px; }"
         )
-        outer_lay.addWidget(card)
+        outer_lay.addWidget(self._card)
 
-        root_lay = QVBoxLayout(card)
+        root_lay = QVBoxLayout(self._card)
         root_lay.setContentsMargins(12, 12, 12, 12)
         self.tabs = QTabWidget()
+        self._max_btn = QPushButton("□")
+        self._max_btn.setFixedSize(26, 22)
+        self._max_btn.setCursor(Qt.PointingHandCursor)
+        self._max_btn.setToolTip("Ingrandisci / Ripristina")
+        self._max_btn.setStyleSheet(
+            "QPushButton { background: transparent; border: 1px solid #353b4a; border-radius: 4px; color: #c7cdd9; font-size: 12px; padding: 0; }"
+            "QPushButton:hover { background: #262b38; color: #ffffff; }"
+        )
+        self._max_btn.clicked.connect(self._toggle_maximize)
+        self.tabs.setCornerWidget(self._max_btn, Qt.TopRightCorner)
         root_lay.addWidget(self.tabs, 1)
 
         # --- Tab 1: Scarica Metadati ---
@@ -951,6 +969,7 @@ class ScrapeBatchDialog(QDialog):
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+        self.log.setStyleSheet("font-size: 12px;")
         self._log_html_lines: list[str] = []
         lay.addWidget(self.log, 1)
 
@@ -1086,8 +1105,45 @@ class ScrapeBatchDialog(QDialog):
         worker.progress.connect(self._on_progress)
         worker.completed.connect(self._on_completed)
 
+    def _toggle_maximize(self) -> None:
+        if self.isMaximized():
+            self.showNormal()
+            self._max_btn.setText("□")
+        else:
+            self.showMaximized()
+            self._max_btn.setText("❐")
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is getattr(self, "_card", None):
+            et = event.type()
+            if et == event.Type.MouseMove:
+                gpos = event.globalPosition().toPoint()
+                lpos = self.mapFromGlobal(gpos)
+                edges = self._hit_edges(lpos)
+                self._apply_edge_cursor(edges)
+            elif et == event.Type.MouseButtonPress and event.button() == Qt.LeftButton:
+                gpos = event.globalPosition().toPoint()
+                lpos = self.mapFromGlobal(gpos)
+                edges = self._hit_edges(lpos)
+                wh = self.windowHandle()
+                if edges and wh and wh.startSystemResize(edges):
+                    return True
+        return super().eventFilter(obj, event)
+
+    def _apply_edge_cursor(self, edges: Qt.Edges) -> None:
+        if edges in (Qt.LeftEdge | Qt.TopEdge, Qt.RightEdge | Qt.BottomEdge):
+            self.setCursor(Qt.SizeFDiagCursor)
+        elif edges in (Qt.RightEdge | Qt.TopEdge, Qt.LeftEdge | Qt.BottomEdge):
+            self.setCursor(Qt.SizeBDiagCursor)
+        elif edges & (Qt.LeftEdge | Qt.RightEdge):
+            self.setCursor(Qt.SizeHorCursor)
+        elif edges & (Qt.TopEdge | Qt.BottomEdge):
+            self.setCursor(Qt.SizeVerCursor)
+        else:
+            self.unsetCursor()
+
     def _hit_edges(self, pos) -> Qt.Edges:
-        m = 8
+        m = 10
         edges = Qt.Edges()
         if pos.x() <= m:
             edges |= Qt.LeftEdge
@@ -1121,16 +1177,7 @@ class ScrapeBatchDialog(QDialog):
             event.accept()
             return
         edges = self._hit_edges(event.position().toPoint())
-        if edges in (Qt.LeftEdge | Qt.TopEdge, Qt.RightEdge | Qt.BottomEdge):
-            self.setCursor(Qt.SizeFDiagCursor)
-        elif edges in (Qt.RightEdge | Qt.TopEdge, Qt.LeftEdge | Qt.BottomEdge):
-            self.setCursor(Qt.SizeBDiagCursor)
-        elif edges & (Qt.LeftEdge | Qt.RightEdge):
-            self.setCursor(Qt.SizeHorCursor)
-        elif edges & (Qt.TopEdge | Qt.BottomEdge):
-            self.setCursor(Qt.SizeVerCursor)
-        else:
-            self.unsetCursor()
+        self._apply_edge_cursor(edges)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
