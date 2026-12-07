@@ -528,7 +528,7 @@ class ScraperManager:
             if not vid_cfg.get("enabled", True):
                 return "off"
             m = str(vid_cfg.get("mode") or "").lower()
-            if m in ("stream", "download"):
+            if m in ("stream", "download", "both"):
                 return m
         pvm = self.db.get_platform_video_mode(platform["id"]) if hasattr(self.db, "get_platform_video_mode") else "stream"
         if pvm == "local":
@@ -578,9 +578,10 @@ class ScraperManager:
 
             _attr_map = {"boxart": "boxart_url", "screenshot": "screenshot_url", "logo": "logo_url", "video": "video_url"}
             video_mode = self._resolve_video_mode(platform, field_prefs)
-            need_video = video_mode in ("stream", "download") and (
+            need_video = video_mode in ("stream", "download", "both") and (
                 overwrite_manual
-                or (not (game["video_url"] if "video_url" in game.keys() else "") and not game["video_path"])
+                or not (game["video_url"] if "video_url" in game.keys() else "")
+                or (video_mode in ("download", "both") and not game["video_path"])
             )
 
             def _source_still_needed(sname: str) -> bool:
@@ -796,7 +797,7 @@ class ScraperManager:
         if video_mode != "off" and vid_src_url:
             if merged.video_url and (not cur_vid_url or overwrite_manual):
                 updates["video_url"] = merged.video_url
-            if video_mode == "download" and (not game["video_path"] or overwrite_manual):
+            if video_mode in ("download", "both") and (not game["video_path"] or overwrite_manual):
                 try:
                     v_target = self.db.media_file(platform, "videos", game["rom_file"])
                     v_stored = self._download_video(vid_src_url, v_target)
@@ -909,10 +910,14 @@ class ScraperManager:
 
         def _has_video_for_mode(g_row: sqlite3.Row) -> bool:
             vm = _game_video_mode(g_row)
+            has_u = bool((g_row["video_url"] if "video_url" in g_row.keys() else "") or "")
+            has_p = bool((g_row["video_path"] if "video_path" in g_row.keys() else "") or "")
             if vm == "stream":
-                return bool((g_row["video_url"] if "video_url" in g_row.keys() else "") or "")
+                return has_u
             if vm == "download":
-                return bool((g_row["video_path"] if "video_path" in g_row.keys() else "") or "")
+                return has_p
+            if vm == "both":
+                return has_u and has_p
             return True
 
         if only_missing:
@@ -968,10 +973,8 @@ class ScraperManager:
             ("players", "players"),
         )
         missing_counts: dict[str, int] = {k: 0 for k, _ in _check_fields}
-        if video_mode == "stream":
-            missing_counts["video_link"] = 0
-        elif video_mode == "download":
-            missing_counts["video_downloaded"] = 0
+        missing_counts["video_link"] = 0
+        missing_counts["video_downloaded"] = 0
         missing_items: list[dict[str, object]] = []
 
         # Pre-riscalda indice Libretro, DB locale LaunchBox XML e cache CRC32 una sola volta prima dei worker paralleli
@@ -1028,6 +1031,8 @@ class ScraperManager:
             if vid_new:
                 g_new_meta += 1
 
+            has_vid_link = bool((cur_g["video_url"] if "video_url" in cur_g.keys() else "") or "")
+            has_vid_file = bool((cur_g["video_path"] if "video_path" in cur_g.keys() else "") or "")
             payload = {
                 "title": cur_g["title"] or g_row["title"],
                 "boxart": bool(cur_g["boxart_path"]),
@@ -1035,6 +1040,8 @@ class ScraperManager:
                 "screenshots": shot_count,
                 "video_mode": g_vm,
                 "video": has_vid_after,
+                "video_link": has_vid_link,
+                "video_downloaded": has_vid_file,
                 "release_year": bool(cur_g["release_year"]),
                 "developer": bool(cur_g["developer"]),
                 "publisher": bool(cur_g["publisher"]),
@@ -1045,11 +1052,12 @@ class ScraperManager:
             msg = "LOGJSON:" + json.dumps(payload, ensure_ascii=False)
 
             miss_keys = [k for k, col in _check_fields if not cur_g[col]]
-            if vid_miss:
-                if g_vm == "stream":
-                    miss_keys.insert(3 if len(miss_keys) >= 3 else len(miss_keys), "video_link")
-                elif g_vm == "download":
-                    miss_keys.insert(3 if len(miss_keys) >= 3 else len(miss_keys), "video_downloaded")
+            if g_vm != "off":
+                ins_at = 3 if len(miss_keys) >= 3 else len(miss_keys)
+                if g_vm in ("download", "both") and not has_vid_file:
+                    miss_keys.insert(ins_at, "video_downloaded")
+                if g_vm in ("stream", "both") and not has_vid_link:
+                    miss_keys.insert(ins_at, "video_link")
             item = {
                 "platform": plat_row["name"],
                 "title": cur_g["title"],
