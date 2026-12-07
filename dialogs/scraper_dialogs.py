@@ -951,6 +951,7 @@ class ScrapeBatchDialog(QDialog):
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+        self._log_html_lines: list[str] = []
         lay.addWidget(self.log, 1)
 
         btns = QHBoxLayout()
@@ -996,8 +997,47 @@ class ScrapeBatchDialog(QDialog):
         root_lay.addLayout(bottom_bar)
 
     def get_log_lines(self) -> list[str]:
-        txt = self.log.toPlainText()
-        return txt.splitlines() if txt else []
+        return list(self._log_html_lines)
+
+    @staticmethod
+    def format_log_html(idx: int, total: int, msg: str) -> str:
+        prefix_num = f'<span style="color:#9aa4b8;">[{idx}/{total}]</span>'
+        if msg.startswith("LOGJSON:"):
+            try:
+                data = json.loads(msg[8:])
+            except Exception:
+                data = None
+            if isinstance(data, dict):
+                title = html.escape(str(data.get("title") or ""))
+                shots = int(data.get("screenshots", 0) or 0)
+                v_mode = str(data.get("video_mode") or "off")
+                items: list[tuple[str, bool]] = [
+                    (t("mf_boxart"), bool(data.get("boxart"))),
+                    (t("mf_logo"), bool(data.get("logo"))),
+                    (f"{t('mf_screenshot')} ({shots})", shots > 0),
+                ]
+                if v_mode == "download":
+                    items.append((t("log_video_downloaded"), bool(data.get("video"))))
+                elif v_mode == "stream":
+                    items.append((t("log_video_link"), bool(data.get("video"))))
+                items.extend([
+                    (t("mf_release_year"), bool(data.get("release_year"))),
+                    (t("mf_developer"), bool(data.get("developer"))),
+                    (t("mf_publisher"), bool(data.get("publisher"))),
+                    (t("mf_genre"), bool(data.get("genre"))),
+                    (t("mf_players"), bool(data.get("players"))),
+                    (t("mf_description"), bool(data.get("description"))),
+                ])
+                parts = [
+                    f'<span style="color:{"#4ade80" if ok else "#ffffff"};">{html.escape(lbl)}</span>'
+                    for lbl, ok in items
+                ]
+                sep = '<span style="color:#6b7280;">, </span>'
+                return (
+                    f'{prefix_num} <span style="color:#f3f4f6;font-weight:600;">{title}</span>'
+                    f'<span style="color:#9aa4b8;">:</span> {sep.join(parts)}'
+                )
+        return f'{prefix_num} {html.escape(msg)}'
 
     @staticmethod
     def _format_eta(elapsed_s: float, done: int, total: int) -> str:
@@ -1033,12 +1073,16 @@ class ScrapeBatchDialog(QDialog):
             eta = self._format_eta(time.monotonic() - self._start_ts, idx, total)
             self.eta_lbl.setText(f"{idx} / {total}  •  {t('scrape_eta', eta=eta)}" if eta else f"{idx} / {total}")
         if logs:
-            self.log.setPlainText("\n".join(logs))
+            self.log.clear()
+            self._log_html_lines = list(logs)
+            self.log.appendHtml("<br>".join(logs))
             sb = self.log.verticalScrollBar()
             if sb is not None:
                 sb.setValue(sb.maximum())
         elif last_msg:
-            self.log.appendPlainText(f"[{idx}/{total}] {last_msg}")
+            line_html = self.format_log_html(idx, total, last_msg)
+            self._log_html_lines.append(line_html)
+            self.log.appendHtml(line_html)
         worker.progress.connect(self._on_progress)
         worker.completed.connect(self._on_completed)
 
@@ -1115,9 +1159,11 @@ class ScrapeBatchDialog(QDialog):
             cleared = self.db.clear_platform_metadata(pid)
             self.updated_any = True
             self.log.clear()
+            self._log_html_lines.clear()
             self.log.appendPlainText(f"Cancellati i metadati di {cleared} giochi. Avvio scansione…")
         else:
             self.log.clear()
+            self._log_html_lines.clear()
 
         # Salva automaticamente eventuali modifiche fatte nella tab Impostazione Metadati prima di avviare
         self.settings_w.save_to_config()
@@ -1163,7 +1209,9 @@ class ScrapeBatchDialog(QDialog):
         self.pbar.setValue(idx)
         eta = self._format_eta(time.monotonic() - self._start_ts, idx, total) if self._start_ts else ""
         self.eta_lbl.setText(f"{idx} / {total}  •  {t('scrape_eta', eta=eta)}" if eta else f"{idx} / {total}")
-        self.log.appendPlainText(f"[{idx}/{total}] {msg}")
+        line_html = self.format_log_html(idx, total, msg)
+        self._log_html_lines.append(line_html)
+        self.log.appendHtml(line_html)
 
     def _on_completed(self, stats: dict) -> None:
         self.start_btn.setEnabled(True)
@@ -1171,39 +1219,52 @@ class ScrapeBatchDialog(QDialog):
         self.bg_btn.setEnabled(False)
         self.close_btn.setEnabled(True)
         self.eta_lbl.setText("")
-        if stats.get("updated", 0) > 0:
+        if stats.get("updated", 0) > 0 or stats.get("new_metadata", 0) > 0:
             self.updated_any = True
-        self.log.appendPlainText(
-            f"\nCompletato — Analizzati: {stats.get('total', 0)}, "
-            f"Aggiornati: {stats.get('updated', 0)}, Non trovati: {stats.get('missed', 0)}"
-        )
+        new_cnt = int(stats.get("new_metadata", 0) or 0)
+        summary_line = f'<br><span style="color:#4ade80;font-weight:600;">{html.escape(t("scrape_new_metadata_found", count=new_cnt))}</span>'
+        self._log_html_lines.append(summary_line)
+        self.log.appendHtml(summary_line)
+
         v_mode = stats.get("video_mode", "off")
-        if v_mode == "stream":
-            self.log.appendPlainText(
-                f"Video (streaming): {stats.get('video_found', 0)} link trovati, "
-                f"{stats.get('video_missing', 0)} non trovati"
-            )
-        elif v_mode == "download":
-            self.log.appendPlainText(
-                f"Video (download MP4): {stats.get('video_found', 0)} video scaricati, "
-                f"{stats.get('video_missing', 0)} non trovati"
-            )
+        v_missing = int(stats.get("video_missing", 0) or 0)
         m_counts = stats.get("missing_counts") or {}
         m_items = stats.get("missing_items") or []
-        if m_items:
-            self._missing_report = {"counts": m_counts, "items": m_items}
-            self.export_btn.setVisible(True)
-            self.export_btn.setEnabled(True)
-            self.log.appendPlainText(f"\n{t('scrape_summary_header')}")
-            for fk in ("boxart", "logo", "screenshot", "description", "developer", "publisher", "release_year", "genre", "players"):
+        has_missing = bool(m_items) or (v_mode != "off" and v_missing > 0)
+        if has_missing:
+            self._missing_report = {"counts": m_counts, "items": m_items} if m_items else None
+            self.export_btn.setVisible(bool(m_items))
+            self.export_btn.setEnabled(bool(m_items))
+            hdr_html = f'<br><span style="color:#e5e7eb;font-weight:600;">{html.escape(t("scrape_summary_header"))}</span>'
+            self._log_html_lines.append(hdr_html)
+            self.log.appendHtml(hdr_html)
+            for fk in ("boxart", "logo", "screenshot"):
                 cnt = int(m_counts.get(fk, 0) or 0)
                 if cnt > 0:
-                    self.log.appendPlainText(f"  • {t(f'mf_{fk}')}: {cnt}")
+                    ln = f'<span style="color:#d1d5db;">  • {html.escape(t(f"mf_{fk}"))}: {cnt}</span>'
+                    self._log_html_lines.append(ln)
+                    self.log.appendHtml(ln)
+            if v_mode == "stream" and v_missing > 0:
+                ln = f'<span style="color:#d1d5db;">  • {html.escape(t("log_video_link"))}: {v_missing}</span>'
+                self._log_html_lines.append(ln)
+                self.log.appendHtml(ln)
+            elif v_mode == "download" and v_missing > 0:
+                ln = f'<span style="color:#d1d5db;">  • {html.escape(t("log_video_downloaded"))}: {v_missing}</span>'
+                self._log_html_lines.append(ln)
+                self.log.appendHtml(ln)
+            for fk in ("description", "developer", "publisher", "release_year", "genre", "players"):
+                cnt = int(m_counts.get(fk, 0) or 0)
+                if cnt > 0:
+                    ln = f'<span style="color:#d1d5db;">  • {html.escape(t(f"mf_{fk}"))}: {cnt}</span>'
+                    self._log_html_lines.append(ln)
+                    self.log.appendHtml(ln)
         else:
             self._missing_report = None
             self.export_btn.setVisible(False)
             self.export_btn.setEnabled(False)
-            self.log.appendPlainText(f"\n{t('scrape_summary_all_ok')}")
+            ok_html = f'<br><span style="color:#4ade80;">{html.escape(t("scrape_summary_all_ok"))}</span>'
+            self._log_html_lines.append(ok_html)
+            self.log.appendHtml(ok_html)
 
     def _export_missing_report(self) -> None:
         if not self._missing_report:
@@ -1248,6 +1309,7 @@ class ScrapeBatchDialog(QDialog):
     def done(self, r: int) -> None:
         if not self.continued_in_background:
             self._missing_report = None
+            self._log_html_lines.clear()
             self.log.clear()
         super().done(r)
 
