@@ -753,6 +753,11 @@ class PlatformDialog(QDialog):
                     if self.preset_cb is not None and self.preset_cb.currentData():
                         prof_name = self.preset_cb.currentData()[0]
                     prof = get_platform_default_fields(prof_name)
+                    prof["video"] = {
+                        "enabled": vid_mode != "off",
+                        "sources": ["screenscraper", "adb", "steam"],
+                        "mode": "download" if vid_mode == "local" else "stream",
+                    }
                     cfg = Config(self.db.root)
                     cfg.data.setdefault("metadata_fields_by_platform", {})[str(pid)] = prof
                     cfg.data["metadata_scope"] = "per_platform"

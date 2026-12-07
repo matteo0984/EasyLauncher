@@ -613,6 +613,16 @@ class MetadataSettingsWidget(QWidget):
         self.video_mode_cb.setToolTip(t("meta_video_hint"))
         cur_vm = str(config.get("video_mode", "stream") or "stream").lower()
 
+        def _default_video_for_plat_key(pkey: str) -> tuple[bool, str]:
+            if self._db is not None and pkey.isdigit():
+                pvm = self._db.get_platform_video_mode(int(pkey))
+                if pvm == "local":
+                    return True, "download"
+                if pvm == "off":
+                    return False, "stream"
+                return True, "stream"
+            return (cur_vm != "off"), (cur_vm if cur_vm in ("stream", "download") else "stream")
+
         active_fields = (
             self._per_plat_draft.get(self._active_plat_key, self._global_draft)
             if self._active_plat_key
@@ -620,7 +630,11 @@ class MetadataSettingsWidget(QWidget):
         )
         for row_idx, (fkey, flabel, default_srcs) in enumerate(_METADATA_FIELDS):
             f_cfg = active_fields.get(fkey, {})
-            enabled = f_cfg.get("enabled", False if (fkey == "video" and cur_vm == "off") else True)
+            if fkey == "video" and not f_cfg:
+                enabled, default_vm_val = _default_video_for_plat_key(self._active_plat_key)
+            else:
+                enabled = f_cfg.get("enabled", False if (fkey == "video" and cur_vm == "off") else True)
+                _, default_vm_val = _default_video_for_plat_key(self._active_plat_key)
             active_srcs = f_cfg.get("sources", default_srcs)
 
             lbl = QLabel(flabel)
@@ -643,7 +657,7 @@ class MetadataSettingsWidget(QWidget):
                 shot_lay.addWidget(self.extra_shots_cb, 0)
                 matrix_lay.addWidget(shot_wrap, row_idx, 2)
             elif fkey == "video":
-                vm_val = str(f_cfg.get("mode") or (cur_vm if cur_vm in ("stream", "download") else "stream")).lower()
+                vm_val = str(f_cfg.get("mode") or default_vm_val).lower()
                 vm_idx = self.video_mode_cb.findData(vm_val)
                 self.video_mode_cb.setCurrentIndex(vm_idx if vm_idx >= 0 else 0)
                 src_combo.setEnabled(bool(enabled))
@@ -691,28 +705,35 @@ class MetadataSettingsWidget(QWidget):
             else:
                 self._global_draft = snap
 
-        def _apply_matrix_from(src_dict: dict) -> None:
+        def _apply_matrix_from(src_dict: dict, pkey: str = "") -> None:
             for fkey, _flabel, default_srcs in _METADATA_FIELDS:
                 chk, combo = self._field_controls[fkey]
                 f_cfg = src_dict.get(fkey, {})
-                chk.setChecked(bool(f_cfg.get("enabled", True)))
+                if fkey == "video" and not f_cfg:
+                    def_en, def_mode = _default_video_for_plat_key(pkey)
+                    chk.setChecked(def_en)
+                    vm_idx = self.video_mode_cb.findData(def_mode)
+                    if vm_idx >= 0:
+                        self.video_mode_cb.setCurrentIndex(vm_idx)
+                else:
+                    chk.setChecked(bool(f_cfg.get("enabled", True)))
+                    if fkey == "video" and f_cfg.get("mode") in ("stream", "download"):
+                        vm_idx = self.video_mode_cb.findData(f_cfg.get("mode"))
+                        if vm_idx >= 0:
+                            self.video_mode_cb.setCurrentIndex(vm_idx)
                 combo.set_sources(f_cfg.get("sources", default_srcs))
                 if fkey == "screenshot":
                     ex_val = max(0, min(3, int(f_cfg.get("extra_count", 0) or 0)))
                     ex_idx = self.extra_shots_cb.findData(ex_val)
                     self.extra_shots_cb.setCurrentIndex(ex_idx if ex_idx >= 0 else 0)
-                elif fkey == "video" and f_cfg.get("mode") in ("stream", "download"):
-                    vm_idx = self.video_mode_cb.findData(f_cfg.get("mode"))
-                    if vm_idx >= 0:
-                        self.video_mode_cb.setCurrentIndex(vm_idx)
 
         def _on_scope_changed() -> None:
             _snapshot_matrix()
             self._active_plat_key = str(self.plat_scope_cb.currentData() or "")
             if self._active_plat_key:
-                _apply_matrix_from(self._per_plat_draft.get(self._active_plat_key, self._global_draft))
+                _apply_matrix_from(self._per_plat_draft.get(self._active_plat_key, self._global_draft), self._active_plat_key)
             else:
-                _apply_matrix_from(self._global_draft)
+                _apply_matrix_from(self._global_draft, "")
 
         self.plat_scope_cb.currentIndexChanged.connect(lambda _idx: _on_scope_changed())
 
@@ -1061,6 +1082,15 @@ class ScrapeBatchDialog(QDialog):
         )
         self.tabs.addTab(self.settings_w, t("meta_tab_settings"))
         self.tabs.setCurrentIndex(initial_tab)
+
+        def _sync_settings_plat() -> None:
+            pid_sel = self.plat_cb.currentData()
+            target_key = str(pid_sel) if pid_sel is not None else ""
+            s_idx = self.settings_w.plat_scope_cb.findData(target_key)
+            if s_idx >= 0 and self.settings_w.plat_scope_cb.currentIndex() != s_idx:
+                self.settings_w.plat_scope_cb.setCurrentIndex(s_idx)
+
+        self.plat_cb.currentIndexChanged.connect(lambda _i: _sync_settings_plat())
 
         bottom_bar = QHBoxLayout()
         bottom_bar.addStretch(1)
