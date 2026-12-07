@@ -277,7 +277,7 @@ class GameEditDialog(QDialog):
         self.worker: Optional[SingleScrapeWorker] = None
         self.metadata_cleared = False
         self.setWindowTitle("Modifica / Scarica Metadati")
-        self.resize(700, 620)
+        self.resize(760, 740)
 
         lay = QVBoxLayout(self)
 
@@ -555,6 +555,21 @@ class GameEditDialog(QDialog):
         prev_grp = QGroupBox(t("vid_preview_btn"))
         prev_vlay = QVBoxLayout(prev_grp)
         prev_vlay.setSpacing(6)
+        prev_ctrl = QHBoxLayout()
+        prev_ctrl.setSpacing(8)
+        self.vid_prev_lbl = QLabel("")
+        self.vid_prev_lbl.setObjectName("MutedHint")
+        self.vid_mute_btn = QPushButton("🔇")
+        self.vid_mute_btn.setFixedSize(34, 28)
+        self.vid_mute_btn.clicked.connect(self._toggle_preview_mute)
+        self.vid_stop_btn = QPushButton("■ " + t("vid_stop_btn"))
+        self.vid_stop_btn.setMinimumHeight(28)
+        self.vid_stop_btn.clicked.connect(self._stop_video_preview)
+        prev_ctrl.addWidget(self.vid_prev_lbl, 1)
+        prev_ctrl.addWidget(self.vid_mute_btn)
+        prev_ctrl.addWidget(self.vid_stop_btn)
+        prev_vlay.addLayout(prev_ctrl)
+
         self._vid_player = None
         self._vid_audio = None
         self._vid_widget = None
@@ -563,7 +578,7 @@ class GameEditDialog(QDialog):
             from PySide6.QtMultimediaWidgets import QVideoWidget
 
             self._vid_widget = QVideoWidget(prev_grp)
-            self._vid_widget.setMinimumHeight(200)
+            self._vid_widget.setMinimumHeight(175)
             self._vid_widget.setStyleSheet("background-color: #0d0f14; border-radius: 6px;")
             self._vid_widget.setAspectRatioMode(Qt.KeepAspectRatio)
             prev_vlay.addWidget(self._vid_widget, 1)
@@ -575,24 +590,11 @@ class GameEditDialog(QDialog):
             self._vid_player.setAudioOutput(self._vid_audio)
             self._vid_player.setVideoOutput(self._vid_widget)
             self._vid_player.errorOccurred.connect(
-                lambda _err, msg: self.vid_prev_lbl.setText(msg or "Errore video")
+                lambda _err, msg: self.vid_prev_lbl.setText(f"⚠ {msg or 'Impossibile riprodurre il video'}")
             )
+            self._vid_player.mediaStatusChanged.connect(self._on_vid_status_changed)
         except Exception:
             pass
-
-        prev_ctrl = QHBoxLayout()
-        prev_ctrl.setSpacing(8)
-        self.vid_prev_lbl = QLabel("")
-        self.vid_prev_lbl.setObjectName("MutedHint")
-        self.vid_mute_btn = QPushButton("🔇")
-        self.vid_mute_btn.setFixedWidth(34)
-        self.vid_mute_btn.clicked.connect(self._toggle_preview_mute)
-        self.vid_stop_btn = QPushButton("■ " + t("vid_stop_btn"))
-        self.vid_stop_btn.clicked.connect(self._stop_video_preview)
-        prev_ctrl.addWidget(self.vid_prev_lbl, 1)
-        prev_ctrl.addWidget(self.vid_mute_btn)
-        prev_ctrl.addWidget(self.vid_stop_btn)
-        prev_vlay.addLayout(prev_ctrl)
         vid_lay.addWidget(prev_grp, 1)
 
         self.vid_url_ed.textChanged.connect(lambda _t: self._sync_video_tab_state())
@@ -778,6 +780,17 @@ class GameEditDialog(QDialog):
         pdlg = PlatformDialog(self, self.db, plat=cur_p)
         if pdlg.exec() == QDialog.Accepted:
             self._saved_any = True
+
+    def _on_vid_status_changed(self, status) -> None:
+        try:
+            from PySide6.QtMultimedia import QMediaPlayer
+
+            if status == QMediaPlayer.LoadingMedia or status == QMediaPlayer.BufferingMedia:
+                self.vid_prev_lbl.setText("Caricamento video…")
+            elif status == QMediaPlayer.InvalidMedia:
+                self.vid_prev_lbl.setText("⚠ Video non raggiungibile o formato non supportato")
+        except Exception:
+            pass
 
     def _preview_video_source(self, src: str, is_local: bool) -> None:
         if self._vid_player is None or not src:
