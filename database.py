@@ -278,7 +278,8 @@ CREATE TABLE platforms (
     sort_order     INTEGER NOT NULL DEFAULT 0,
     parent_id      INTEGER REFERENCES platforms(id) ON DELETE CASCADE,
     scan_subdirs   INTEGER NOT NULL DEFAULT 1,
-    keep_structure INTEGER NOT NULL DEFAULT 0
+    keep_structure INTEGER NOT NULL DEFAULT 0,
+    video_mode     TEXT NOT NULL DEFAULT 'stream'
 );
 
 CREATE TABLE platform_emulators (
@@ -541,6 +542,13 @@ class Database:
                 except sqlite3.OperationalError:
                     pass
                 conn.execute("PRAGMA user_version = 13")
+        if version < 14:
+            with conn:
+                try:
+                    conn.execute("ALTER TABLE platforms ADD COLUMN video_mode TEXT NOT NULL DEFAULT 'stream'")
+                except sqlite3.OperationalError:
+                    pass
+                conn.execute("PRAGMA user_version = 14")
 
     # ----- percorsi -----
     def store(self, path: str) -> str:
@@ -597,7 +605,7 @@ class Database:
     # ----- piattaforme -----
     def add_platform(self, name: str, icon_path: str = "", rom_dir: str = "", extensions: str = "",
                      parent_id: Optional[int] = None, logo_path: str = "",
-                     scan_subdirs: int = 1, keep_structure: int = 0) -> int:
+                     scan_subdirs: int = 1, keep_structure: int = 0, video_mode: str = "stream") -> int:
         """Crea la piattaforma (o sotto-sezione se parent_id e' valorizzato) e le sue cartelle media."""
         if isinstance(parent_id, bool) or parent_id == 0:
             parent_id = None
@@ -605,13 +613,16 @@ class Database:
         media_dir = safe_name(name)
         s_sub = 1 if scan_subdirs else 0
         k_str = 1 if (s_sub and keep_structure) else 0
+        vm = (video_mode or "stream").lower()
+        if vm not in ("stream", "local", "off"):
+            vm = "stream"
         with self._conn() as c:
             nxt = c.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM platforms").fetchone()[0]
             cur = c.execute(
-                "INSERT INTO platforms(name, icon_path, logo_path, rom_dir, extensions, media_dir, sort_order, parent_id, scan_subdirs, keep_structure) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO platforms(name, icon_path, logo_path, rom_dir, extensions, media_dir, sort_order, parent_id, scan_subdirs, keep_structure, video_mode) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (name, self.store(icon_path), self.store(logo_path), self.store(rom_dir),
-                 self.normalize_extensions(extensions), media_dir, nxt, parent_id, s_sub, k_str))
+                 self.normalize_extensions(extensions), media_dir, nxt, parent_id, s_sub, k_str, vm))
         plat = self.get_platform(cur.lastrowid)
         for kind in MEDIA_KINDS:
             self.media_dir(plat, kind)
@@ -619,15 +630,36 @@ class Database:
 
     def update_platform(self, plat_id: int, name: str, icon_path: str, rom_dir: str, extensions: str,
                         parent_id: Optional[int] = None, logo_path: str = "",
-                        scan_subdirs: int = 1, keep_structure: int = 0) -> None:
+                        scan_subdirs: int = 1, keep_structure: int = 0, video_mode: str = "stream") -> None:
         """Aggiorna i dati. La cartella media NON viene rinominata (resta quella originale)."""
         s_sub = 1 if scan_subdirs else 0
         k_str = 1 if (s_sub and keep_structure) else 0
+        vm = (video_mode or "stream").lower()
+        if vm not in ("stream", "local", "off"):
+            vm = "stream"
         with self._conn() as c:
             c.execute(
-                "UPDATE platforms SET name=?, icon_path=?, logo_path=?, rom_dir=?, extensions=?, parent_id=?, scan_subdirs=?, keep_structure=? WHERE id=?",
+                "UPDATE platforms SET name=?, icon_path=?, logo_path=?, rom_dir=?, extensions=?, parent_id=?, scan_subdirs=?, keep_structure=?, video_mode=? WHERE id=?",
                 (name.strip(), self.store(icon_path), self.store(logo_path), self.store(rom_dir),
-                 self.normalize_extensions(extensions), parent_id, s_sub, k_str, plat_id))
+                 self.normalize_extensions(extensions), parent_id, s_sub, k_str, vm, plat_id))
+
+    def get_platform_video_mode(self, platform_id: Optional[int]) -> str:
+        """Restituisce la modalita' video della piattaforma radice ('stream', 'local', 'off')."""
+        cur_id = platform_id
+        seen: set[int] = set()
+        while cur_id is not None and cur_id not in seen:
+            seen.add(cur_id)
+            p = self.get_platform(cur_id)
+            if p is None:
+                break
+            pid_up = p["parent_id"] if "parent_id" in p.keys() else None
+            if pid_up:
+                cur_id = pid_up
+                continue
+            vm = (p["video_mode"] if "video_mode" in p.keys() else "stream") or "stream"
+            vm = vm.lower()
+            return vm if vm in ("stream", "local", "off") else "stream"
+        return "stream"
 
     def delete_platform(self, plat_id: int) -> None:
         """Elimina piattaforma, giochi, sotto-sezioni, media su disco (media/<Console>/) e compatta il DB.

@@ -2010,16 +2010,13 @@ class MainWindow(QMainWindow):
         self._preview_source = shots[0] if shots else None
         vid_local = self.db.resolve(g["video_path"]) if "video_path" in g.keys() and g["video_path"] else ""
         vid_url = (g["video_url"] if "video_url" in g.keys() else "") or ""
-        vid_pref = (g["video_pref"] if "video_pref" in g.keys() else "") or ""
-        vid_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
-        if vid_pref == "off":
+        plat_vid_mode = self.db.get_platform_video_mode(g["platform_id"])
+        if plat_vid_mode == "off":
             eff_local, eff_url, eff_mode = "", "", "off"
-        elif vid_pref == "stream":
-            eff_local, eff_url, eff_mode = "", vid_url, vid_mode
-        elif vid_pref == "local":
-            eff_local, eff_url, eff_mode = vid_local, "", vid_mode
+        elif plat_vid_mode == "local":
+            eff_local, eff_url, eff_mode = vid_local, "", "local"
         else:
-            eff_local, eff_url, eff_mode = vid_local, vid_url, vid_mode
+            eff_local, eff_url, eff_mode = "", vid_url, "stream"
         self._has_game_video = eff_mode != "off" and bool((eff_local and os.path.isfile(eff_local)) or eff_url)
         self._update_preview_pixmap()
         if hasattr(self, "video_preview"):

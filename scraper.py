@@ -559,8 +559,11 @@ class ScraperManager:
             _fast_first = [s for s in ("launchbox", "libretro") if s in needed_sources]
             needed_sources = _fast_first + [s for s in needed_sources if s not in _fast_first]
 
-            _attr_map = {"boxart": "boxart_url", "screenshot": "screenshot_url", "logo": "logo_url"}
+            _attr_map = {"boxart": "boxart_url", "screenshot": "screenshot_url", "logo": "logo_url", "video": "video_url"}
+            vid_cfg = field_prefs.get("video", {})
             video_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
+            if not vid_cfg.get("enabled", True):
+                video_mode = "off"
             need_video = video_mode in ("stream", "download") and (
                 overwrite_manual
                 or (not (game["video_url"] if "video_url" in game.keys() else "") and not game["video_path"])
@@ -662,16 +665,18 @@ class ScraperManager:
                 return None
 
             picked_video = ""
-            for sname in ("screenscraper", "adb", "steam"):
-                r_vid = cache.get(sname)
-                if r_vid is not None and getattr(r_vid, "video_url", ""):
-                    picked_video = r_vid.video_url
-                    break
-            if not picked_video:
-                for r_vid in cache.values():
-                    if getattr(r_vid, "video_url", ""):
+            vid_cfg = field_prefs.get("video", {})
+            if vid_cfg.get("enabled", True) and str(self.config.get("video_mode", "stream") or "stream").lower() != "off":
+                for sname in vid_cfg.get("sources", ["screenscraper", "adb", "steam"]):
+                    r_vid = cache.get(sname)
+                    if r_vid is not None and getattr(r_vid, "video_url", ""):
                         picked_video = r_vid.video_url
                         break
+                if not picked_video:
+                    for r_vid in cache.values():
+                        if getattr(r_vid, "video_url", ""):
+                            picked_video = r_vid.video_url
+                            break
 
             merged = ScrapeResult(
                 title=_pick("title", "title") or "",
