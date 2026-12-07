@@ -234,13 +234,11 @@ class MainWindow(QMainWindow):
         self.file_m = mb.addMenu(t("menu_file"))
         self.act_new_plat = QAction(t("act_new_plat"), self)
         self.act_new_plat.triggered.connect(self._quick_new_platform)
-        self.act_add_rom = QAction(t("act_add_rom"), self)
-        self.act_add_rom.triggered.connect(self._add_roms_manually)
         self.act_scan_all = QAction(t("act_scan_all"), self)
         self.act_scan_all.triggered.connect(self._scan_all_platforms)
         self.act_quit = QAction(t("act_quit"), self, shortcut=QKeySequence.Quit)
         self.act_quit.triggered.connect(self.close)
-        self.file_m.addActions([self.act_new_plat, self.act_add_rom, self.act_scan_all])
+        self.file_m.addActions([self.act_new_plat, self.act_scan_all])
         self.file_m.addSeparator()
         acc = self.config.get("accent_color", "#f58a1f") or "#f58a1f"
         self.act_bigscreen = QWidgetAction(self)
@@ -351,7 +349,6 @@ class MainWindow(QMainWindow):
     def _retranslate_ui(self) -> None:
         self.file_m.setTitle(t("menu_file"))
         self.act_new_plat.setText(t("act_new_plat"))
-        self.act_add_rom.setText(t("act_add_rom"))
         self.act_scan_all.setText(t("act_scan_all"))
         self.act_quit.setText(t("act_quit"))
 
@@ -1508,7 +1505,6 @@ class MainWindow(QMainWindow):
             label_del = t("ctx_del_sub") if (plat and plat["parent_id"]) else t("ctx_del_plat")
             menu.addAction(label_edit, lambda: self._edit_platform(pid))
             menu.addAction(t("ctx_scan_rom"), lambda: self._scan_platform(pid))
-            menu.addAction(t("ctx_add_rom"), self._add_roms_manually)
             menu.addAction(t("ctx_scrape"), lambda: self._open_batch_scrape(pid))
             menu.addSeparator()
             menu.addAction(label_del, lambda: self._delete_platform(pid))
