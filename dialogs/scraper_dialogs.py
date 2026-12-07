@@ -842,7 +842,7 @@ class MetadataSettingsWidget(QWidget):
         elif scr_vm == "stream" and plat_vm == "local":
             msg_txt = (
                 "Per questa piattaforma la riproduzione video è impostata su «Video scaricato (file locale MP4)».\n\n"
-                "Verranno salvati solo i collegamenti streaming, ma per visualizzarli dovrai cambiare "
+                "Verranno scaricati i collegamenti streaming, ma per visualizzarli dovrai cambiare "
                 "l'impostazione in Modifica Piattaforma su «Streaming»."
             )
         if not msg_txt:
@@ -1326,7 +1326,7 @@ class ScrapeBatchDialog(QDialog):
                         confirm_txt = (
                             "La piattaforma selezionata è impostata per riprodurre i «Video scaricati (file locale MP4)», "
                             "mentre lo scraper è impostato su «Streaming».\n\n"
-                            "Verranno salvati solo i collegamenti streaming, ma per visualizzarli dovrai cambiare "
+                            "Verranno scaricati i collegamenti streaming, ma per visualizzarli dovrai cambiare "
                             "l'impostazione in Modifica Piattaforma.\n\nVuoi continuare comunque?"
                         )
                         break
