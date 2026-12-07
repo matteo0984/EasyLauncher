@@ -495,7 +495,73 @@ class GameEditDialog(QDialog):
         media_grid.addWidget(shot_card, 2, 1)
         media_grid.setRowStretch(1, 3)
         media_grid.setRowStretch(2, 2)
-        tabs.addTab(media_tab, "Media")
+        tabs.addTab(media_tab, "Foto")
+
+        # --- Tab Video ---
+        video_tab = QWidget()
+        vid_lay = QVBoxLayout(video_tab)
+        vid_lay.setSpacing(12)
+
+        src_grp = QGroupBox("Sorgente video attiva")
+        src_lay = QVBoxLayout(src_grp)
+        src_lay.setSpacing(6)
+        self.vid_rb_stream = QRadioButton("Usa collegamento streaming (URL)")
+        self.vid_rb_local = QRadioButton("Usa video locale (scaricato o inserito manualmente)")
+        self.vid_rb_off = QRadioButton("Disattiva video per questo gioco")
+        src_lay.addWidget(self.vid_rb_stream)
+        src_lay.addWidget(self.vid_rb_local)
+        src_lay.addWidget(self.vid_rb_off)
+        vid_lay.addWidget(src_grp)
+
+        link_grp = QGroupBox("Collegamento streaming (URL)")
+        link_lay = QHBoxLayout(link_grp)
+        link_lay.setSpacing(8)
+        self.vid_url_ed = QLineEdit()
+        self.vid_url_ed.setPlaceholderText("https://...")
+        self.vid_url_clear_btn = QPushButton("Cancella link")
+        self.vid_url_clear_btn.clicked.connect(lambda: self.vid_url_ed.clear())
+        link_lay.addWidget(self.vid_url_ed, 1)
+        link_lay.addWidget(self.vid_url_clear_btn)
+        vid_lay.addWidget(link_grp)
+
+        loc_grp = QGroupBox("Video locale (scaricato o file manuale)")
+        loc_vlay = QVBoxLayout(loc_grp)
+        loc_vlay.setSpacing(8)
+        loc_row = QHBoxLayout()
+        loc_row.setSpacing(8)
+        self.vid_path_ed = QLineEdit()
+        self.vid_path_ed.setPlaceholderText("Nessun file video locale")
+        self.vid_browse_btn = QPushButton("Sfoglia…")
+        self.vid_browse_btn.clicked.connect(self._browse_local_video)
+        self.vid_delete_btn = QPushButton("Elimina video scaricato")
+        self.vid_delete_btn.clicked.connect(self._delete_downloaded_video)
+        loc_row.addWidget(self.vid_path_ed, 1)
+        loc_row.addWidget(self.vid_browse_btn)
+        loc_row.addWidget(self.vid_delete_btn)
+        loc_vlay.addLayout(loc_row)
+        self.vid_status_lbl = QLabel("")
+        self.vid_status_lbl.setObjectName("MutedHint")
+        self.vid_status_lbl.setWordWrap(True)
+        loc_vlay.addWidget(self.vid_status_lbl)
+        vid_lay.addWidget(loc_grp)
+
+        vid_hint = QLabel(
+            "• Quando è attivo un video locale/scaricato, il campo collegamento streaming è disabilitato.\n"
+            "• Puoi disattivare il video scaricato selezionando «Usa collegamento streaming (URL)», "
+            "oppure eliminarlo definitivamente dal disco con «Elimina video scaricato».\n"
+            "• Puoi anche disattivare il link scegliendo «Usa video locale» e selezionando un file video dal PC."
+        )
+        vid_hint.setObjectName("MutedHint")
+        vid_hint.setWordWrap(True)
+        vid_lay.addWidget(vid_hint)
+        vid_lay.addStretch(1)
+
+        self.vid_rb_stream.toggled.connect(self._sync_video_tab_state)
+        self.vid_rb_local.toggled.connect(self._sync_video_tab_state)
+        self.vid_rb_off.toggled.connect(self._sync_video_tab_state)
+        self.vid_path_ed.textChanged.connect(lambda _t: self._sync_video_tab_state())
+        self._delete_local_video = False
+        tabs.addTab(video_tab, "Video")
 
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         btns.accepted.connect(self._save)
@@ -568,6 +634,65 @@ class GameEditDialog(QDialog):
         ]
         self._refresh_extra_shots_label()
         self.desc_ed.setPlainText(g["description"])
+
+        self._delete_local_video = False
+        vid_local = self.db.resolve(g["video_path"]) if ("video_path" in g.keys() and g["video_path"]) else ""
+        has_local_file = bool(vid_local and os.path.isfile(vid_local))
+        vid_url = (g["video_url"] if "video_url" in g.keys() else "") or ""
+        vid_pref = (g["video_pref"] if "video_pref" in g.keys() else "") or ""
+        self.vid_url_ed.setText(vid_url)
+        self.vid_path_ed.setText(vid_local if has_local_file else "")
+        if vid_pref == "off":
+            self.vid_rb_off.setChecked(True)
+        elif vid_pref == "stream":
+            self.vid_rb_stream.setChecked(True)
+        elif vid_pref == "local" or (not vid_pref and has_local_file):
+            self.vid_rb_local.setChecked(True)
+        else:
+            self.vid_rb_stream.setChecked(True)
+        self._sync_video_tab_state()
+
+    def _sync_video_tab_state(self) -> None:
+        use_stream = self.vid_rb_stream.isChecked()
+        use_local = self.vid_rb_local.isChecked()
+        self.vid_url_ed.setEnabled(use_stream)
+        self.vid_url_clear_btn.setEnabled(use_stream)
+        self.vid_path_ed.setEnabled(use_local)
+        self.vid_browse_btn.setEnabled(use_local)
+        cur_path = self.vid_path_ed.text().strip()
+        has_file = bool(cur_path and os.path.isfile(cur_path))
+        self.vid_delete_btn.setEnabled(bool(cur_path))
+        if has_file:
+            sz_mb = os.path.getsize(cur_path) / (1024 * 1024)
+            self.vid_status_lbl.setText(f"File locale presente: {os.path.basename(cur_path)} ({sz_mb:.2f} MB)")
+        elif cur_path:
+            self.vid_status_lbl.setText("Percorso non trovato su disco.")
+        else:
+            self.vid_status_lbl.setText("Nessun video locale presente.")
+
+    def _browse_local_video(self) -> None:
+        chosen, _ = QFileDialog.getOpenFileName(
+            self,
+            "Seleziona video locale",
+            self.vid_path_ed.text().strip() or self.db.root,
+            "Video (*.mp4 *.webm *.mkv *.avi *.mov *.m4v);;Tutti (*.*)",
+        )
+        if not chosen:
+            return
+        self._delete_local_video = False
+        self.vid_path_ed.setText(chosen)
+        self.vid_rb_local.setChecked(True)
+        self._sync_video_tab_state()
+
+    def _delete_downloaded_video(self) -> None:
+        self._delete_local_video = True
+        self.vid_path_ed.clear()
+        if self.vid_rb_local.isChecked():
+            if self.vid_url_ed.text().strip():
+                self.vid_rb_stream.setChecked(True)
+            else:
+                self.vid_rb_off.setChecked(True)
+        self._sync_video_tab_state()
 
     def _refresh_extra_shots_label(self) -> None:
         n = len(self._extra_shots)
@@ -724,6 +849,30 @@ class GameEditDialog(QDialog):
             shutil.copy2(src_abs, dst)
             extra_stored.append(self.db.store(dst))
 
+        vid_stored = ""
+        chosen_vid = self.vid_path_ed.text().strip()
+        old_vid_rel = (g["video_path"] if "video_path" in g.keys() else "") or ""
+        old_vid_abs = self.db.resolve(old_vid_rel) if old_vid_rel else ""
+        if not self._delete_local_video and chosen_vid and os.path.isfile(chosen_vid):
+            if old_vid_abs and os.path.abspath(chosen_vid) == os.path.abspath(old_vid_abs):
+                vid_stored = old_vid_rel
+            else:
+                v_ext = os.path.splitext(chosen_vid)[1].lower() or ".mp4"
+                v_dest = self.db.media_file(plat, "videos", g["rom_file"], v_ext)
+                if os.path.abspath(chosen_vid) != os.path.abspath(v_dest):
+                    shutil.copy2(chosen_vid, v_dest)
+                vid_stored = self.db.store(v_dest)
+        if old_vid_abs and (not vid_stored or self.db.resolve(vid_stored) != old_vid_abs):
+            media_root = os.path.normpath(os.path.abspath(os.path.join(self.db.root, "media")))
+            old_norm = os.path.normpath(os.path.abspath(old_vid_abs))
+            try:
+                if os.path.commonpath([old_norm, media_root]) == media_root and os.path.isfile(old_norm):
+                    os.remove(old_norm)
+            except (ValueError, OSError):
+                pass
+        new_vid_pref = "local" if self.vid_rb_local.isChecked() else ("off" if self.vid_rb_off.isChecked() else "stream")
+        new_vid_url = self.vid_url_ed.text().strip()
+
         self.db.update_game(
             self.game_id,
             title=title,
@@ -741,6 +890,9 @@ class GameEditDialog(QDialog):
             logo_offset_y=self.logo_prev.offset_y if (logo_stored and hasattr(self, "logo_prev")) else 0.0,
             screenshot_path=shot_stored,
             extra_screenshots=json.dumps(extra_stored),
+            video_path=vid_stored,
+            video_url=new_vid_url,
+            video_pref=new_vid_pref,
             description=self.desc_ed.toPlainText().strip(),
             scraped=2,
         )
