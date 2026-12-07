@@ -1170,6 +1170,17 @@ class ScrapeBatchDialog(QDialog):
             f"\nCompletato — Analizzati: {stats.get('total', 0)}, "
             f"Aggiornati: {stats.get('updated', 0)}, Non trovati: {stats.get('missed', 0)}"
         )
+        v_mode = stats.get("video_mode", "off")
+        if v_mode == "stream":
+            self.log.appendPlainText(
+                f"Video (streaming): {stats.get('video_found', 0)} link trovati, "
+                f"{stats.get('video_missing', 0)} non trovati"
+            )
+        elif v_mode == "download":
+            self.log.appendPlainText(
+                f"Video (download MP4): {stats.get('video_found', 0)} video scaricati, "
+                f"{stats.get('video_missing', 0)} non trovati"
+            )
         m_counts = stats.get("missing_counts") or {}
         m_items = stats.get("missing_items") or []
         if m_items:
