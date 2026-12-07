@@ -637,7 +637,8 @@ class MetadataSettingsWidget(QWidget):
         self.video_mode_cb = QComboBox(matrix_frame)
         self.video_mode_cb.addItem(t("meta_video_stream"), "stream")
         self.video_mode_cb.addItem(t("meta_video_download"), "download")
-        self.video_mode_cb.setMinimumWidth(145)
+        self.video_mode_cb.addItem(t("meta_video_both"), "both")
+        self.video_mode_cb.setMinimumWidth(175)
         self.video_mode_cb.setToolTip(t("meta_video_hint"))
         cur_vm = str(config.get("video_mode", "stream") or "stream").lower()
 
@@ -649,7 +650,7 @@ class MetadataSettingsWidget(QWidget):
                 if pvm == "off":
                     return False, "stream"
                 return True, "stream"
-            return (cur_vm != "off"), (cur_vm if cur_vm in ("stream", "download") else "stream")
+            return (cur_vm != "off"), (cur_vm if cur_vm in ("stream", "download", "both") else "stream")
 
         active_fields = (
             self._per_plat_draft.get(self._active_plat_key, self._global_draft)
@@ -782,7 +783,7 @@ class MetadataSettingsWidget(QWidget):
                         self.video_mode_cb.setCurrentIndex(vm_idx)
                 else:
                     chk.setChecked(bool(f_cfg.get("enabled", True)))
-                    if fkey == "video" and f_cfg.get("mode") in ("stream", "download"):
+                    if fkey == "video" and f_cfg.get("mode") in ("stream", "download", "both"):
                         vm_idx = self.video_mode_cb.findData(f_cfg.get("mode"))
                         if vm_idx >= 0:
                             self.video_mode_cb.setCurrentIndex(vm_idx)
@@ -898,9 +899,9 @@ class MetadataSettingsWidget(QWidget):
         plat_vm = self._db.get_platform_video_mode(pid_int)
         scr_vm = self.video_mode_cb.currentData() or "stream"
         msg_txt = ""
-        if scr_vm == "download" and plat_vm == "stream":
+        if scr_vm in ("download", "both") and plat_vm == "stream":
             msg_txt = t("vid_mismatch_dl_msg")
-        elif scr_vm == "stream" and plat_vm == "local":
+        elif scr_vm in ("stream", "both") and plat_vm == "local":
             msg_txt = t("vid_mismatch_st_msg")
         if not msg_txt:
             return
@@ -1185,10 +1186,11 @@ class ScrapeBatchDialog(QDialog):
                     (t("mf_logo"), bool(data.get("logo"))),
                     (f"{t('mf_screenshot')} ({shots})", shots > 0),
                 ]
-                if v_mode == "download":
-                    items.append((t("log_video_downloaded"), bool(data.get("video"))))
-                elif v_mode == "stream":
-                    items.append((t("log_video_link"), bool(data.get("video"))))
+                if v_mode != "off":
+                    has_vlink = bool(data.get("video_link")) if "video_link" in data else (v_mode == "stream" and bool(data.get("video")))
+                    has_vdl = bool(data.get("video_downloaded")) if "video_downloaded" in data else (v_mode == "download" and bool(data.get("video")))
+                    items.append((t("log_video_link"), has_vlink))
+                    items.append((t("log_video_downloaded"), has_vdl))
                 items.extend([
                     (t("mf_release_year"), bool(data.get("release_year"))),
                     (t("mf_developer"), bool(data.get("developer"))),
@@ -1365,17 +1367,17 @@ class ScrapeBatchDialog(QDialog):
         # Salva automaticamente eventuali modifiche fatte nella tab Impostazione Metadati prima di avviare
         self.settings_w.save_to_config()
         scr_vm = str(self.config.get("video_mode", "stream") or "stream").lower()
-        if scr_vm in ("stream", "download"):
+        if scr_vm in ("stream", "download", "both"):
             check_pids = [pid] if pid is not None else [p["id"] for p in self.db.list_platforms() if not p["parent_id"]]
             mismatched_pid: Optional[int] = None
             confirm_txt = ""
-            if scr_vm == "download":
+            if scr_vm in ("download", "both"):
                 for p_id in check_pids:
                     if self.db.get_platform_video_mode(p_id) == "stream":
                         mismatched_pid = p_id
                         confirm_txt = t("vid_mismatch_dl_confirm")
                         break
-            elif scr_vm == "stream":
+            if not confirm_txt and scr_vm in ("stream", "both"):
                 for p_id in check_pids:
                     if self.db.get_platform_video_mode(p_id) == "local":
                         mismatched_pid = p_id
