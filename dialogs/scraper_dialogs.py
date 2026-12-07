@@ -362,16 +362,14 @@ class MetadataSettingsWidget(QWidget):
         lay.addLayout(lang_row)
         lay.addWidget(lang_hint)
 
-        # --- 2. Account / Chiavi API (opzionali, collassabile) ---
+        # --- 2. Account / Chiavi API (opzionali, finestra separata) ---
         api_hdr_row = QHBoxLayout()
         api_hdr_row.setSpacing(10)
-        self.api_toggle_btn = QPushButton("▸ Chiavi API (opzionali)")
-        self.api_toggle_btn.setCheckable(True)
-        self.api_toggle_btn.setChecked(False)
+        self.api_toggle_btn = QPushButton("Chiavi API (opzionali)…")
         self.api_toggle_btn.setCursor(Qt.PointingHandCursor)
-        self.api_toggle_btn.setToolTip("Mostra o nascondi i campi per IGDB, ScreenScraper.fr, TheGamesDB e SteamGridDB")
+        self.api_toggle_btn.setToolTip("Apri la finestra per configurare IGDB, ScreenScraper.fr, TheGamesDB e SteamGridDB")
         api_hdr_hint = make_hint(
-            "Opzionali: le fonti principali funzionano già senza chiavi; espandi per IGDB, ScreenScraper, TheGamesDB e SteamGridDB."
+            "Opzionali: le fonti principali funzionano già senza chiavi; apri per IGDB, ScreenScraper, TheGamesDB e SteamGridDB."
         )
         api_hdr_row.addWidget(self.api_toggle_btn)
         api_hdr_row.addWidget(api_hdr_hint, 1)
@@ -484,25 +482,36 @@ class MetadataSettingsWidget(QWidget):
             )
         )
 
-        self.api_section.setVisible(False)
-        lay.addWidget(self.api_section)
+        self._api_dlg = QDialog(self)
+        self._api_dlg.setWindowTitle("Chiavi API (opzionali)")
+        self._api_dlg.setMinimumWidth(720)
+        api_dlg_lay = QVBoxLayout(self._api_dlg)
+        api_dlg_lay.setContentsMargins(16, 14, 16, 14)
+        api_dlg_lay.setSpacing(10)
+        api_dlg_lay.addWidget(self.api_section, 1)
+        api_dlg_btns = QDialogButtonBox(QDialogButtonBox.Ok)
+        api_dlg_btns.accepted.connect(self._api_dlg.accept)
+        api_dlg_lay.addWidget(api_dlg_btns)
 
-        def _on_api_toggled(checked: bool) -> None:
-            self.api_section.setVisible(checked)
-            self.api_toggle_btn.setText(
-                "▾ Nascondi Chiavi API (opzionali)" if checked else "▸ Chiavi API (opzionali)"
-            )
+        def _open_api_dialog() -> None:
+            self._api_dlg.adjustSize()
+            scr = self.screen()
+            if scr is not None:
+                ag = scr.availableGeometry()
+                self._api_dlg.resize(
+                    min(max(720, self._api_dlg.sizeHint().width()), ag.width() - 60),
+                    min(self._api_dlg.sizeHint().height(), ag.height() - 60),
+                )
+            self._api_dlg.exec()
 
-        self.api_toggle_btn.toggled.connect(_on_api_toggled)
+        self.api_toggle_btn.clicked.connect(_open_api_dialog)
 
-        # --- 3. Matrice Fonti Metadati per Campo (collassabile dietro "Impostazioni avanzate") ---
+        # --- 3. Matrice Fonti Metadati per Campo (finestra separata) ---
         adv_hdr_row = QHBoxLayout()
         adv_hdr_row.setSpacing(10)
-        self.adv_toggle_btn = QPushButton("▸ Impostazioni avanzate per piattaforma")
-        self.adv_toggle_btn.setCheckable(True)
-        self.adv_toggle_btn.setChecked(False)
+        self.adv_toggle_btn = QPushButton("Impostazioni avanzate per piattaforma…")
         self.adv_toggle_btn.setCursor(Qt.PointingHandCursor)
-        self.adv_toggle_btn.setToolTip("Mostra o nascondi la priorità dettagliata delle fonti per ogni piattaforma e campo")
+        self.adv_toggle_btn.setToolTip("Apri la finestra per personalizzare la priorità delle fonti per ogni piattaforma e campo")
         adv_hdr_hint = make_hint(
             "Le fonti ottimali sono già preimpostate, ma puoi personalizzare l'ordine di priorità per ogni singola piattaforma e campo."
         )
@@ -687,16 +696,30 @@ class MetadataSettingsWidget(QWidget):
 
         vid_chk_ctrl.toggled.connect(_on_video_chk_toggled)
         adv_lay.addWidget(self.video_account_warn)
-        self.adv_section.setVisible(False)
-        lay.addWidget(self.adv_section)
 
-        def _on_adv_toggled(checked: bool) -> None:
-            self.adv_section.setVisible(checked)
-            self.adv_toggle_btn.setText(
-                "▾ Nascondi impostazioni avanzate" if checked else "▸ Impostazioni avanzate per piattaforma"
-            )
+        self._adv_dlg = QDialog(self)
+        self._adv_dlg.setWindowTitle("Impostazioni avanzate per piattaforma")
+        self._adv_dlg.setMinimumWidth(980)
+        adv_dlg_lay = QVBoxLayout(self._adv_dlg)
+        adv_dlg_lay.setContentsMargins(16, 14, 16, 14)
+        adv_dlg_lay.setSpacing(10)
+        adv_dlg_lay.addWidget(self.adv_section, 1)
+        adv_dlg_btns = QDialogButtonBox(QDialogButtonBox.Ok)
+        adv_dlg_btns.accepted.connect(self._adv_dlg.accept)
+        adv_dlg_lay.addWidget(adv_dlg_btns)
 
-        self.adv_toggle_btn.toggled.connect(_on_adv_toggled)
+        def _open_adv_dialog() -> None:
+            self._adv_dlg.adjustSize()
+            scr = self.screen()
+            if scr is not None:
+                ag = scr.availableGeometry()
+                self._adv_dlg.resize(
+                    min(max(980, self._adv_dlg.sizeHint().width()), ag.width() - 60),
+                    min(self._adv_dlg.sizeHint().height(), ag.height() - 60),
+                )
+            self._adv_dlg.exec()
+
+        self.adv_toggle_btn.clicked.connect(_open_adv_dialog)
 
         def _snapshot_matrix() -> None:
             snap = self._collect_matrix_dict()
