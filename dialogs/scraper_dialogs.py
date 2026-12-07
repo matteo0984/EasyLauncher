@@ -1226,36 +1226,19 @@ class ScrapeBatchDialog(QDialog):
         self._log_html_lines.append(summary_line)
         self.log.appendHtml(summary_line)
 
-        v_mode = stats.get("video_mode", "off")
-        v_missing = int(stats.get("video_missing", 0) or 0)
         m_counts = stats.get("missing_counts") or {}
         m_items = stats.get("missing_items") or []
-        has_missing = bool(m_items) or (v_mode != "off" and v_missing > 0)
-        if has_missing:
-            self._missing_report = {"counts": m_counts, "items": m_items} if m_items else None
-            self.export_btn.setVisible(bool(m_items))
-            self.export_btn.setEnabled(bool(m_items))
+        if m_items:
+            self._missing_report = {"counts": m_counts, "items": m_items}
+            self.export_btn.setVisible(True)
+            self.export_btn.setEnabled(True)
             hdr_html = f'<br><span style="color:#e5e7eb;font-weight:600;">{html.escape(t("scrape_summary_header"))}</span>'
             self._log_html_lines.append(hdr_html)
             self.log.appendHtml(hdr_html)
-            for fk in ("boxart", "logo", "screenshot"):
+            for fk in ("boxart", "logo", "screenshot", "video_link", "video_downloaded", "description", "developer", "publisher", "release_year", "genre", "players"):
                 cnt = int(m_counts.get(fk, 0) or 0)
                 if cnt > 0:
-                    ln = f'<span style="color:#d1d5db;">  • {html.escape(t(f"mf_{fk}"))}: {cnt}</span>'
-                    self._log_html_lines.append(ln)
-                    self.log.appendHtml(ln)
-            if v_mode == "stream" and v_missing > 0:
-                ln = f'<span style="color:#d1d5db;">  • {html.escape(t("log_video_link"))}: {v_missing}</span>'
-                self._log_html_lines.append(ln)
-                self.log.appendHtml(ln)
-            elif v_mode == "download" and v_missing > 0:
-                ln = f'<span style="color:#d1d5db;">  • {html.escape(t("log_video_downloaded"))}: {v_missing}</span>'
-                self._log_html_lines.append(ln)
-                self.log.appendHtml(ln)
-            for fk in ("description", "developer", "publisher", "release_year", "genre", "players"):
-                cnt = int(m_counts.get(fk, 0) or 0)
-                if cnt > 0:
-                    ln = f'<span style="color:#d1d5db;">  • {html.escape(t(f"mf_{fk}"))}: {cnt}</span>'
+                    ln = f'<span style="color:#d1d5db;">  • {html.escape(self._missing_field_label(fk))}: {cnt}</span>'
                     self._log_html_lines.append(ln)
                     self.log.appendHtml(ln)
         else:
@@ -1265,6 +1248,14 @@ class ScrapeBatchDialog(QDialog):
             ok_html = f'<br><span style="color:#4ade80;">{html.escape(t("scrape_summary_all_ok"))}</span>'
             self._log_html_lines.append(ok_html)
             self.log.appendHtml(ok_html)
+
+    @staticmethod
+    def _missing_field_label(fk: str) -> str:
+        if fk == "video_link":
+            return t("log_video_link")
+        if fk == "video_downloaded":
+            return t("log_video_downloaded")
+        return t(f"mf_{fk}")
 
     def _export_missing_report(self) -> None:
         if not self._missing_report:
@@ -1279,7 +1270,7 @@ class ScrapeBatchDialog(QDialog):
             return
         counts = self._missing_report.get("counts") or {}
         items = self._missing_report.get("items") or []
-        field_order = ("boxart", "logo", "screenshot", "description", "developer", "publisher", "release_year", "genre", "players")
+        field_order = ("boxart", "logo", "screenshot", "video_link", "video_downloaded", "description", "developer", "publisher", "release_year", "genre", "players")
         try:
             if path.lower().endswith(".csv"):
                 import csv
@@ -1287,17 +1278,17 @@ class ScrapeBatchDialog(QDialog):
                     w = csv.writer(fh)
                     w.writerow(["Platform", "Title", "ROM", "Missing"])
                     for it in items:
-                        miss_lbls = ", ".join(t(f"mf_{k}") for k in it.get("missing", []))
+                        miss_lbls = ", ".join(self._missing_field_label(k) for k in it.get("missing", []))
                         w.writerow([it.get("platform", ""), it.get("title", ""), it.get("rom_file", ""), miss_lbls])
             else:
                 lines = [t("scrape_summary_header"), ""]
                 for fk in field_order:
                     cnt = int(counts.get(fk, 0) or 0)
                     if cnt > 0:
-                        lines.append(f"- {t(f'mf_{fk}')}: {cnt}")
+                        lines.append(f"- {self._missing_field_label(fk)}: {cnt}")
                 lines.extend(["", f"Dettaglio giochi ({len(items)}):", ""])
                 for it in items:
-                    miss_lbls = ", ".join(t(f"mf_{k}") for k in it.get("missing", []))
+                    miss_lbls = ", ".join(self._missing_field_label(k) for k in it.get("missing", []))
                     lines.append(f"[{it.get('platform', '')}] {it.get('title', '')} ({it.get('rom_file', '')}) -> {miss_lbls}")
                 with open(path, "w", encoding="utf-8") as fh:
                     fh.write("\n".join(lines))
