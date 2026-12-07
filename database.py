@@ -311,6 +311,7 @@ CREATE TABLE games (
     logo_offset_y   REAL NOT NULL DEFAULT 0.0,
     video_path      TEXT NOT NULL DEFAULT '',
     video_url       TEXT NOT NULL DEFAULT '',
+    video_pref      TEXT NOT NULL DEFAULT '',
     favorite        INTEGER NOT NULL DEFAULT 0,
     play_count      INTEGER NOT NULL DEFAULT 0,
     play_time       INTEGER NOT NULL DEFAULT 0,
@@ -349,7 +350,7 @@ CREATE TABLE IF NOT EXISTS favorite_items (
 GAME_FIELDS = (
     "title", "search_title", "description", "genre", "release_year", "developer", "publisher",
     "players", "rating", "boxart_path", "screenshot_path", "extra_screenshots", "logo_path",
-    "logo_offset_x", "logo_offset_y", "video_path", "video_url",
+    "logo_offset_x", "logo_offset_y", "video_path", "video_url", "video_pref",
     "favorite", "scraped", "emulator_id", "rom_path", "rom_file", "subfolder", "platform_id",
     "completion_status", "extra_discs", "ra_game_id", "ra_achievements_total", "ra_achievements_unlocked", "ra_last_sync",
 )
@@ -533,6 +534,13 @@ class Database:
                 except sqlite3.OperationalError:
                     pass
                 conn.execute("PRAGMA user_version = 12")
+        if version < 13:
+            with conn:
+                try:
+                    conn.execute("ALTER TABLE games ADD COLUMN video_pref TEXT NOT NULL DEFAULT ''")
+                except sqlite3.OperationalError:
+                    pass
+                conn.execute("PRAGMA user_version = 13")
 
     # ----- percorsi -----
     def store(self, path: str) -> str:

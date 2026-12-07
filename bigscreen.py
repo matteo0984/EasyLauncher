@@ -2284,8 +2284,17 @@ class BigScreenWindow(QWidget):
         QTimer.singleShot(0, self._update_detail_photo)
         vid_local = self.db.resolve(g["video_path"]) if "video_path" in g.keys() and g["video_path"] else ""
         vid_url = (g["video_url"] if "video_url" in g.keys() else "") or ""
+        vid_pref = (g["video_pref"] if "video_pref" in g.keys() else "") or ""
         vid_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
-        self.detail_video.schedule_play(vid_local, vid_url, vid_mode)
+        if vid_pref == "off":
+            eff_local, eff_url, eff_mode = "", "", "off"
+        elif vid_pref == "stream":
+            eff_local, eff_url, eff_mode = "", vid_url, vid_mode
+        elif vid_pref == "local":
+            eff_local, eff_url, eff_mode = vid_local, "", vid_mode
+        else:
+            eff_local, eff_url, eff_mode = vid_local, vid_url, vid_mode
+        self.detail_video.schedule_play(eff_local, eff_url, eff_mode)
 
     def _detail_nav_rows(self) -> list[list[QPushButton]]:
         rows: list[list[QPushButton]] = []
