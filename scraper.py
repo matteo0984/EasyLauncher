@@ -520,6 +520,23 @@ class ScraperManager:
                         return fb_name, res_fb
         return None
 
+    def _resolve_video_mode(self, platform: sqlite3.Row, field_prefs: Optional[dict] = None) -> str:
+        """Determina la modalita' video effettiva per la piattaforma ('stream', 'download', 'off')."""
+        fp = field_prefs if field_prefs is not None else self._resolve_field_prefs(platform)
+        vid_cfg = (fp or {}).get("video", {})
+        if isinstance(vid_cfg, dict) and vid_cfg:
+            if not vid_cfg.get("enabled", True):
+                return "off"
+            m = str(vid_cfg.get("mode") or "").lower()
+            if m in ("stream", "download"):
+                return m
+        pvm = self.db.get_platform_video_mode(platform["id"]) if hasattr(self.db, "get_platform_video_mode") else "stream"
+        if pvm == "local":
+            return "download"
+        if pvm == "off":
+            return "off"
+        return str(self.config.get("video_mode", "stream") or "stream").lower()
+
     def scrape_game(
         self,
         game: sqlite3.Row,
@@ -560,10 +577,7 @@ class ScraperManager:
             needed_sources = _fast_first + [s for s in needed_sources if s not in _fast_first]
 
             _attr_map = {"boxart": "boxart_url", "screenshot": "screenshot_url", "logo": "logo_url", "video": "video_url"}
-            vid_cfg = field_prefs.get("video", {})
-            video_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
-            if not vid_cfg.get("enabled", True):
-                video_mode = "off"
+            video_mode = self._resolve_video_mode(platform, field_prefs)
             need_video = video_mode in ("stream", "download") and (
                 overwrite_manual
                 or (not (game["video_url"] if "video_url" in game.keys() else "") and not game["video_path"])
@@ -776,7 +790,7 @@ class ScraperManager:
         _replace_media("screenshots", "screenshot_path", merged.screenshot_url)
         _replace_media("logos", "logo_path", merged.logo_url)
 
-        video_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
+        video_mode = self._resolve_video_mode(platform, field_prefs)
         cur_vid_url = (game["video_url"] if "video_url" in game.keys() else "") or ""
         vid_src_url = merged.video_url or cur_vid_url
         if video_mode != "off" and vid_src_url:
@@ -884,12 +898,20 @@ class ScraperManager:
         """Scraping in batch per una piattaforma (o tutte se platform_id is None)."""
         plat_cache = {p["id"]: p for p in self.db.list_platforms()}
         games = self.db.list_games(platform_id=platform_id)
-        video_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
+        if platform_id is not None and platform_id in plat_cache:
+            video_mode = self._resolve_video_mode(plat_cache[platform_id])
+        else:
+            video_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
+
+        def _game_video_mode(g_row: sqlite3.Row) -> str:
+            pl = plat_cache.get(g_row["platform_id"])
+            return self._resolve_video_mode(pl) if pl is not None else video_mode
 
         def _has_video_for_mode(g_row: sqlite3.Row) -> bool:
-            if video_mode == "stream":
+            vm = _game_video_mode(g_row)
+            if vm == "stream":
                 return bool((g_row["video_url"] if "video_url" in g_row.keys() else "") or "")
-            if video_mode == "download":
+            if vm == "download":
                 return bool((g_row["video_path"] if "video_path" in g_row.keys() else "") or "")
             return True
 
@@ -988,9 +1010,10 @@ class ScraperManager:
             extra_before = _count_extra_shots(g_row)
             ok, _msg = self.scrape_game(g_row, plat_row, overwrite_manual=not only_missing)
             cur_g = self.db.get_game(g_row["id"]) or g_row
+            g_vm = _game_video_mode(cur_g)
             has_vid_after = _has_video_for_mode(cur_g)
             vid_new = (not had_vid_before) and has_vid_after
-            vid_miss = (video_mode != "off") and (not has_vid_after)
+            vid_miss = (g_vm != "off") and (not has_vid_after)
             extra_after = _count_extra_shots(cur_g)
             shot_count = (1 if cur_g["screenshot_path"] else 0) + extra_after
 
@@ -1010,7 +1033,7 @@ class ScraperManager:
                 "boxart": bool(cur_g["boxart_path"]),
                 "logo": bool(cur_g["logo_path"]),
                 "screenshots": shot_count,
-                "video_mode": video_mode,
+                "video_mode": g_vm,
                 "video": has_vid_after,
                 "release_year": bool(cur_g["release_year"]),
                 "developer": bool(cur_g["developer"]),
@@ -1023,9 +1046,9 @@ class ScraperManager:
 
             miss_keys = [k for k, col in _check_fields if not cur_g[col]]
             if vid_miss:
-                if video_mode == "stream":
+                if g_vm == "stream":
                     miss_keys.insert(3 if len(miss_keys) >= 3 else len(miss_keys), "video_link")
-                elif video_mode == "download":
+                elif g_vm == "download":
                     miss_keys.insert(3 if len(miss_keys) >= 3 else len(miss_keys), "video_downloaded")
             item = {
                 "platform": plat_row["name"],
