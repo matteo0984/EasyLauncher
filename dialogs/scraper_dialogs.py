@@ -380,6 +380,13 @@ class MetadataSettingsWidget(QWidget):
         vid_row.addStretch(1)
         lay.addLayout(vid_row)
         lay.addWidget(make_hint(t("meta_video_hint")))
+        self.video_account_warn = make_hint(t("meta_video_account_warn"))
+        self.video_account_warn.setStyleSheet("color: #f58a1f; font-size: 11px;")
+        self.video_account_warn.setVisible(cur_vm != "off")
+        self.video_mode_cb.currentIndexChanged.connect(
+            lambda _i: self.video_account_warn.setVisible((self.video_mode_cb.currentData() or "stream") != "off")
+        )
+        lay.addWidget(self.video_account_warn)
 
         # --- 2. Account / Chiavi API (opzionali, collassabile) ---
         api_hdr_row = QHBoxLayout()
