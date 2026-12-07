@@ -287,6 +287,8 @@ class ScreenScraper(BaseScraper):
         box3d_candidates: list[dict] = []
         wheel_hd_candidates: list[dict] = []
         wheel_candidates: list[dict] = []
+        video_norm_candidates: list[dict] = []
+        video_candidates: list[dict] = []
         shot_urls: list[str] = []
         for m in jeu.get("medias") or []:
             mt = m.get("type", "")
@@ -301,12 +303,17 @@ class ScreenScraper(BaseScraper):
                 wheel_hd_candidates.append(m)
             elif mt == "wheel":
                 wheel_candidates.append(m)
+            elif mt == "video-normalized":
+                video_norm_candidates.append(m)
+            elif mt == "video":
+                video_candidates.append(m)
             elif mt in ("ss", "sstitle"):
                 if u not in shot_urls:
                     shot_urls.append(u)
         shot_url = shot_urls[0] if shot_urls else ""
         box_url = pick_media(box2d_candidates) or pick_media(box3d_candidates)
         logo_url = pick_media(wheel_hd_candidates) or pick_media(wheel_candidates)
+        video_url = pick_media(video_norm_candidates) or pick_media(video_candidates)
 
         rating = None
         note = (jeu.get("note") or {}).get("text")
@@ -332,6 +339,7 @@ class ScreenScraper(BaseScraper):
             boxart_url=box_url,
             screenshot_url=shot_url,
             logo_url=logo_url,
+            video_url=video_url,
             extra={"screenshots": shot_urls[:10]},
         )
 
@@ -1090,6 +1098,11 @@ class SteamScraper(BaseScraper):
 
         shots = data.get("screenshots") or []
         shot_url = shots[0].get("path_full", "") if shots else (data.get("header_image") or "")
+        movies = data.get("movies") or []
+        vid_url = ""
+        if movies and isinstance(movies[0], dict):
+            mp4 = movies[0].get("mp4") or {}
+            vid_url = (mp4.get("480") or mp4.get("max") or "").strip()
 
         return ScrapeResult(
             source=self.name,
@@ -1102,6 +1115,7 @@ class SteamScraper(BaseScraper):
             boxart_url=box_url,
             screenshot_url=shot_url,
             logo_url=data.get("header_image") or "",
+            video_url=vid_url,
         )
 
 
@@ -1735,6 +1749,7 @@ class ArcadeDBScraper(BaseScraper):
             boxart_url=(it.get("url_image_flyer") or it.get("url_image_cabinet") or "").strip(),
             logo_url=(it.get("url_image_marquee") or it.get("url_image_title") or "").strip(),
             screenshot_url=(it.get("url_image_ingame") or "").strip(),
+            video_url=(it.get("url_video_shortplay") or it.get("url_video_shortplay_hd") or "").strip(),
         )
 
 

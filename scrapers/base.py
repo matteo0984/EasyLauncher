@@ -34,6 +34,7 @@ class ScrapeResult:
     boxart_url: str = ""
     screenshot_url: str = ""
     logo_url: str = ""
+    video_url: str = ""
     extra: dict = field(default_factory=dict)
 
     def has_text(self) -> bool:
@@ -66,6 +67,8 @@ class ScrapeResult:
             self.screenshot_url = other.screenshot_url
         if not self.logo_url and other.logo_url:
             self.logo_url = other.logo_url
+        if not self.video_url and other.video_url:
+            self.video_url = other.video_url
 
 
 def _norm(text: str) -> str:
