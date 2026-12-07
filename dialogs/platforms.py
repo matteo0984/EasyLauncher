@@ -342,9 +342,9 @@ class PlatformDialog(QDialog):
 
         self.video_mode_cb = QComboBox()
         for lbl, code in (
-            ("Streaming (online, 0 MB)", "stream"),
-            ("Video scaricato (file locale MP4)", "local"),
-            ("Disattivati", "off"),
+            (t("plat_video_stream"), "stream"),
+            (t("plat_video_local"), "local"),
+            (t("plat_video_off"), "off"),
         ):
             self.video_mode_cb.addItem(lbl, code)
         if self.plat is not None and "video_mode" in self.plat.keys():
@@ -357,8 +357,8 @@ class PlatformDialog(QDialog):
         self.video_mode_cb.setCurrentIndex(vm_idx if vm_idx >= 0 else 0)
         if self.parent_id is not None:
             self.video_mode_cb.setEnabled(False)
-            self.video_mode_cb.setToolTip("Ereditato dalla piattaforma principale")
-        form.addRow("Riproduzione video:", self.video_mode_cb)
+            self.video_mode_cb.setToolTip(t("plat_video_inherited"))
+        form.addRow(t("plat_video_lbl"), self.video_mode_cb)
 
         lay.addLayout(form)
 

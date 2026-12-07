@@ -339,7 +339,7 @@ class GameEditDialog(QDialog):
         form.addRow(t("lbl_status") + ":", self.status_cb)
         form.addRow("", self.fav_chk)
         form.addRow("Descrizione / Trama:", self.desc_ed)
-        tabs.addTab(gen_tab, "Generale")
+        tabs.addTab(gen_tab, t("tab_general"))
 
         # --- Tab Media (anteprima stile Playnite) ---
         media_tab = QWidget()
@@ -495,34 +495,34 @@ class GameEditDialog(QDialog):
         media_grid.addWidget(shot_card, 2, 1)
         media_grid.setRowStretch(1, 3)
         media_grid.setRowStretch(2, 2)
-        tabs.addTab(media_tab, "Foto")
+        tabs.addTab(media_tab, t("tab_photos"))
 
         # --- Tab Video ---
         video_tab = QWidget()
         vid_lay = QVBoxLayout(video_tab)
         vid_lay.setSpacing(12)
 
-        link_grp = QGroupBox("Collegamento streaming (URL)")
+        link_grp = QGroupBox(t("vid_link_grp"))
         link_lay = QHBoxLayout(link_grp)
         link_lay.setSpacing(8)
         self.vid_url_ed = QLineEdit()
         self.vid_url_ed.setPlaceholderText("https://...")
-        self.vid_url_clear_btn = QPushButton("Cancella link")
+        self.vid_url_clear_btn = QPushButton(t("vid_clear_link"))
         self.vid_url_clear_btn.clicked.connect(lambda: self.vid_url_ed.clear())
         link_lay.addWidget(self.vid_url_ed, 1)
         link_lay.addWidget(self.vid_url_clear_btn)
         vid_lay.addWidget(link_grp)
 
-        loc_grp = QGroupBox("Video locale (scaricato o file manuale)")
+        loc_grp = QGroupBox(t("vid_local_grp"))
         loc_vlay = QVBoxLayout(loc_grp)
         loc_vlay.setSpacing(8)
         loc_row = QHBoxLayout()
         loc_row.setSpacing(8)
         self.vid_path_ed = QLineEdit()
-        self.vid_path_ed.setPlaceholderText("Nessun file video locale")
-        self.vid_browse_btn = QPushButton("Sfoglia…")
+        self.vid_path_ed.setPlaceholderText(t("vid_local_ph"))
+        self.vid_browse_btn = QPushButton(t("vid_browse"))
         self.vid_browse_btn.clicked.connect(self._browse_local_video)
-        self.vid_delete_btn = QPushButton("Elimina video scaricato")
+        self.vid_delete_btn = QPushButton(t("vid_delete_btn"))
         self.vid_delete_btn.clicked.connect(self._delete_downloaded_video)
         loc_row.addWidget(self.vid_path_ed, 1)
         loc_row.addWidget(self.vid_browse_btn)
@@ -534,10 +534,7 @@ class GameEditDialog(QDialog):
         loc_vlay.addWidget(self.vid_status_lbl)
         vid_lay.addWidget(loc_grp)
 
-        vid_hint = QLabel(
-            "Puoi visualizzare o modificare manualmente sia il collegamento streaming che il file video locale.\n"
-            "Per scegliere quale fonte riprodurre (Streaming o Video scaricato), modifica l'apposita voce «Riproduzione video» in Modifica Piattaforma."
-        )
+        vid_hint = QLabel(t("vid_tab_hint"))
         vid_hint.setObjectName("MutedHint")
         vid_hint.setStyleSheet("color: #f58a1f; font-size: 11.5px;")
         vid_hint.setWordWrap(True)
@@ -546,15 +543,42 @@ class GameEditDialog(QDialog):
 
         self.vid_path_ed.textChanged.connect(lambda _t: self._sync_video_tab_state())
         self._delete_local_video = False
-        tabs.addTab(video_tab, "Video")
+        tabs.addTab(video_tab, t("tab_video"))
 
-        btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        btns.accepted.connect(self._save)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        btn_bar = QHBoxLayout()
+        btn_bar.addStretch(1)
+        self._saved_any = False
+        self._saved_snapshot: Optional[tuple] = None
+        self.save_btn = QPushButton(t("btn_save"))
+        self.save_btn.setObjectName("AccentButton")
+        self.save_btn.setStyleSheet(
+            "QPushButton#AccentButton:disabled { background-color: #1f232c; color: #5c6375; border: 1px solid #2b303c; }"
+        )
+        self.save_btn.setEnabled(False)
+        self.save_btn.clicked.connect(self._save)
+        self.close_btn = QPushButton(t("btn_close"))
+        self.close_btn.clicked.connect(self._on_close)
+        btn_bar.addWidget(self.save_btn)
+        btn_bar.addWidget(self.close_btn)
+        lay.addLayout(btn_bar)
         self.title_ed.setFocus()
 
         self._load_fields()
+        self._saved_snapshot = self._snapshot_fields()
+        self._update_dirty_state()
+
+        for ed in (
+            self.title_ed, self.year_ed, self.genre_ed, self.dev_ed,
+            self.pub_ed, self.players_ed, self.box_ed, self.logo_ed,
+            self.shot_ed, self.vid_url_ed, self.vid_path_ed,
+        ):
+            ed.textChanged.connect(self._update_dirty_state)
+        self.rating_sp.valueChanged.connect(lambda _v: self._update_dirty_state())
+        self.status_cb.currentIndexChanged.connect(lambda _i: self._update_dirty_state())
+        self.fav_chk.toggled.connect(lambda _c: self._update_dirty_state())
+        self.desc_ed.textChanged.connect(self._update_dirty_state)
+        if hasattr(self, "logo_prev") and hasattr(self.logo_prev, "offsets_changed"):
+            self.logo_prev.offsets_changed.connect(self._update_dirty_state)
 
     def _refresh_media_preview(
         self, ed: QLineEdit, dim_lbl: QLabel, prev_lbl: _ScaledPreviewLabel, box_size: QSize
@@ -618,6 +642,7 @@ class GameEditDialog(QDialog):
             self.db.resolve(p) for p in extra_list if p and os.path.isfile(self.db.resolve(p))
         ]
         self._refresh_extra_shots_label()
+        self._update_dirty_state()
         self.desc_ed.setPlainText(g["description"])
 
         self._delete_local_video = False
@@ -628,22 +653,62 @@ class GameEditDialog(QDialog):
         self.vid_path_ed.setText(vid_local if has_local_file else "")
         self._sync_video_tab_state()
 
+    def _snapshot_fields(self) -> tuple:
+        return (
+            self.title_ed.text(),
+            self.year_ed.text(),
+            self.genre_ed.text(),
+            self.dev_ed.text(),
+            self.pub_ed.text(),
+            self.players_ed.text(),
+            round(float(self.rating_sp.value()), 2),
+            self.status_cb.currentData() or "",
+            self.fav_chk.isChecked(),
+            self.desc_ed.toPlainText(),
+            self.box_ed.text(),
+            self.logo_ed.text(),
+            self.shot_ed.text(),
+            tuple(self._extra_shots),
+            round(float(self.logo_prev.offset_x), 4) if hasattr(self, "logo_prev") else 0.5,
+            round(float(self.logo_prev.offset_y), 4) if hasattr(self, "logo_prev") else 0.0,
+            self.vid_url_ed.text(),
+            self.vid_path_ed.text(),
+            bool(self._delete_local_video),
+        )
+
+    def _update_dirty_state(self) -> None:
+        if hasattr(self, "save_btn") and self._saved_snapshot is not None:
+            self.save_btn.setEnabled(self._snapshot_fields() != self._saved_snapshot)
+
+    def _on_close(self) -> None:
+        if self._saved_any:
+            self.accept()
+        else:
+            self.reject()
+
+    def reject(self) -> None:
+        if getattr(self, "_saved_any", False):
+            self.accept()
+            return
+        super().reject()
+
     def _sync_video_tab_state(self) -> None:
         cur_path = self.vid_path_ed.text().strip()
         has_file = bool(cur_path and os.path.isfile(cur_path))
         self.vid_delete_btn.setEnabled(bool(cur_path))
         if has_file:
             sz_mb = os.path.getsize(cur_path) / (1024 * 1024)
-            self.vid_status_lbl.setText(f"File locale presente: {os.path.basename(cur_path)} ({sz_mb:.2f} MB)")
+            self.vid_status_lbl.setText(t("vid_status_present", name=os.path.basename(cur_path), mb=sz_mb))
         elif cur_path:
-            self.vid_status_lbl.setText("Percorso non trovato su disco.")
+            self.vid_status_lbl.setText(t("vid_status_missing_disk"))
         else:
-            self.vid_status_lbl.setText("Nessun video locale presente.")
+            self.vid_status_lbl.setText(t("vid_status_none"))
+        self._update_dirty_state()
 
     def _browse_local_video(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(
             self,
-            "Seleziona video locale",
+            t("vid_browse"),
             self.vid_path_ed.text().strip() or self.db.root,
             "Video (*.mp4 *.webm *.mkv *.avi *.mov *.m4v);;Tutti (*.*)",
         )
@@ -690,10 +755,12 @@ class GameEditDialog(QDialog):
         if dlg.exec() == QDialog.Accepted:
             self._extra_shots = list(dlg.shots)
             self._refresh_extra_shots_label()
+        self._update_dirty_state()
 
     def _clear_extra_screenshots(self) -> None:
         self._extra_shots.clear()
         self._refresh_extra_shots_label()
+        self._update_dirty_state()
 
     def _pick_from_google(self, kind: str, target_ed: QLineEdit) -> None:
         title = self.title_ed.text().strip()
@@ -858,7 +925,12 @@ class GameEditDialog(QDialog):
             description=self.desc_ed.toPlainText().strip(),
             scraped=2,
         )
-        self.accept()
+        self._saved_any = True
+        self._delete_local_video = False
+        if vid_stored:
+            self.vid_path_ed.setText(self.db.resolve(vid_stored))
+        self._saved_snapshot = self._snapshot_fields()
+        self._update_dirty_state()
 
     def done(self, r: int) -> None:
         w = getattr(self, "worker", None)

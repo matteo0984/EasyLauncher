@@ -365,12 +365,10 @@ class MetadataSettingsWidget(QWidget):
         # --- 2. Account / Chiavi API (opzionali, finestra separata) ---
         api_hdr_row = QHBoxLayout()
         api_hdr_row.setSpacing(10)
-        self.api_toggle_btn = QPushButton("Chiavi API (opzionali)…")
+        self.api_toggle_btn = QPushButton(t("api_keys_btn"))
         self.api_toggle_btn.setCursor(Qt.PointingHandCursor)
-        self.api_toggle_btn.setToolTip("Apri la finestra per configurare IGDB, ScreenScraper.fr, TheGamesDB e SteamGridDB")
-        api_hdr_hint = make_hint(
-            "Opzionali: le fonti principali funzionano già senza chiavi; apri per IGDB, ScreenScraper, TheGamesDB e SteamGridDB."
-        )
+        self.api_toggle_btn.setToolTip(t("api_keys_hint"))
+        api_hdr_hint = make_hint(t("api_keys_hint"))
         api_hdr_row.addWidget(self.api_toggle_btn)
         api_hdr_row.addWidget(api_hdr_hint, 1)
         lay.addLayout(api_hdr_row)
@@ -483,7 +481,7 @@ class MetadataSettingsWidget(QWidget):
         )
 
         self._api_dlg = QDialog(self.window())
-        self._api_dlg.setWindowTitle("Chiavi API (opzionali)")
+        self._api_dlg.setWindowTitle(t("api_keys_title"))
         self._api_dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self._api_dlg.setAttribute(Qt.WA_TranslucentBackground, True)
         self._api_dlg.setWindowModality(Qt.WindowModal)
@@ -502,14 +500,14 @@ class MetadataSettingsWidget(QWidget):
         api_dlg_lay.addWidget(self.api_section, 1)
         api_btn_row = QHBoxLayout()
         api_btn_row.addStretch(1)
-        self._api_save_btn = QPushButton("Salva")
+        self._api_save_btn = QPushButton(t("btn_save"))
         self._api_save_btn.setObjectName("AccentButton")
         self._api_save_btn.setStyleSheet(
             "QPushButton#AccentButton:disabled { background-color: #1f232c; color: #5c6375; border: 1px solid #2b303c; }"
         )
         self._api_save_btn.setEnabled(False)
         self._api_save_btn.clicked.connect(self.save_to_config)
-        api_close_btn = QPushButton("Chiudi")
+        api_close_btn = QPushButton(t("btn_close"))
         api_close_btn.clicked.connect(self._api_dlg.accept)
         api_btn_row.addWidget(self._api_save_btn)
         api_btn_row.addWidget(api_close_btn)
@@ -532,12 +530,10 @@ class MetadataSettingsWidget(QWidget):
         # --- 3. Matrice Fonti Metadati per Campo (finestra separata) ---
         adv_hdr_row = QHBoxLayout()
         adv_hdr_row.setSpacing(10)
-        self.adv_toggle_btn = QPushButton("Impostazioni avanzate per piattaforma…")
+        self.adv_toggle_btn = QPushButton(t("adv_settings_btn"))
         self.adv_toggle_btn.setCursor(Qt.PointingHandCursor)
-        self.adv_toggle_btn.setToolTip("Apri la finestra per personalizzare la priorità delle fonti per ogni piattaforma e campo")
-        adv_hdr_hint = make_hint(
-            "Le impostazioni ottimali sono già pronte, ma puoi personalizzare le fonti da usare e la loro priorità per ogni piattaforma singolarmente."
-        )
+        self.adv_toggle_btn.setToolTip(t("adv_settings_hint"))
+        adv_hdr_hint = make_hint(t("adv_settings_hint"))
         adv_hdr_row.addWidget(self.adv_toggle_btn)
         adv_hdr_row.addWidget(adv_hdr_hint, 1)
         lay.addLayout(adv_hdr_row)
@@ -721,7 +717,7 @@ class MetadataSettingsWidget(QWidget):
         adv_lay.addWidget(self.video_account_warn)
 
         self._adv_dlg = QDialog(self.window())
-        self._adv_dlg.setWindowTitle("Impostazioni avanzate per piattaforma")
+        self._adv_dlg.setWindowTitle(t("adv_settings_title"))
         self._adv_dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self._adv_dlg.setAttribute(Qt.WA_TranslucentBackground, True)
         self._adv_dlg.setWindowModality(Qt.WindowModal)
@@ -740,14 +736,14 @@ class MetadataSettingsWidget(QWidget):
         adv_dlg_lay.addWidget(self.adv_section, 1)
         adv_btn_row = QHBoxLayout()
         adv_btn_row.addStretch(1)
-        self._adv_save_btn = QPushButton("Salva")
+        self._adv_save_btn = QPushButton(t("btn_save"))
         self._adv_save_btn.setObjectName("AccentButton")
         self._adv_save_btn.setStyleSheet(
             "QPushButton#AccentButton:disabled { background-color: #1f232c; color: #5c6375; border: 1px solid #2b303c; }"
         )
         self._adv_save_btn.setEnabled(False)
         self._adv_save_btn.clicked.connect(self.save_to_config)
-        adv_close_btn = QPushButton("Chiudi")
+        adv_close_btn = QPushButton(t("btn_close"))
         adv_close_btn.clicked.connect(self._adv_dlg.accept)
         adv_btn_row.addWidget(self._adv_save_btn)
         adv_btn_row.addWidget(adv_close_btn)
@@ -903,24 +899,16 @@ class MetadataSettingsWidget(QWidget):
         scr_vm = self.video_mode_cb.currentData() or "stream"
         msg_txt = ""
         if scr_vm == "download" and plat_vm == "stream":
-            msg_txt = (
-                "Per questa piattaforma la riproduzione video è impostata su «Streaming».\n\n"
-                "I video verranno comunque scaricati in memoria/su disco, ma per visualizzarli dovrai cambiare "
-                "l'impostazione in Modifica Piattaforma su «Video scaricato (file locale MP4)»."
-            )
+            msg_txt = t("vid_mismatch_dl_msg")
         elif scr_vm == "stream" and plat_vm == "local":
-            msg_txt = (
-                "Per questa piattaforma la riproduzione video è impostata su «Video scaricato (file locale MP4)».\n\n"
-                "Verranno scaricati i collegamenti streaming, ma per visualizzarli dovrai cambiare "
-                "l'impostazione in Modifica Piattaforma su «Streaming»."
-            )
+            msg_txt = t("vid_mismatch_st_msg")
         if not msg_txt:
             return
         mb = QMessageBox(self)
         mb.setIcon(QMessageBox.Information)
-        mb.setWindowTitle("Modalità video piattaforma")
+        mb.setWindowTitle(t("vid_mismatch_title"))
         mb.setText(msg_txt)
-        edit_btn = mb.addButton("Modifica Piattaforma…", QMessageBox.ActionRole)
+        edit_btn = mb.addButton(t("vid_mismatch_edit_plat_btn"), QMessageBox.ActionRole)
         mb.addButton(QMessageBox.Ok)
         mb.setDefaultButton(QMessageBox.Ok)
         mb.exec()
@@ -1385,31 +1373,21 @@ class ScrapeBatchDialog(QDialog):
                 for p_id in check_pids:
                     if self.db.get_platform_video_mode(p_id) == "stream":
                         mismatched_pid = p_id
-                        confirm_txt = (
-                            "La piattaforma selezionata è impostata per riprodurre i video in «Streaming», "
-                            "mentre lo scraper è impostato su «Download locale».\n\n"
-                            "I video verranno scaricati in memoria/su disco, ma per visualizzarli dovrai cambiare "
-                            "l'impostazione in Modifica Piattaforma.\n\nVuoi continuare comunque?"
-                        )
+                        confirm_txt = t("vid_mismatch_dl_confirm")
                         break
             elif scr_vm == "stream":
                 for p_id in check_pids:
                     if self.db.get_platform_video_mode(p_id) == "local":
                         mismatched_pid = p_id
-                        confirm_txt = (
-                            "La piattaforma selezionata è impostata per riprodurre i «Video scaricati (file locale MP4)», "
-                            "mentre lo scraper è impostato su «Streaming».\n\n"
-                            "Verranno scaricati i collegamenti streaming, ma per visualizzarli dovrai cambiare "
-                            "l'impostazione in Modifica Piattaforma.\n\nVuoi continuare comunque?"
-                        )
+                        confirm_txt = t("vid_mismatch_st_confirm")
                         break
             if confirm_txt and mismatched_pid is not None:
                 mb = QMessageBox(self)
                 mb.setIcon(QMessageBox.Question)
-                mb.setWindowTitle("Conferma modalità video")
+                mb.setWindowTitle(t("vid_mismatch_confirm_title"))
                 mb.setText(confirm_txt)
                 yes_btn = mb.addButton(t("btn_yes"), QMessageBox.YesRole)
-                edit_btn = mb.addButton("Modifica Piattaforma…", QMessageBox.ActionRole)
+                edit_btn = mb.addButton(t("vid_mismatch_edit_plat_btn"), QMessageBox.ActionRole)
                 no_btn = mb.addButton(t("btn_no"), QMessageBox.NoRole)
                 mb.setDefaultButton(yes_btn)
                 mb.exec()
