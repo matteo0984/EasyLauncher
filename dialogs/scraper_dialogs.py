@@ -835,13 +835,13 @@ class MetadataSettingsWidget(QWidget):
         msg_txt = ""
         if scr_vm == "download" and plat_vm == "stream":
             msg_txt = (
-                "In Modifica Piattaforma la riproduzione video è impostata su «Streaming».\n\n"
+                "Per questa piattaforma la riproduzione video è impostata su «Streaming».\n\n"
                 "I video verranno comunque scaricati in memoria/su disco, ma per visualizzarli dovrai cambiare "
                 "l'impostazione in Modifica Piattaforma su «Video scaricato (file locale MP4)»."
             )
         elif scr_vm == "stream" and plat_vm == "local":
             msg_txt = (
-                "In Modifica Piattaforma la riproduzione video è impostata su «Video scaricato (file locale MP4)».\n\n"
+                "Per questa piattaforma la riproduzione video è impostata su «Video scaricato (file locale MP4)».\n\n"
                 "Verranno salvati solo i collegamenti streaming, ma per visualizzarli dovrai cambiare "
                 "l'impostazione in Modifica Piattaforma su «Streaming»."
             )
