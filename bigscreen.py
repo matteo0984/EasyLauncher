@@ -68,6 +68,7 @@ from database import Config, Database
 from dialogs import ChooseFavoriteFolderDialog
 from i18n import get_lang, t
 from launcher import LaunchResult, launch_game
+from ui.video_preview import VideoPreviewWidget
 from ui.widgets import _TranslateSignals, _TranslateTask, _is_text_in_lang
 
 
@@ -1763,6 +1764,7 @@ class BigScreenWindow(QWidget):
         self.detail_photo_lbl.setAlignment(Qt.AlignCenter)
         self.detail_photo_lbl.setMinimumHeight(220)
         self.detail_photo_lbl.setStyleSheet("background: transparent; border: none; color: #8f99ad; font-size: 14px;")
+        self.detail_video = VideoPreviewWidget(self.detail_photo_lbl)
         dpf_lay.addWidget(self.detail_photo_lbl, 1)
 
         nav_row = QHBoxLayout()
@@ -2280,6 +2282,10 @@ class BigScreenWindow(QWidget):
         self._detail_photo_idx = 0
         self.stack.setCurrentIndex(2)
         QTimer.singleShot(0, self._update_detail_photo)
+        vid_local = self.db.resolve(g["video_path"]) if "video_path" in g.keys() and g["video_path"] else ""
+        vid_url = (g["video_url"] if "video_url" in g.keys() else "") or ""
+        vid_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
+        self.detail_video.schedule_play(vid_local, vid_url, vid_mode)
 
     def _detail_nav_rows(self) -> list[list[QPushButton]]:
         rows: list[list[QPushButton]] = []
@@ -2501,12 +2507,14 @@ class BigScreenWindow(QWidget):
             self._poller.set_paused(False)
 
     def _step_detail_photo(self, delta: int) -> None:
+        self.detail_video.stop_and_hide()
         if len(self._detail_photos) <= 1:
             return
         self._detail_photo_idx = (self._detail_photo_idx + delta) % len(self._detail_photos)
         self._update_detail_photo()
 
     def _update_detail_photo(self) -> None:
+        self.detail_video.setGeometry(self.detail_photo_lbl.rect())
         if self._detail_logo_pm is not None and not self._detail_logo_pm.isNull():
             lsz = self.detail_logo_lbl.size()
             if lsz.width() > 20 and lsz.height() > 20:
@@ -2567,6 +2575,7 @@ class BigScreenWindow(QWidget):
             self._load_section(self._cur_section_id, self._cur_section_title, fav=self._cur_section_fav)
 
     def _back_from_detail(self) -> None:
+        self.detail_video.stop_and_hide()
         self.stack.setCurrentIndex(1)
         self.game_grid.setFocus()
 
@@ -2606,6 +2615,7 @@ class BigScreenWindow(QWidget):
                 self.game_meta_lbl.setText(f"Errore avvio: {res.message}")
             return
         if res.process is not None:
+            self.detail_video.stop_and_hide()
             self._active_procs.append(res.process)
             self._poller.set_paused(True)
             if callable(self._on_game_launched):

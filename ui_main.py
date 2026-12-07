@@ -79,6 +79,7 @@ from i18n import LANGUAGES, get_lang, set_lang, t
 from launcher import launch_game
 from scrapers import RetroAchievementsClient
 from ui.theme import _contrast_on_accent, apply_app_theme, apply_window_titlebar, build_qss
+from ui.video_preview import VideoPreviewWidget
 from ui.widgets import (
     BoxArtDelegate,
     GameListModel,
@@ -847,6 +848,8 @@ class MainWindow(QMainWindow):
         self.shot_add_btn.setToolTip("Aggiungi / gestisci foto gameplay extra")
         self.shot_add_btn.clicked.connect(self._open_extra_screenshots_direct)
         self.shot_add_btn.setVisible(False)
+        self.video_preview = VideoPreviewWidget(self.preview_lbl)
+        self._has_game_video = False
 
         self.preview_splitter.setStretchFactor(0, 2)
         self.preview_splitter.setStretchFactor(1, 3)
@@ -1872,6 +1875,12 @@ class MainWindow(QMainWindow):
             self.preview_lbl.setVisible(True)
             self.preview_lbl.setText(t("no_game_selected"))
             self._update_shot_nav()
+            if hasattr(self, "video_preview"):
+                self.video_preview.setGeometry(self.preview_lbl.rect())
+                self.shot_prev_btn.raise_()
+                self.shot_next_btn.raise_()
+                self.shot_idx_lbl.raise_()
+                self.shot_add_btn.raise_()
             self.d_title.setText(t("no_game_title"))
             self.play_btn.setEnabled(False)
             self.fav_btn.setEnabled(False)
@@ -1895,6 +1904,9 @@ class MainWindow(QMainWindow):
             self.translate_btn.setText(t("btn_translate"))
             self.translate_btn.setEnabled(False)
             self.d_desc.setText(t("no_desc"))
+            self._has_game_video = False
+            if hasattr(self, "video_preview"):
+                self.video_preview.stop_and_hide()
             self._schedule_dynamic_blur("")
             return
 
@@ -1996,7 +2008,13 @@ class MainWindow(QMainWindow):
         self._preview_shots = shots
         self._preview_shot_idx = 0
         self._preview_source = shots[0] if shots else None
+        vid_local = self.db.resolve(g["video_path"]) if "video_path" in g.keys() and g["video_path"] else ""
+        vid_url = (g["video_url"] if "video_url" in g.keys() else "") or ""
+        vid_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
+        self._has_game_video = vid_mode != "off" and bool((vid_local and os.path.isfile(vid_local)) or vid_url)
         self._update_preview_pixmap()
+        if hasattr(self, "video_preview"):
+            self.video_preview.schedule_play(vid_local, vid_url, vid_mode)
 
         # Sfondo sfocato dinamico: preferisce screenshot/fanart, altrimenti copertina
         bg_cand = ""
@@ -2150,6 +2168,8 @@ class MainWindow(QMainWindow):
             self._update_preview_pixmap()
 
     def _step_preview_shot(self, delta: int) -> None:
+        if hasattr(self, "video_preview"):
+            self.video_preview.stop_and_hide()
         if len(self._preview_shots) <= 1:
             return
         self._preview_shot_idx = (self._preview_shot_idx + delta) % len(self._preview_shots)
@@ -2273,10 +2293,18 @@ class MainWindow(QMainWindow):
         if self.preview_lbl.isVisible() and self._preview_source is not None and not self._preview_source.isNull():
             self._apply_scaled_pixmap(self.preview_lbl, self._preview_source)
         self._update_shot_nav()
+        if hasattr(self, "video_preview"):
+            self.video_preview.setGeometry(self.preview_lbl.rect())
+            self.shot_prev_btn.raise_()
+            self.shot_next_btn.raise_()
+            self.shot_idx_lbl.raise_()
+            self.shot_add_btn.raise_()
 
     def _update_preview_pixmap(self) -> None:
         has_banner = self._banner_source is not None and not self._banner_source.isNull()
-        has_shot = self._preview_source is not None and not self._preview_source.isNull()
+        has_shot = (self._preview_source is not None and not self._preview_source.isNull()) or getattr(
+            self, "_has_game_video", False
+        )
         visibility_changed = (has_banner != self.banner_lbl.isVisible()) or (has_shot != self.preview_lbl.isVisible())
 
         if has_banner:
@@ -2286,9 +2314,13 @@ class MainWindow(QMainWindow):
             self.banner_lbl.setPixmap(QPixmap())
             self.banner_lbl.setVisible(False)
 
-        if has_shot:
+        if self._preview_source is not None and not self._preview_source.isNull():
             self.preview_lbl.setVisible(True)
             self._apply_scaled_pixmap(self.preview_lbl, self._preview_source)
+        elif getattr(self, "_has_game_video", False):
+            self.preview_lbl.setVisible(True)
+            self.preview_lbl.setPixmap(QPixmap())
+            self.preview_lbl.setText("")
         elif has_banner:
             self.preview_lbl.setPixmap(QPixmap())
             self.preview_lbl.setVisible(False)
@@ -2309,6 +2341,12 @@ class MainWindow(QMainWindow):
                 self.preview_splitter.setSizes([int(tot * 0.42), int(tot * 0.58)])
 
         self._update_shot_nav()
+        if hasattr(self, "video_preview"):
+            self.video_preview.setGeometry(self.preview_lbl.rect())
+            self.shot_prev_btn.raise_()
+            self.shot_next_btn.raise_()
+            self.shot_idx_lbl.raise_()
+            self.shot_add_btn.raise_()
         if has_banner or has_shot:
             QTimer.singleShot(0, self._rescale_previews)
 
@@ -2461,6 +2499,8 @@ class MainWindow(QMainWindow):
                 self._session_timer.start()
         self.statusBar().showMessage(res.message, 5000)
         self._show_game(gid)
+        if hasattr(self, "video_preview"):
+            self.video_preview.stop_and_hide()
 
     def _toggle_favorite(self) -> None:
         if self.current_game_id is None:

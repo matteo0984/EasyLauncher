@@ -252,6 +252,44 @@ class ScraperManager:
             scrapers.append(registry["libretro"])
         return scrapers
 
+    def _download_video(self, url: str, dest_without_ext: str, max_bytes: int = 30 * 1024 * 1024) -> str:
+        """Scarica un video MP4 in streaming (max 30 MB) e restituisce il percorso salvato nel DB."""
+        if not url:
+            return ""
+        os.makedirs(os.path.dirname(dest_without_ext), exist_ok=True)
+        out_path = f"{dest_without_ext}.mp4"
+        tmp_path = f"{out_path}.tmp"
+        total = 0
+        try:
+            with self.session.get(url, stream=True, timeout=max(TIMEOUT, 25)) as r:
+                r.raise_for_status()
+                ctype = (r.headers.get("Content-Type") or "").lower()
+                if ctype.startswith("text/") or "html" in ctype:
+                    return ""
+                with open(tmp_path, "wb") as fh:
+                    for chunk in r.iter_content(chunk_size=128 * 1024):
+                        if not chunk:
+                            continue
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise ValueError("Video troppo grande")
+                        fh.write(chunk)
+            if total < 4096:
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+                return ""
+            os.replace(tmp_path, out_path)
+            return self.db.store(out_path)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            return ""
+
     def _download_image(
         self,
         url: str,
@@ -522,8 +560,16 @@ class ScraperManager:
             needed_sources = _fast_first + [s for s in needed_sources if s not in _fast_first]
 
             _attr_map = {"boxart": "boxart_url", "screenshot": "screenshot_url", "logo": "logo_url"}
+            video_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
+            need_video = video_mode in ("stream", "download") and (
+                overwrite_manual
+                or (not (game["video_url"] if "video_url" in game.keys() else "") and not game["video_path"])
+            )
 
             def _source_still_needed(sname: str) -> bool:
+                if need_video and sname in ("screenscraper", "adb", "steam"):
+                    if not any(getattr(r, "video_url", "") for r in cache.values()):
+                        return True
                 for fkey, fcfg in field_prefs.items():
                     if not fcfg.get("enabled", True):
                         continue
@@ -615,6 +661,18 @@ class ScraperManager:
                         return val
                 return None
 
+            picked_video = ""
+            for sname in ("screenscraper", "adb", "steam"):
+                r_vid = cache.get(sname)
+                if r_vid is not None and getattr(r_vid, "video_url", ""):
+                    picked_video = r_vid.video_url
+                    break
+            if not picked_video:
+                for r_vid in cache.values():
+                    if getattr(r_vid, "video_url", ""):
+                        picked_video = r_vid.video_url
+                        break
+
             merged = ScrapeResult(
                 title=_pick("title", "title") or "",
                 description=_pick("description", "description") or "",
@@ -627,6 +685,7 @@ class ScraperManager:
                 boxart_url=_pick("boxart", "boxart_url") or "",
                 screenshot_url=_pick("screenshot", "screenshot_url") or "",
                 logo_url=_pick("logo", "logo_url") or "",
+                video_url=picked_video,
             )
             if not merged.boxart_url and query_title != game["title"]:
                 fb_orig = self._find_cover_fallbacks(game["title"], platform["name"], game["rom_file"], registry)
@@ -711,6 +770,20 @@ class ScraperManager:
         _replace_media("boxart", "boxart_path", merged.boxart_url)
         _replace_media("screenshots", "screenshot_path", merged.screenshot_url)
         _replace_media("logos", "logo_path", merged.logo_url)
+
+        video_mode = str(self.config.get("video_mode", "stream") or "stream").lower()
+        cur_vid_url = (game["video_url"] if "video_url" in game.keys() else "") or ""
+        if video_mode != "off" and merged.video_url:
+            if not cur_vid_url or overwrite_manual:
+                updates["video_url"] = merged.video_url
+            if video_mode == "download" and (not game["video_path"] or overwrite_manual):
+                try:
+                    v_target = self.db.media_file(platform, "videos", game["rom_file"])
+                    v_stored = self._download_video(merged.video_url, v_target)
+                    if v_stored:
+                        updates["video_path"] = v_stored
+                except Exception:
+                    pass
 
         # Scarica eventuali foto gameplay extra (1..3) tutte diverse tra loro e dalla principale
         shot_cfg = field_prefs.get("screenshot", {}) if field_prefs else {}
