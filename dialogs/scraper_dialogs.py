@@ -480,7 +480,16 @@ class MetadataSettingsWidget(QWidget):
             )
         )
 
-        self._api_dlg = QDialog(self.window())
+        class _ConfirmSubDialog(QDialog):
+            def __init__(sub_self, parent_w, check_fn):
+                super().__init__(parent_w)
+                sub_self._check_fn = check_fn
+
+            def reject(sub_self) -> None:
+                if sub_self._check_fn():
+                    super().reject()
+
+        self._api_dlg = _ConfirmSubDialog(self.window(), lambda: self._confirm_close_subdialog())
         self._api_dlg.setWindowTitle(t("api_keys_title"))
         self._api_dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self._api_dlg.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -508,7 +517,7 @@ class MetadataSettingsWidget(QWidget):
         self._api_save_btn.setEnabled(False)
         self._api_save_btn.clicked.connect(self.save_to_config)
         api_close_btn = QPushButton(t("btn_close"))
-        api_close_btn.clicked.connect(self._api_dlg.accept)
+        api_close_btn.clicked.connect(self._api_dlg.reject)
         api_btn_row.addWidget(self._api_save_btn)
         api_btn_row.addWidget(api_close_btn)
         api_dlg_lay.addLayout(api_btn_row)
@@ -717,7 +726,7 @@ class MetadataSettingsWidget(QWidget):
         vid_chk_ctrl.toggled.connect(_on_video_chk_toggled)
         adv_lay.addWidget(self.video_account_warn)
 
-        self._adv_dlg = QDialog(self.window())
+        self._adv_dlg = _ConfirmSubDialog(self.window(), lambda: self._confirm_close_subdialog())
         self._adv_dlg.setWindowTitle(t("adv_settings_title"))
         self._adv_dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self._adv_dlg.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -745,7 +754,7 @@ class MetadataSettingsWidget(QWidget):
         self._adv_save_btn.setEnabled(False)
         self._adv_save_btn.clicked.connect(self.save_to_config)
         adv_close_btn = QPushButton(t("btn_close"))
-        adv_close_btn.clicked.connect(self._adv_dlg.accept)
+        adv_close_btn.clicked.connect(self._adv_dlg.reject)
         adv_btn_row.addWidget(self._adv_save_btn)
         adv_btn_row.addWidget(adv_close_btn)
         adv_dlg_lay.addLayout(adv_btn_row)
@@ -823,7 +832,7 @@ class MetadataSettingsWidget(QWidget):
         self.reset_defaults_btn.clicked.connect(on_reset_defaults)
         lay.addStretch(1)
 
-        # Barra inferiore fissa
+        # Barra inferiore fissa (nessun tasto Salva inline: la lingua si salva subito e le finestre separate hanno il proprio Salva)
         bottom = QHBoxLayout()
         note = QLabel("Impostazioni salvate in data/config.json nella cartella del programma.")
         note.setObjectName("MutedHint")
@@ -835,21 +844,15 @@ class MetadataSettingsWidget(QWidget):
             self.saved_lbl = QLabel("")
             self.saved_lbl.setStyleSheet("color: #f58a1f; font-weight: bold;")
             self._saved_timer.timeout.connect(lambda: self.saved_lbl.setText(""))
-            self.save_btn = QPushButton(t("meta_save_btn"))
-            self.save_btn.setObjectName("AccentButton")
-            self.save_btn.setStyleSheet(
-                "QPushButton#AccentButton:disabled { background-color: #1f232c; color: #5c6375; border: 1px solid #2b303c; }"
-            )
-            self.save_btn.clicked.connect(self._save_inline)
             bottom.addWidget(self.saved_lbl)
-            bottom.addWidget(self.save_btn)
         outer.addLayout(bottom)
 
         self._saved_snapshot: dict = self._build_payload()
         self._update_dirty_state()
 
-        # Collega tutti i controlli al rilevamento modifiche
-        self.lang_cb.currentIndexChanged.connect(self._update_dirty_state)
+        # Salvataggio automatico quando si cambia lingua, rilevamento modifiche per il resto
+        self._apply_matrix_from_fn = _apply_matrix_from
+        self.lang_cb.currentIndexChanged.connect(lambda _i: self._on_lang_changed())
         self.plat_scope_cb.currentIndexChanged.connect(lambda _i: self._update_dirty_state())
         for chk, combo in self._field_controls.values():
             chk.stateChanged.connect(self._update_dirty_state)
@@ -943,6 +946,49 @@ class MetadataSettingsWidget(QWidget):
             "metadata_language": self.lang_cb.currentData() or "it",
             "video_mode": (self.video_mode_cb.currentData() or "stream") if self._field_controls["video"][0].isChecked() else "off",
         }
+
+    def _on_lang_changed(self) -> None:
+        self.save_to_config()
+        if hasattr(self, "saved_lbl"):
+            self.saved_lbl.setText(t("meta_saved_msg"))
+            self._saved_timer.start(2000)
+
+    def _restore_from_snapshot(self) -> None:
+        snap = self._saved_snapshot
+        k = snap.get("api_keys", {}) or {}
+        self.tgdb_ed.setText(k.get("thegamesdb", ""))
+        self.ss_user_ed.setText(k.get("screenscraper_user", ""))
+        self.ss_pass_ed.setText(k.get("screenscraper_password", ""))
+        self.igdb_id_ed.setText(k.get("igdb_client_id", ""))
+        self.igdb_sec_ed.setText(k.get("igdb_client_secret", ""))
+        self.sgdb_key_ed.setText(k.get("steamgriddb", ""))
+        self._global_draft = json.loads(json.dumps(snap.get("metadata_fields", {}) or {}))
+        self._per_plat_draft = json.loads(json.dumps(snap.get("metadata_fields_by_platform", {}) or {}))
+        pkey = str(self.plat_scope_cb.currentData() or self._active_plat_key or "")
+        src = self._per_plat_draft.get(pkey, self._global_draft) if pkey else self._global_draft
+        self._apply_matrix_from_fn(src, pkey)
+        self._update_dirty_state()
+
+    def _confirm_close_subdialog(self) -> bool:
+        if self._build_payload() == self._saved_snapshot:
+            return True
+        mb = QMessageBox(self.window())
+        mb.setIcon(QMessageBox.Question)
+        mb.setWindowTitle(t("unsaved_changes_title"))
+        mb.setText(t("unsaved_changes_msg"))
+        save_b = mb.addButton(t("btn_save"), QMessageBox.AcceptRole)
+        disc_b = mb.addButton(t("btn_discard"), QMessageBox.DestructiveRole)
+        mb.addButton(t("btn_cancel_short"), QMessageBox.RejectRole)
+        mb.setDefaultButton(save_b)
+        mb.exec()
+        clicked = mb.clickedButton()
+        if clicked is save_b:
+            self.save_to_config()
+            return True
+        if clicked is disc_b:
+            self._restore_from_snapshot()
+            return True
+        return False
 
     def _update_dirty_state(self) -> None:
         dirty = self._build_payload() != self._saved_snapshot
