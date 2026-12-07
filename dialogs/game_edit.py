@@ -507,9 +507,12 @@ class GameEditDialog(QDialog):
         link_lay.setSpacing(8)
         self.vid_url_ed = QLineEdit()
         self.vid_url_ed.setPlaceholderText("https://...")
+        self.vid_url_preview_btn = QPushButton("▶ " + t("vid_preview_btn"))
+        self.vid_url_preview_btn.clicked.connect(lambda: self._preview_video_source(self.vid_url_ed.text().strip(), is_local=False))
         self.vid_url_clear_btn = QPushButton(t("vid_clear_link"))
         self.vid_url_clear_btn.clicked.connect(lambda: self.vid_url_ed.clear())
         link_lay.addWidget(self.vid_url_ed, 1)
+        link_lay.addWidget(self.vid_url_preview_btn)
         link_lay.addWidget(self.vid_url_clear_btn)
         vid_lay.addWidget(link_grp)
 
@@ -522,10 +525,13 @@ class GameEditDialog(QDialog):
         self.vid_path_ed.setPlaceholderText(t("vid_local_ph"))
         self.vid_browse_btn = QPushButton(t("vid_browse"))
         self.vid_browse_btn.clicked.connect(self._browse_local_video)
+        self.vid_local_preview_btn = QPushButton("▶ " + t("vid_preview_btn"))
+        self.vid_local_preview_btn.clicked.connect(lambda: self._preview_video_source(self.vid_path_ed.text().strip(), is_local=True))
         self.vid_delete_btn = QPushButton(t("vid_delete_btn"))
         self.vid_delete_btn.clicked.connect(self._delete_downloaded_video)
         loc_row.addWidget(self.vid_path_ed, 1)
         loc_row.addWidget(self.vid_browse_btn)
+        loc_row.addWidget(self.vid_local_preview_btn)
         loc_row.addWidget(self.vid_delete_btn)
         loc_vlay.addLayout(loc_row)
         self.vid_status_lbl = QLabel("")
@@ -534,13 +540,62 @@ class GameEditDialog(QDialog):
         loc_vlay.addWidget(self.vid_status_lbl)
         vid_lay.addWidget(loc_grp)
 
+        hint_row = QHBoxLayout()
+        hint_row.setSpacing(10)
         vid_hint = QLabel(t("vid_tab_hint"))
         vid_hint.setObjectName("MutedHint")
         vid_hint.setStyleSheet("color: #f58a1f; font-size: 11.5px;")
         vid_hint.setWordWrap(True)
-        vid_lay.addWidget(vid_hint)
-        vid_lay.addStretch(1)
+        self.vid_edit_plat_btn = QPushButton(t("vid_mismatch_edit_plat_btn"))
+        self.vid_edit_plat_btn.clicked.connect(self._open_edit_platform)
+        hint_row.addWidget(vid_hint, 1)
+        hint_row.addWidget(self.vid_edit_plat_btn, 0, Qt.AlignVCenter)
+        vid_lay.addLayout(hint_row)
 
+        prev_grp = QGroupBox(t("vid_preview_btn"))
+        prev_vlay = QVBoxLayout(prev_grp)
+        prev_vlay.setSpacing(6)
+        self._vid_player = None
+        self._vid_audio = None
+        self._vid_widget = None
+        try:
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+            from PySide6.QtMultimediaWidgets import QVideoWidget
+
+            self._vid_widget = QVideoWidget(prev_grp)
+            self._vid_widget.setMinimumHeight(200)
+            self._vid_widget.setStyleSheet("background-color: #0d0f14; border-radius: 6px;")
+            self._vid_widget.setAspectRatioMode(Qt.KeepAspectRatio)
+            prev_vlay.addWidget(self._vid_widget, 1)
+
+            self._vid_audio = QAudioOutput(self)
+            self._vid_audio.setMuted(True)
+            self._vid_audio.setVolume(0.6)
+            self._vid_player = QMediaPlayer(self)
+            self._vid_player.setAudioOutput(self._vid_audio)
+            self._vid_player.setVideoOutput(self._vid_widget)
+            self._vid_player.errorOccurred.connect(
+                lambda _err, msg: self.vid_prev_lbl.setText(msg or "Errore video")
+            )
+        except Exception:
+            pass
+
+        prev_ctrl = QHBoxLayout()
+        prev_ctrl.setSpacing(8)
+        self.vid_prev_lbl = QLabel("")
+        self.vid_prev_lbl.setObjectName("MutedHint")
+        self.vid_mute_btn = QPushButton("🔇")
+        self.vid_mute_btn.setFixedWidth(34)
+        self.vid_mute_btn.clicked.connect(self._toggle_preview_mute)
+        self.vid_stop_btn = QPushButton("■ " + t("vid_stop_btn"))
+        self.vid_stop_btn.clicked.connect(self._stop_video_preview)
+        prev_ctrl.addWidget(self.vid_prev_lbl, 1)
+        prev_ctrl.addWidget(self.vid_mute_btn)
+        prev_ctrl.addWidget(self.vid_stop_btn)
+        prev_vlay.addLayout(prev_ctrl)
+        vid_lay.addWidget(prev_grp, 1)
+
+        self.vid_url_ed.textChanged.connect(lambda _t: self._sync_video_tab_state())
         self.vid_path_ed.textChanged.connect(lambda _t: self._sync_video_tab_state())
         self._delete_local_video = False
         tabs.addTab(video_tab, t("tab_video"))
@@ -693,8 +748,12 @@ class GameEditDialog(QDialog):
         super().reject()
 
     def _sync_video_tab_state(self) -> None:
+        cur_url = self.vid_url_ed.text().strip()
+        self.vid_url_preview_btn.setEnabled(bool(cur_url))
+        self.vid_url_clear_btn.setEnabled(bool(cur_url))
         cur_path = self.vid_path_ed.text().strip()
         has_file = bool(cur_path and os.path.isfile(cur_path))
+        self.vid_local_preview_btn.setEnabled(has_file)
         self.vid_delete_btn.setEnabled(bool(cur_path))
         if has_file:
             sz_mb = os.path.getsize(cur_path) / (1024 * 1024)
@@ -704,6 +763,49 @@ class GameEditDialog(QDialog):
         else:
             self.vid_status_lbl.setText(t("vid_status_none"))
         self._update_dirty_state()
+
+    def _open_edit_platform(self) -> None:
+        g = self.db.get_game(self.game_id)
+        if g is None:
+            return
+        cur_p = self.db.get_platform(g["platform_id"])
+        while cur_p is not None and ("parent_id" in cur_p.keys()) and cur_p["parent_id"]:
+            cur_p = self.db.get_platform(cur_p["parent_id"])
+        if cur_p is None:
+            return
+        from dialogs.platforms import PlatformDialog
+
+        pdlg = PlatformDialog(self, self.db, plat=cur_p)
+        if pdlg.exec() == QDialog.Accepted:
+            self._saved_any = True
+
+    def _preview_video_source(self, src: str, is_local: bool) -> None:
+        if self._vid_player is None or not src:
+            return
+        qurl = QUrl.fromLocalFile(src) if is_local else QUrl(src)
+        if not qurl.isValid():
+            return
+        self._vid_player.stop()
+        self._vid_player.setSource(qurl)
+        self._vid_player.play()
+        self.vid_prev_lbl.setText(os.path.basename(src) if is_local else src)
+
+    def _stop_video_preview(self) -> None:
+        if self._vid_player is not None:
+            try:
+                self._vid_player.stop()
+                self._vid_player.setSource(QUrl())
+            except Exception:
+                pass
+        if hasattr(self, "vid_prev_lbl"):
+            self.vid_prev_lbl.setText("")
+
+    def _toggle_preview_mute(self) -> None:
+        if self._vid_audio is None:
+            return
+        muted = not self._vid_audio.isMuted()
+        self._vid_audio.setMuted(muted)
+        self.vid_mute_btn.setText("🔇" if muted else "🔊")
 
     def _browse_local_video(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(
@@ -933,6 +1035,7 @@ class GameEditDialog(QDialog):
         self._update_dirty_state()
 
     def done(self, r: int) -> None:
+        self._stop_video_preview()
         w = getattr(self, "worker", None)
         if w is not None and w.isRunning():
             w.wait(2000)
