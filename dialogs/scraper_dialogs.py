@@ -791,30 +791,51 @@ class MetadataSettingsWidget(QWidget):
             out[fkey] = entry
         return out
 
+    def _open_edit_platform(self, plat_id: int) -> None:
+        if self._db is None:
+            return
+        plat_row = self._db.get_platform(plat_id)
+        if plat_row is None:
+            return
+        from dialogs.platforms import PlatformDialog
+
+        pdlg = PlatformDialog(self, self._db, plat=plat_row)
+        pdlg.exec()
+
     def _warn_if_platform_video_mismatch(self) -> None:
         if self._db is None or not self._field_controls["video"][0].isChecked():
             return
         pkey = str(self.plat_scope_cb.currentData() or "")
         if not pkey or not pkey.isdigit():
             return
-        plat_vm = self._db.get_platform_video_mode(int(pkey))
+        pid_int = int(pkey)
+        plat_vm = self._db.get_platform_video_mode(pid_int)
         scr_vm = self.video_mode_cb.currentData() or "stream"
+        msg_txt = ""
         if scr_vm == "download" and plat_vm == "stream":
-            QMessageBox.information(
-                self,
-                "Modalità video piattaforma",
+            msg_txt = (
                 "In Modifica Piattaforma la riproduzione video è impostata su «Streaming».\n\n"
                 "I video verranno comunque scaricati in memoria/su disco, ma per visualizzarli dovrai cambiare "
-                "l'impostazione in Modifica Piattaforma su «Video scaricato (file locale MP4)».",
+                "l'impostazione in Modifica Piattaforma su «Video scaricato (file locale MP4)»."
             )
         elif scr_vm == "stream" and plat_vm == "local":
-            QMessageBox.information(
-                self,
-                "Modalità video piattaforma",
+            msg_txt = (
                 "In Modifica Piattaforma la riproduzione video è impostata su «Video scaricato (file locale MP4)».\n\n"
                 "Verranno salvati solo i collegamenti streaming, ma per visualizzarli dovrai cambiare "
-                "l'impostazione in Modifica Piattaforma su «Streaming».",
+                "l'impostazione in Modifica Piattaforma su «Streaming»."
             )
+        if not msg_txt:
+            return
+        mb = QMessageBox(self)
+        mb.setIcon(QMessageBox.Information)
+        mb.setWindowTitle("Modalità video piattaforma")
+        mb.setText(msg_txt)
+        edit_btn = mb.addButton("Modifica Piattaforma…", QMessageBox.ActionRole)
+        mb.addButton(QMessageBox.Ok)
+        mb.setDefaultButton(QMessageBox.Ok)
+        mb.exec()
+        if mb.clickedButton() is edit_btn:
+            self._open_edit_platform(pid_int)
 
     def _build_payload(self) -> dict:
         global_draft = json.loads(json.dumps(self._global_draft))
@@ -1255,32 +1276,50 @@ class ScrapeBatchDialog(QDialog):
         scr_vm = str(self.config.get("video_mode", "stream") or "stream").lower()
         if scr_vm in ("stream", "download"):
             check_pids = [pid] if pid is not None else [p["id"] for p in self.db.list_platforms() if not p["parent_id"]]
-            plat_vms = {self.db.get_platform_video_mode(p_id) for p_id in check_pids}
-            if scr_vm == "download" and "stream" in plat_vms:
-                ans = QMessageBox.question(
-                    self,
-                    "Conferma modalità video",
-                    "La piattaforma selezionata è impostata per riprodurre i video in «Streaming», "
-                    "mentre lo scraper è impostato su «Download locale».\n\n"
-                    "I video verranno scaricati in memoria/su disco, ma per visualizzarli dovrai cambiare "
-                    "l'impostazione in Modifica Piattaforma.\n\nVuoi continuare comunque?",
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.Yes,
-                )
-                if ans != QMessageBox.Yes:
+            mismatched_pid: Optional[int] = None
+            confirm_txt = ""
+            if scr_vm == "download":
+                for p_id in check_pids:
+                    if self.db.get_platform_video_mode(p_id) == "stream":
+                        mismatched_pid = p_id
+                        confirm_txt = (
+                            "La piattaforma selezionata è impostata per riprodurre i video in «Streaming», "
+                            "mentre lo scraper è impostato su «Download locale».\n\n"
+                            "I video verranno scaricati in memoria/su disco, ma per visualizzarli dovrai cambiare "
+                            "l'impostazione in Modifica Piattaforma.\n\nVuoi continuare comunque?"
+                        )
+                        break
+            elif scr_vm == "stream":
+                for p_id in check_pids:
+                    if self.db.get_platform_video_mode(p_id) == "local":
+                        mismatched_pid = p_id
+                        confirm_txt = (
+                            "La piattaforma selezionata è impostata per riprodurre i «Video scaricati (file locale MP4)», "
+                            "mentre lo scraper è impostato su «Streaming».\n\n"
+                            "Verranno salvati solo i collegamenti streaming, ma per visualizzarli dovrai cambiare "
+                            "l'impostazione in Modifica Piattaforma.\n\nVuoi continuare comunque?"
+                        )
+                        break
+            if confirm_txt and mismatched_pid is not None:
+                mb = QMessageBox(self)
+                mb.setIcon(QMessageBox.Question)
+                mb.setWindowTitle("Conferma modalità video")
+                mb.setText(confirm_txt)
+                yes_btn = mb.addButton(t("btn_yes"), QMessageBox.YesRole)
+                edit_btn = mb.addButton("Modifica Piattaforma…", QMessageBox.ActionRole)
+                no_btn = mb.addButton(t("btn_no"), QMessageBox.NoRole)
+                mb.setDefaultButton(yes_btn)
+                mb.exec()
+                clicked = mb.clickedButton()
+                if clicked is edit_btn:
+                    plat_row = self.db.get_platform(mismatched_pid)
+                    if plat_row is not None:
+                        from dialogs.platforms import PlatformDialog
+
+                        pdlg = PlatformDialog(self, self.db, plat=plat_row)
+                        pdlg.exec()
                     return
-            elif scr_vm == "stream" and "local" in plat_vms:
-                ans = QMessageBox.question(
-                    self,
-                    "Conferma modalità video",
-                    "La piattaforma selezionata è impostata per riprodurre i «Video scaricati (file locale MP4)», "
-                    "mentre lo scraper è impostato su «Streaming».\n\n"
-                    "Verranno salvati solo i collegamenti streaming, ma per visualizzarli dovrai cambiare "
-                    "l'impostazione in Modifica Piattaforma.\n\nVuoi continuare comunque?",
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.Yes,
-                )
-                if ans != QMessageBox.Yes:
+                if clicked is not yes_btn:
                     return
         self._missing_report = None
         self.export_btn.setEnabled(False)
