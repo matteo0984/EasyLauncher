@@ -536,7 +536,7 @@ class MetadataSettingsWidget(QWidget):
         self.adv_toggle_btn.setCursor(Qt.PointingHandCursor)
         self.adv_toggle_btn.setToolTip("Apri la finestra per personalizzare la priorità delle fonti per ogni piattaforma e campo")
         adv_hdr_hint = make_hint(
-            "Le fonti ottimali sono già preimpostate, ma puoi personalizzare l'ordine di priorità per ogni singola piattaforma e campo."
+            "Le impostazioni ottimali sono già pronte, ma puoi personalizzare le fonti da usare e la loro priorità per ogni piattaforma singolarmente."
         )
         adv_hdr_row.addWidget(self.adv_toggle_btn)
         adv_hdr_row.addWidget(adv_hdr_hint, 1)
