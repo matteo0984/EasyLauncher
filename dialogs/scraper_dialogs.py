@@ -159,6 +159,7 @@ _METADATA_FIELDS: list[tuple[str, str, list[str]]] = [
     ("boxart", "Immagine di copertina", ["libretro", "nintendo", "launchbox", "steamgriddb", "adb", "screenscraper", "thegamesdb", "igdb", "steam", "gog", "wikipedia", "wikidata"]),
     ("logo", "Logo / Locandina", ["libretro", "launchbox", "steamgriddb", "adb", "screenscraper", "steam", "gog", "thegamesdb", "igdb", "wikipedia", "wikidata"]),
     ("screenshot", "Screenshot", ["libretro", "launchbox", "adb", "screenscraper", "igdb", "thegamesdb", "steam", "gog"]),
+    ("video", "Video", ["screenscraper", "adb", "steam"]),
 ]
 
 
@@ -513,34 +514,6 @@ class MetadataSettingsWidget(QWidget):
         adv_lay = QVBoxLayout(self.adv_section)
         adv_lay.setContentsMargins(0, 4, 0, 4)
         adv_lay.setSpacing(8)
-
-        # Modalita' Anteprima Video (spostata in Impostazioni avanzate)
-        vid_row = QHBoxLayout()
-        vid_row.setSpacing(10)
-        vid_lbl = QLabel(t("meta_video_lbl"))
-        self.video_mode_cb = QComboBox()
-        for v_lbl, v_code in (
-            (t("meta_video_stream"), "stream"),
-            (t("meta_video_download"), "download"),
-            (t("meta_video_off"), "off"),
-        ):
-            self.video_mode_cb.addItem(v_lbl, v_code)
-        cur_vm = str(config.get("video_mode", "stream") or "stream").lower()
-        v_idx = self.video_mode_cb.findData(cur_vm)
-        self.video_mode_cb.setCurrentIndex(v_idx if v_idx >= 0 else 0)
-        vid_row.addWidget(vid_lbl)
-        vid_row.addWidget(self.video_mode_cb)
-        vid_row.addStretch(1)
-        adv_lay.addLayout(vid_row)
-        adv_lay.addWidget(make_hint(t("meta_video_hint")))
-        self.video_account_warn = make_hint(t("meta_video_account_warn"))
-        self.video_account_warn.setStyleSheet("color: #f58a1f; font-size: 11px;")
-        self.video_account_warn.setVisible(cur_vm != "off")
-        self.video_mode_cb.currentIndexChanged.connect(
-            lambda _i: self.video_account_warn.setVisible((self.video_mode_cb.currentData() or "stream") != "off")
-        )
-        adv_lay.addWidget(self.video_account_warn)
-
         adv_lay.addWidget(make_section_title(t("meta_sources_title")))
 
         self._global_draft: dict = json.loads(json.dumps(saved_fields)) if saved_fields else {}
@@ -633,6 +606,13 @@ class MetadataSettingsWidget(QWidget):
         self.extra_shots_cb.setToolTip(t("meta_extra_shots_tip"))
         self.extra_shots_cb.setMinimumWidth(96)
 
+        self.video_mode_cb = QComboBox(matrix_frame)
+        self.video_mode_cb.addItem(t("meta_video_stream"), "stream")
+        self.video_mode_cb.addItem(t("meta_video_download"), "download")
+        self.video_mode_cb.setMinimumWidth(145)
+        self.video_mode_cb.setToolTip(t("meta_video_hint"))
+        cur_vm = str(config.get("video_mode", "stream") or "stream").lower()
+
         active_fields = (
             self._per_plat_draft.get(self._active_plat_key, self._global_draft)
             if self._active_plat_key
@@ -640,7 +620,7 @@ class MetadataSettingsWidget(QWidget):
         )
         for row_idx, (fkey, flabel, default_srcs) in enumerate(_METADATA_FIELDS):
             f_cfg = active_fields.get(fkey, {})
-            enabled = f_cfg.get("enabled", True)
+            enabled = f_cfg.get("enabled", False if (fkey == "video" and cur_vm == "off") else True)
             active_srcs = f_cfg.get("sources", default_srcs)
 
             lbl = QLabel(flabel)
@@ -662,12 +642,37 @@ class MetadataSettingsWidget(QWidget):
                 shot_lay.addWidget(src_combo, 1)
                 shot_lay.addWidget(self.extra_shots_cb, 0)
                 matrix_lay.addWidget(shot_wrap, row_idx, 2)
+            elif fkey == "video":
+                vm_val = str(f_cfg.get("mode") or (cur_vm if cur_vm in ("stream", "download") else "stream")).lower()
+                vm_idx = self.video_mode_cb.findData(vm_val)
+                self.video_mode_cb.setCurrentIndex(vm_idx if vm_idx >= 0 else 0)
+                src_combo.setEnabled(bool(enabled))
+                self.video_mode_cb.setEnabled(bool(enabled))
+                vid_wrap = QWidget(matrix_frame)
+                vid_wrap_lay = QHBoxLayout(vid_wrap)
+                vid_wrap_lay.setContentsMargins(0, 0, 0, 0)
+                vid_wrap_lay.setSpacing(6)
+                vid_wrap_lay.addWidget(src_combo, 1)
+                vid_wrap_lay.addWidget(self.video_mode_cb, 0)
+                matrix_lay.addWidget(vid_wrap, row_idx, 2)
             else:
                 matrix_lay.addWidget(src_combo, row_idx, 2)
             self._field_controls[fkey] = (chk, src_combo)
 
         matrix_lay.setColumnStretch(2, 1)
         adv_lay.addWidget(matrix_frame)
+        self.video_account_warn = make_hint(t("meta_video_account_warn"))
+        self.video_account_warn.setStyleSheet("color: #f58a1f; font-size: 11px;")
+        vid_chk_ctrl, vid_src_ctrl = self._field_controls["video"]
+        self.video_account_warn.setVisible(vid_chk_ctrl.isChecked())
+
+        def _on_video_chk_toggled(checked: bool) -> None:
+            vid_src_ctrl.setEnabled(checked)
+            self.video_mode_cb.setEnabled(checked)
+            self.video_account_warn.setVisible(checked)
+
+        vid_chk_ctrl.toggled.connect(_on_video_chk_toggled)
+        adv_lay.addWidget(self.video_account_warn)
         self.adv_section.setVisible(False)
         lay.addWidget(self.adv_section)
 
@@ -696,6 +701,10 @@ class MetadataSettingsWidget(QWidget):
                     ex_val = max(0, min(3, int(f_cfg.get("extra_count", 0) or 0)))
                     ex_idx = self.extra_shots_cb.findData(ex_val)
                     self.extra_shots_cb.setCurrentIndex(ex_idx if ex_idx >= 0 else 0)
+                elif fkey == "video" and f_cfg.get("mode") in ("stream", "download"):
+                    vm_idx = self.video_mode_cb.findData(f_cfg.get("mode"))
+                    if vm_idx >= 0:
+                        self.video_mode_cb.setCurrentIndex(vm_idx)
 
         def _on_scope_changed() -> None:
             _snapshot_matrix()
@@ -759,6 +768,8 @@ class MetadataSettingsWidget(QWidget):
             chk.stateChanged.connect(self._update_dirty_state)
             combo.changed.connect(self._update_dirty_state)
         self.extra_shots_cb.currentIndexChanged.connect(lambda _i: self._update_dirty_state())
+        self.video_mode_cb.currentIndexChanged.connect(lambda _i: self._update_dirty_state())
+        self.video_mode_cb.activated.connect(self._warn_if_platform_video_mismatch)
         apply_all_btn.clicked.connect(self._update_dirty_state)
         select_all_btn.clicked.connect(self._update_dirty_state)
         deselect_all_btn.clicked.connect(self._update_dirty_state)
@@ -775,8 +786,35 @@ class MetadataSettingsWidget(QWidget):
             }
             if fkey == "screenshot":
                 entry["extra_count"] = max(0, min(3, int(self.extra_shots_cb.currentData() or 0)))
+            elif fkey == "video":
+                entry["mode"] = self.video_mode_cb.currentData() or "stream"
             out[fkey] = entry
         return out
+
+    def _warn_if_platform_video_mismatch(self) -> None:
+        if self._db is None or not self._field_controls["video"][0].isChecked():
+            return
+        pkey = str(self.plat_scope_cb.currentData() or "")
+        if not pkey or not pkey.isdigit():
+            return
+        plat_vm = self._db.get_platform_video_mode(int(pkey))
+        scr_vm = self.video_mode_cb.currentData() or "stream"
+        if scr_vm == "download" and plat_vm == "stream":
+            QMessageBox.information(
+                self,
+                "Modalità video piattaforma",
+                "In Modifica Piattaforma la riproduzione video è impostata su «Streaming».\n\n"
+                "I video verranno comunque scaricati in memoria/su disco, ma per visualizzarli dovrai cambiare "
+                "l'impostazione in Modifica Piattaforma su «Video scaricato (file locale MP4)».",
+            )
+        elif scr_vm == "stream" and plat_vm == "local":
+            QMessageBox.information(
+                self,
+                "Modalità video piattaforma",
+                "In Modifica Piattaforma la riproduzione video è impostata su «Video scaricato (file locale MP4)».\n\n"
+                "Verranno salvati solo i collegamenti streaming, ma per visualizzarli dovrai cambiare "
+                "l'impostazione in Modifica Piattaforma su «Streaming».",
+            )
 
     def _build_payload(self) -> dict:
         global_draft = json.loads(json.dumps(self._global_draft))
@@ -803,7 +841,7 @@ class MetadataSettingsWidget(QWidget):
             "metadata_fields": global_draft,
             "metadata_fields_by_platform": per_plat_draft,
             "metadata_language": self.lang_cb.currentData() or "it",
-            "video_mode": self.video_mode_cb.currentData() or "stream",
+            "video_mode": (self.video_mode_cb.currentData() or "stream") if self._field_controls["video"][0].isChecked() else "off",
         }
 
     def _update_dirty_state(self) -> None:
@@ -1214,6 +1252,36 @@ class ScrapeBatchDialog(QDialog):
 
         # Salva automaticamente eventuali modifiche fatte nella tab Impostazione Metadati prima di avviare
         self.settings_w.save_to_config()
+        scr_vm = str(self.config.get("video_mode", "stream") or "stream").lower()
+        if scr_vm in ("stream", "download"):
+            check_pids = [pid] if pid is not None else [p["id"] for p in self.db.list_platforms() if not p["parent_id"]]
+            plat_vms = {self.db.get_platform_video_mode(p_id) for p_id in check_pids}
+            if scr_vm == "download" and "stream" in plat_vms:
+                ans = QMessageBox.question(
+                    self,
+                    "Conferma modalità video",
+                    "La piattaforma selezionata è impostata per riprodurre i video in «Streaming», "
+                    "mentre lo scraper è impostato su «Download locale».\n\n"
+                    "I video verranno scaricati in memoria/su disco, ma per visualizzarli dovrai cambiare "
+                    "l'impostazione in Modifica Piattaforma.\n\nVuoi continuare comunque?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.Yes,
+                )
+                if ans != QMessageBox.Yes:
+                    return
+            elif scr_vm == "stream" and "local" in plat_vms:
+                ans = QMessageBox.question(
+                    self,
+                    "Conferma modalità video",
+                    "La piattaforma selezionata è impostata per riprodurre i «Video scaricati (file locale MP4)», "
+                    "mentre lo scraper è impostato su «Streaming».\n\n"
+                    "Verranno salvati solo i collegamenti streaming, ma per visualizzarli dovrai cambiare "
+                    "l'impostazione in Modifica Piattaforma.\n\nVuoi continuare comunque?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.Yes,
+                )
+                if ans != QMessageBox.Yes:
+                    return
         self._missing_report = None
         self.export_btn.setEnabled(False)
         self.export_btn.setVisible(False)

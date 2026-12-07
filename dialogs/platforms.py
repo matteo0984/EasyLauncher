@@ -339,6 +339,27 @@ class PlatformDialog(QDialog):
         form.addRow("Cartella ROM (opzionale):", rom_row)
         form.addRow("", scan_opts_w)
         form.addRow("Estensioni supportate:", self.ext_ed)
+
+        self.video_mode_cb = QComboBox()
+        for lbl, code in (
+            ("Streaming (online, 0 MB)", "stream"),
+            ("Video scaricato (file locale MP4)", "local"),
+            ("Disattivati", "off"),
+        ):
+            self.video_mode_cb.addItem(lbl, code)
+        if self.plat is not None and "video_mode" in self.plat.keys():
+            cur_vm = (self.plat["video_mode"] or "stream").lower()
+        elif self.parent_id is not None:
+            cur_vm = self.db.get_platform_video_mode(self.parent_id)
+        else:
+            cur_vm = "stream"
+        vm_idx = self.video_mode_cb.findData(cur_vm)
+        self.video_mode_cb.setCurrentIndex(vm_idx if vm_idx >= 0 else 0)
+        if self.parent_id is not None:
+            self.video_mode_cb.setEnabled(False)
+            self.video_mode_cb.setToolTip("Ereditato dalla piattaforma principale")
+        form.addRow("Riproduzione video:", self.video_mode_cb)
+
         lay.addLayout(form)
 
         # Sezione abbinamento emulatori
@@ -711,6 +732,7 @@ class PlatformDialog(QDialog):
 
         scan_sub = 1 if self.scan_subdirs_chk.isChecked() else 0
         keep_str = 1 if (scan_sub and self.keep_structure_chk.isChecked()) else 0
+        vid_mode = self.video_mode_cb.currentData() or "stream"
 
         try:
             if self.plat is None:
@@ -723,6 +745,7 @@ class PlatformDialog(QDialog):
                     logo_path=logo_final,
                     scan_subdirs=scan_sub,
                     keep_structure=keep_str,
+                    video_mode=vid_mode,
                 )
                 if self.parent_id is None:
                     from scraper import get_platform_default_fields
@@ -746,6 +769,7 @@ class PlatformDialog(QDialog):
                     logo_path=logo_final,
                     scan_subdirs=scan_sub,
                     keep_structure=keep_str,
+                    video_mode=vid_mode,
                 )
         except sqlite3.IntegrityError as exc:
             if "UNIQUE" in str(exc).upper():

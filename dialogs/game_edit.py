@@ -502,17 +502,6 @@ class GameEditDialog(QDialog):
         vid_lay = QVBoxLayout(video_tab)
         vid_lay.setSpacing(12)
 
-        src_grp = QGroupBox("Sorgente video attiva")
-        src_lay = QVBoxLayout(src_grp)
-        src_lay.setSpacing(6)
-        self.vid_rb_stream = QRadioButton("Usa collegamento streaming (URL)")
-        self.vid_rb_local = QRadioButton("Usa video locale (scaricato o inserito manualmente)")
-        self.vid_rb_off = QRadioButton("Disattiva video per questo gioco")
-        src_lay.addWidget(self.vid_rb_stream)
-        src_lay.addWidget(self.vid_rb_local)
-        src_lay.addWidget(self.vid_rb_off)
-        vid_lay.addWidget(src_grp)
-
         link_grp = QGroupBox("Collegamento streaming (URL)")
         link_lay = QHBoxLayout(link_grp)
         link_lay.setSpacing(8)
@@ -546,19 +535,15 @@ class GameEditDialog(QDialog):
         vid_lay.addWidget(loc_grp)
 
         vid_hint = QLabel(
-            "• Quando è attivo un video locale/scaricato, il campo collegamento streaming è disabilitato.\n"
-            "• Puoi disattivare il video scaricato selezionando «Usa collegamento streaming (URL)», "
-            "oppure eliminarlo definitivamente dal disco con «Elimina video scaricato».\n"
-            "• Puoi anche disattivare il link scegliendo «Usa video locale» e selezionando un file video dal PC."
+            "Puoi visualizzare o modificare manualmente sia il collegamento streaming che il file video locale.\n"
+            "Per scegliere quale fonte riprodurre (Streaming o Video scaricato), modifica l'apposita voce «Riproduzione video» in Modifica Piattaforma."
         )
         vid_hint.setObjectName("MutedHint")
+        vid_hint.setStyleSheet("color: #f58a1f; font-size: 11.5px;")
         vid_hint.setWordWrap(True)
         vid_lay.addWidget(vid_hint)
         vid_lay.addStretch(1)
 
-        self.vid_rb_stream.toggled.connect(self._sync_video_tab_state)
-        self.vid_rb_local.toggled.connect(self._sync_video_tab_state)
-        self.vid_rb_off.toggled.connect(self._sync_video_tab_state)
         self.vid_path_ed.textChanged.connect(lambda _t: self._sync_video_tab_state())
         self._delete_local_video = False
         tabs.addTab(video_tab, "Video")
@@ -639,26 +624,11 @@ class GameEditDialog(QDialog):
         vid_local = self.db.resolve(g["video_path"]) if ("video_path" in g.keys() and g["video_path"]) else ""
         has_local_file = bool(vid_local and os.path.isfile(vid_local))
         vid_url = (g["video_url"] if "video_url" in g.keys() else "") or ""
-        vid_pref = (g["video_pref"] if "video_pref" in g.keys() else "") or ""
         self.vid_url_ed.setText(vid_url)
         self.vid_path_ed.setText(vid_local if has_local_file else "")
-        if vid_pref == "off":
-            self.vid_rb_off.setChecked(True)
-        elif vid_pref == "stream":
-            self.vid_rb_stream.setChecked(True)
-        elif vid_pref == "local" or (not vid_pref and has_local_file):
-            self.vid_rb_local.setChecked(True)
-        else:
-            self.vid_rb_stream.setChecked(True)
         self._sync_video_tab_state()
 
     def _sync_video_tab_state(self) -> None:
-        use_stream = self.vid_rb_stream.isChecked()
-        use_local = self.vid_rb_local.isChecked()
-        self.vid_url_ed.setEnabled(use_stream)
-        self.vid_url_clear_btn.setEnabled(use_stream)
-        self.vid_path_ed.setEnabled(use_local)
-        self.vid_browse_btn.setEnabled(use_local)
         cur_path = self.vid_path_ed.text().strip()
         has_file = bool(cur_path and os.path.isfile(cur_path))
         self.vid_delete_btn.setEnabled(bool(cur_path))
@@ -681,17 +651,11 @@ class GameEditDialog(QDialog):
             return
         self._delete_local_video = False
         self.vid_path_ed.setText(chosen)
-        self.vid_rb_local.setChecked(True)
         self._sync_video_tab_state()
 
     def _delete_downloaded_video(self) -> None:
         self._delete_local_video = True
         self.vid_path_ed.clear()
-        if self.vid_rb_local.isChecked():
-            if self.vid_url_ed.text().strip():
-                self.vid_rb_stream.setChecked(True)
-            else:
-                self.vid_rb_off.setChecked(True)
         self._sync_video_tab_state()
 
     def _refresh_extra_shots_label(self) -> None:
@@ -870,7 +834,6 @@ class GameEditDialog(QDialog):
                     os.remove(old_norm)
             except (ValueError, OSError):
                 pass
-        new_vid_pref = "local" if self.vid_rb_local.isChecked() else ("off" if self.vid_rb_off.isChecked() else "stream")
         new_vid_url = self.vid_url_ed.text().strip()
 
         self.db.update_game(
@@ -892,7 +855,6 @@ class GameEditDialog(QDialog):
             extra_screenshots=json.dumps(extra_stored),
             video_path=vid_stored,
             video_url=new_vid_url,
-            video_pref=new_vid_pref,
             description=self.desc_ed.toPlainText().strip(),
             scraped=2,
         )
