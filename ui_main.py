@@ -382,6 +382,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "start_fullscreen_cb"):
             self.start_fullscreen_cb.setText(t("act_start_fullscreen"))
         if hasattr(self, "bigscreen_btn"):
+            self.bigscreen_btn.setText(t("bigscreen_btn_text"))
             self.bigscreen_btn.setToolTip(t("bigscreen_btn_tip"))
         if hasattr(self, "list_view_btn"):
             self.list_view_btn.setText(t("view_list_btn"))
@@ -584,13 +585,13 @@ class MainWindow(QMainWindow):
         self._title_bar._zoom_slot.addSpacing(4)
         self._title_bar._zoom_slot.addWidget(self.grid_view_btn)
 
-        self.bigscreen_btn = QPushButton("")
-        self.bigscreen_btn.setIcon(make_white_gamepad_icon(26))
-        self.bigscreen_btn.setIconSize(QSize(26, 26))
-        self.bigscreen_btn.setFixedSize(38, 30)
+        self.bigscreen_btn = QPushButton(t("bigscreen_btn_text"))
+        self.bigscreen_btn.setIcon(make_white_gamepad_icon(20))
+        self.bigscreen_btn.setIconSize(QSize(20, 20))
+        self.bigscreen_btn.setFixedHeight(28)
         self.bigscreen_btn.setCursor(Qt.PointingHandCursor)
         self.bigscreen_btn.setToolTip(t("bigscreen_btn_tip"))
-        self.bigscreen_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 0px; }")
+        self.bigscreen_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 2px 8px; }")
         self.bigscreen_btn.clicked.connect(self._open_bigscreen)
         self._title_bar._zoom_slot.addSpacing(4)
         self._title_bar._zoom_slot.addWidget(self.bigscreen_btn)
