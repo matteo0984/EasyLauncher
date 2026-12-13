@@ -1436,8 +1436,11 @@ class ScrapeBatchDialog(QDialog):
         self.export_btn.setEnabled(False)
         self.export_btn.setVisible(False)
         self._start_ts = time.monotonic()
-        self.eta_lbl.setText("")
-        self.pbar.setValue(0)
+        self.eta_lbl.setText(t("sc_init_log"))
+        self.pbar.setRange(0, 0)
+        init_html = f'<span style="color:#9aa4b8;">{html.escape(t("sc_init_log"))}</span>'
+        self._log_html_lines.append(init_html)
+        self.log.appendHtml(init_html)
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.bg_btn.setEnabled(True)
@@ -1470,15 +1473,28 @@ class ScrapeBatchDialog(QDialog):
             self.log.appendPlainText(t("sc_stop_requested"))
 
     def _on_progress(self, idx: int, total: int, msg: str) -> None:
-        self.pbar.setMaximum(max(total, 1))
+        if total <= 0:
+            self.pbar.setRange(0, 0)
+            self.eta_lbl.setText(msg)
+            line_html = f'<span style="color:#9aa4b8;">{html.escape(msg)}</span>'
+            self._log_html_lines.append(line_html)
+            self.log.appendHtml(line_html)
+            return
+        self.pbar.setRange(0, total)
         self.pbar.setValue(idx)
         eta = self._format_eta(time.monotonic() - self._start_ts, idx, total) if self._start_ts else ""
         self.eta_lbl.setText(f"{idx} / {total}  •  {t('scrape_eta', eta=eta)}" if eta else f"{idx} / {total}")
-        line_html = self.format_log_html(idx, total, msg)
+        if idx == 0:
+            line_html = f'<span style="color:#f58a1f;">{html.escape(msg)}</span>'
+        else:
+            line_html = self.format_log_html(idx, total, msg)
         self._log_html_lines.append(line_html)
         self.log.appendHtml(line_html)
 
     def _on_completed(self, stats: dict) -> None:
+        if self.pbar.maximum() == 0:
+            self.pbar.setRange(0, 1)
+            self.pbar.setValue(1)
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         self.bg_btn.setEnabled(False)
