@@ -290,15 +290,16 @@ class GameEditDialog(QDialog):
         self.scrape_btn = QPushButton(t("ge_btn_scrape"))
         self.scrape_btn.setObjectName("AccentButton")
         self.scrape_btn.clicked.connect(self._scrape_now)
-        self.meta_settings_btn = QPushButton(t("ge_btn_meta_settings"))
-        self.meta_settings_btn.setToolTip(t("ge_btn_meta_settings_tip"))
-        self.meta_settings_btn.clicked.connect(self._open_metadata_settings)
         self.scrape_status = QLabel("")
         self.scrape_status.setObjectName("MutedHint")
         top_bar.addWidget(self.scrape_btn)
-        top_bar.addWidget(self.meta_settings_btn)
         top_bar.addWidget(self.scrape_status, 1)
         lay.addLayout(top_bar)
+        scrape_hint_lbl = QLabel(t("ge_scrape_hint"))
+        scrape_hint_lbl.setObjectName("MutedHint")
+        scrape_hint_lbl.setWordWrap(True)
+        scrape_hint_lbl.setStyleSheet("font-size: 11px; color: #9ba2b2; margin-bottom: 2px;")
+        lay.addWidget(scrape_hint_lbl)
 
         tabs = QTabWidget()
         lay.addWidget(tabs, 1)
@@ -327,8 +328,6 @@ class GameEditDialog(QDialog):
             ("dropped", "status_dropped"),
         ):
             self.status_cb.addItem(t(lbl_key), code)
-        self.fav_chk = QCheckBox(t("ge_chk_fav"))
-
         self.desc_ed = QPlainTextEdit()
         self.desc_ed.setMinimumHeight(140)
 
@@ -341,7 +340,6 @@ class GameEditDialog(QDialog):
         form.addRow(t("lbl_players"), self.players_ed)
         form.addRow(t("ge_lbl_rating"), self.rating_sp)
         form.addRow(t("lbl_status") + ":", self.status_cb)
-        form.addRow("", self.fav_chk)
         form.addRow(t("ge_lbl_desc"), self.desc_ed)
         tabs.addTab(gen_tab, t("tab_general"))
 
@@ -636,7 +634,6 @@ class GameEditDialog(QDialog):
             ed.textChanged.connect(self._update_dirty_state)
         self.rating_sp.valueChanged.connect(lambda _v: self._update_dirty_state())
         self.status_cb.currentIndexChanged.connect(lambda _i: self._update_dirty_state())
-        self.fav_chk.toggled.connect(lambda _c: self._update_dirty_state())
         self.desc_ed.textChanged.connect(self._update_dirty_state)
         if hasattr(self, "logo_prev") and hasattr(self.logo_prev, "offsets_changed"):
             self.logo_prev.offsets_changed.connect(self._update_dirty_state)
@@ -680,7 +677,6 @@ class GameEditDialog(QDialog):
         st_val = (g["completion_status"] if "completion_status" in g.keys() else "") or ""
         st_idx = self.status_cb.findData(st_val)
         self.status_cb.setCurrentIndex(st_idx if st_idx >= 0 else 0)
-        self.fav_chk.setChecked(bool(g["favorite"]))
         self._loading_fields = True
         try:
             box_resolved = self.db.resolve(g["boxart_path"]) if g["boxart_path"] else ""
@@ -724,7 +720,6 @@ class GameEditDialog(QDialog):
             self.players_ed.text(),
             round(float(self.rating_sp.value()), 2),
             self.status_cb.currentData() or "",
-            self.fav_chk.isChecked(),
             self.desc_ed.toPlainText(),
             self.box_ed.text(),
             self.logo_ed.text(),
@@ -1032,7 +1027,6 @@ class GameEditDialog(QDialog):
             players=self.players_ed.text().strip(),
             rating=self.rating_sp.value() if self.rating_sp.value() > 0 else None,
             completion_status=self.status_cb.currentData() or "",
-            favorite=1 if self.fav_chk.isChecked() else 0,
             boxart_path=box_stored,
             logo_path=logo_stored,
             logo_offset_x=self.logo_prev.offset_x if (logo_stored and hasattr(self, "logo_prev")) else 0.5,
