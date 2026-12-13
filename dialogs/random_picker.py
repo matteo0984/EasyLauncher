@@ -9,14 +9,15 @@ from typing import Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
-    QDialog,
 )
 
 from database import Database
@@ -32,6 +33,8 @@ class RandomGameDialog(QDialog):
         self.chosen_game_id: Optional[int] = None
         self.chosen_platform_id: Optional[int] = None
         self._updating_lists = False
+        self._plat_checks: list[tuple[int, QCheckBox]] = []
+        self._genre_checks: list[tuple[str, QCheckBox]] = []
 
         self.setWindowTitle(t("random_dlg_title"))
         self.resize(740, 540)
@@ -79,6 +82,16 @@ class RandomGameDialog(QDialog):
         cols = QHBoxLayout()
         cols.setSpacing(14)
 
+        scroll_qss = (
+            "QScrollArea { border: 1px solid rgba(255, 255, 255, 0.12); "
+            "border-radius: 8px; background-color: rgba(17, 19, 24, 0.55); }"
+        )
+        chk_qss = (
+            "QCheckBox { padding: 4px 6px; spacing: 8px; font-size: 13px; border-radius: 4px; }"
+            "QCheckBox:hover { background-color: rgba(255, 255, 255, 0.06); }"
+        )
+        self._chk_qss = chk_qss
+
         # --- Colonna Sinistra: Piattaforme ---
         plat_col = QVBoxLayout()
         plat_col.setSpacing(6)
@@ -99,20 +112,30 @@ class RandomGameDialog(QDialog):
         plat_hdr.addWidget(btn_plat_none)
         plat_col.addLayout(plat_hdr)
 
-        self.plat_list = QListWidget()
-        self.plat_list.setStyleSheet(
-            "QListWidget::item { padding: 4px 6px; }"
-        )
+        plat_scroll = QScrollArea()
+        plat_scroll.setWidgetResizable(True)
+        plat_scroll.setFrameShape(QFrame.NoFrame)
+        plat_scroll.setStyleSheet(scroll_qss)
+        plat_container = QWidget()
+        plat_container.setStyleSheet("background: transparent;")
+        plat_list_lay = QVBoxLayout(plat_container)
+        plat_list_lay.setContentsMargins(6, 6, 6, 6)
+        plat_list_lay.setSpacing(2)
+
         for p in self._root_platforms:
             pid = int(p["id"])
             cnt = self._plat_counts.get(pid, 0)
-            it = QListWidgetItem(f"{p['name']} ({cnt})")
-            it.setData(Qt.UserRole, pid)
-            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-            it.setCheckState(Qt.Checked)
-            self.plat_list.addItem(it)
-        self.plat_list.itemChanged.connect(self._on_platforms_changed)
-        plat_col.addWidget(self.plat_list, 1)
+            cb = QCheckBox(f"{p['name']} ({cnt})")
+            cb.setChecked(True)
+            cb.setCursor(Qt.PointingHandCursor)
+            cb.setStyleSheet(chk_qss)
+            cb.toggled.connect(self._on_platforms_changed)
+            plat_list_lay.addWidget(cb)
+            self._plat_checks.append((pid, cb))
+        plat_list_lay.addStretch(1)
+
+        plat_scroll.setWidget(plat_container)
+        plat_col.addWidget(plat_scroll, 1)
         cols.addLayout(plat_col, 1)
 
         # --- Colonna Destra: Generi ---
@@ -135,12 +158,19 @@ class RandomGameDialog(QDialog):
         genre_hdr.addWidget(btn_gen_none)
         genre_col.addLayout(genre_hdr)
 
-        self.genre_list = QListWidget()
-        self.genre_list.setStyleSheet(
-            "QListWidget::item { padding: 4px 6px; }"
-        )
-        self.genre_list.itemChanged.connect(self._update_matching_count)
-        genre_col.addWidget(self.genre_list, 1)
+        genre_scroll = QScrollArea()
+        genre_scroll.setWidgetResizable(True)
+        genre_scroll.setFrameShape(QFrame.NoFrame)
+        genre_scroll.setStyleSheet(scroll_qss)
+        self._genre_container = QWidget()
+        self._genre_container.setStyleSheet("background: transparent;")
+        self._genre_lay = QVBoxLayout(self._genre_container)
+        self._genre_lay.setContentsMargins(6, 6, 6, 6)
+        self._genre_lay.setSpacing(2)
+        self._genre_lay.addStretch(1)
+
+        genre_scroll.setWidget(self._genre_container)
+        genre_col.addWidget(genre_scroll, 1)
         cols.addLayout(genre_col, 1)
 
         root_lay.addLayout(cols, 1)
@@ -180,40 +210,29 @@ class RandomGameDialog(QDialog):
         self._rebuild_genres(initial=True)
 
     def _selected_platform_ids(self) -> set[int]:
-        pids: set[int] = set()
-        for i in range(self.plat_list.count()):
-            it = self.plat_list.item(i)
-            if it.checkState() == Qt.Checked:
-                pids.add(int(it.data(Qt.UserRole)))
-        return pids
+        return {pid for pid, cb in self._plat_checks if cb.isChecked()}
 
     def _selected_genres(self) -> tuple[set[str], bool]:
         """Ritorna (generi selezionati, all_checked)."""
-        sel: set[str] = set()
-        total = self.genre_list.count()
-        for i in range(total):
-            it = self.genre_list.item(i)
-            if it.checkState() == Qt.Checked:
-                sel.add(str(it.data(Qt.UserRole)))
+        sel = {g for g, cb in self._genre_checks if cb.isChecked()}
+        total = len(self._genre_checks)
         return sel, (total == 0 or len(sel) == total)
 
     def _set_all_platforms(self, checked: bool) -> None:
         self._updating_lists = True
-        state = Qt.Checked if checked else Qt.Unchecked
-        for i in range(self.plat_list.count()):
-            self.plat_list.item(i).setCheckState(state)
+        for _pid, cb in self._plat_checks:
+            cb.setChecked(checked)
         self._updating_lists = False
         self._rebuild_genres(initial=False)
 
     def _set_all_genres(self, checked: bool) -> None:
         self._updating_lists = True
-        state = Qt.Checked if checked else Qt.Unchecked
-        for i in range(self.genre_list.count()):
-            self.genre_list.item(i).setCheckState(state)
+        for _g, cb in self._genre_checks:
+            cb.setChecked(checked)
         self._updating_lists = False
         self._update_matching_count()
 
-    def _on_platforms_changed(self, _item: QListWidgetItem) -> None:
+    def _on_platforms_changed(self, _checked: bool) -> None:
         if self._updating_lists:
             return
         self._rebuild_genres(initial=False)
@@ -229,14 +248,23 @@ class RandomGameDialog(QDialog):
         sorted_genres = sorted(genres_set, key=lambda s: s.lower())
 
         self._updating_lists = True
-        self.genre_list.clear()
+        while self._genre_lay.count():
+            item = self._genre_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._genre_checks.clear()
+
         for g in sorted_genres:
-            it = QListWidgetItem(g)
-            it.setData(Qt.UserRole, g)
-            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            cb = QCheckBox(g)
+            cb.setCursor(Qt.PointingHandCursor)
+            cb.setStyleSheet(self._chk_qss)
             is_chk = True if (initial or prev_all or g in prev_checked) else False
-            it.setCheckState(Qt.Checked if is_chk else Qt.Unchecked)
-            self.genre_list.addItem(it)
+            cb.setChecked(is_chk)
+            cb.toggled.connect(self._update_matching_count)
+            self._genre_lay.addWidget(cb)
+            self._genre_checks.append((g, cb))
+        self._genre_lay.addStretch(1)
         self._updating_lists = False
         self._update_matching_count()
 
