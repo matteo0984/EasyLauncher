@@ -73,6 +73,7 @@ from dialogs import (
     LayoutLockDialog,
     PlatformDialog,
     PlatformManagerDialog,
+    RandomGameDialog,
     RetroAchievementsDialog,
     ScrapeBatchDialog,
 )
@@ -1643,19 +1644,65 @@ class MainWindow(QMainWindow):
             self._filter_year = None
         self._update_filter_btn_label()
 
+    def _find_tree_item_by_pid(self, pid: Optional[int]) -> Optional[QTreeWidgetItem]:
+        def _walk(item: QTreeWidgetItem) -> Optional[QTreeWidgetItem]:
+            if item.data(0, Qt.UserRole) == pid:
+                return item
+            for i in range(item.childCount()):
+                found = _walk(item.child(i))
+                if found is not None:
+                    return found
+            return None
+
+        for i in range(self.tree.topLevelItemCount()):
+            found = _walk(self.tree.topLevelItem(i))
+            if found is not None:
+                return found
+        return None
+
     def _pick_random_game(self) -> None:
-        game_rows = [
-            r for r in range(self.model.rowCount())
-            if self.model.index(r, 0).data(ROLE_GAME_ID) is not None
-        ]
-        if not game_rows:
+        dlg = RandomGameDialog(self, self.db)
+        if dlg.exec() != QDialog.Accepted or dlg.chosen_game_id is None:
+            return
+        gid = dlg.chosen_game_id
+        pid = dlg.chosen_platform_id
+
+        def _find_row() -> Optional[int]:
+            for r in range(self.model.rowCount()):
+                if self.model.index(r, 0).data(ROLE_GAME_ID) == gid:
+                    return r
+            return None
+
+        row = _find_row()
+        if row is None:
+            if hasattr(self, "left_stack") and self.left_stack.currentIndex() != 0:
+                if hasattr(self, "_left_tab_group"):
+                    btn0 = self._left_tab_group.button(0)
+                    if btn0 is not None:
+                        btn0.setChecked(True)
+                self.left_stack.setCurrentIndex(0)
+            if hasattr(self, "search_ed") and self.search_ed.text():
+                self.search_ed.blockSignals(True)
+                self.search_ed.clear()
+                self.search_ed.blockSignals(False)
+            self._filter_genre = ""
+            self._filter_year = None
+            self._filter_status = "__all__"
+            self._update_filter_btn_label()
+            tree_item = self._find_tree_item_by_pid(pid)
+            if tree_item is not None:
+                self.tree.setCurrentItem(tree_item)
+            else:
+                self.current_platform_id = pid
+                self.reload_games()
+            row = _find_row()
+
+        if row is None:
             self.statusBar().showMessage(t("random_game_empty"), 3000)
             return
-        row = random.choice(game_rows)
         idx = self.model.index(row, 0)
         self.grid.setCurrentIndex(idx)
         self.grid.scrollTo(idx)
-        gid = idx.data(ROLE_GAME_ID)
         self._show_game(gid)
 
     # ----- Griglia Giochi -----
