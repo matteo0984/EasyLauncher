@@ -549,6 +549,13 @@ class Database:
                 except sqlite3.OperationalError:
                     pass
                 conn.execute("PRAGMA user_version = 14")
+        if version < 15:
+            with conn:
+                try:
+                    conn.execute("ALTER TABLE games ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+                except sqlite3.OperationalError:
+                    pass
+                conn.execute("PRAGMA user_version = 15")
 
     # ----- percorsi -----
     def store(self, path: str) -> str:
@@ -695,13 +702,13 @@ class Database:
         """Piattaforme con il numero di giochi (colonna `game_count`)."""
         where = "WHERE p.parent_id IS NULL " if root_only else ""
         return self._conn().execute(
-            f"SELECT p.*, (SELECT COUNT(*) FROM games g WHERE g.platform_id = p.id) AS game_count "
+            f"SELECT p.*, (SELECT COUNT(*) FROM games g WHERE g.platform_id = p.id AND COALESCE(g.hidden, 0) = 0) AS game_count "
             f"FROM platforms p {where}ORDER BY p.sort_order, p.name COLLATE NOCASE").fetchall()
 
     def list_subplatforms(self, parent_id: int) -> list[sqlite3.Row]:
         """Sotto-sezioni / cartelle figlie di una piattaforma specifica."""
         return self._conn().execute(
-            "SELECT p.*, (SELECT COUNT(*) FROM games g WHERE g.platform_id = p.id) AS game_count "
+            "SELECT p.*, (SELECT COUNT(*) FROM games g WHERE g.platform_id = p.id AND COALESCE(g.hidden, 0) = 0) AS game_count "
             "FROM platforms p WHERE p.parent_id=? ORDER BY p.sort_order, p.name COLLATE NOCASE", (parent_id,)).fetchall()
 
     def reorder_platforms(self, order: list[tuple[int, int]]) -> None:
@@ -783,10 +790,13 @@ class Database:
                    order: str = "title", include_subplatforms: bool = True,
                    favorite_folder_id: Optional[int] = None,
                    genre: str = "", year: Optional[int] = None,
-                   status: Optional[str] = None) -> list[sqlite3.Row]:
+                   status: Optional[str] = None,
+                   include_hidden: bool = False) -> list[sqlite3.Row]:
         """Giochi filtrati; con platform_id=None restituisce tutte le piattaforme.
         Se include_subplatforms e' True, include anche i giochi delle sotto-sezioni."""
         where, params = [], []
+        if not include_hidden:
+            where.append("COALESCE(g.hidden, 0) = 0")
         if platform_id is not None:
             if include_subplatforms:
                 sub_ids = [r["id"] for r in self.list_subplatforms(platform_id)]
@@ -855,9 +865,10 @@ class Database:
     def list_favorite_folders(self) -> list[sqlite3.Row]:
         return self._conn().execute(
             """
-            SELECT f.*, COUNT(fi.game_id) AS game_count
+            SELECT f.*, COUNT(g.id) AS game_count
             FROM favorite_folders f
             LEFT JOIN favorite_items fi ON fi.folder_id = f.id
+            LEFT JOIN games g ON g.id = fi.game_id AND COALESCE(g.hidden, 0) = 0
             GROUP BY f.id
             ORDER BY f.sort_order, f.name COLLATE NOCASE
             """
@@ -960,6 +971,29 @@ class Database:
     def delete_games(self, game_ids: Iterable[int]) -> None:
         with self._conn() as c:
             c.executemany("DELETE FROM games WHERE id=?", [(i,) for i in game_ids])
+
+    def set_game_hidden(self, game_id: int, hidden: bool) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE games SET hidden=? WHERE id=?", (1 if hidden else 0, int(game_id)))
+
+    def list_hidden_games(self) -> list[sqlite3.Row]:
+        return self._conn().execute(
+            """
+            SELECT g.*, COALESCE(p.name, '') AS platform_name
+            FROM games g
+            LEFT JOIN platforms p ON p.id = g.platform_id
+            WHERE COALESCE(g.hidden, 0) = 1
+            ORDER BY g.title COLLATE NOCASE
+            """
+        ).fetchall()
+
+    def restore_hidden_games(self, game_ids: Iterable[int]) -> int:
+        ids = [(int(i),) for i in game_ids]
+        if not ids:
+            return 0
+        with self._conn() as c:
+            c.executemany("UPDATE games SET hidden=0 WHERE id=?", ids)
+        return len(ids)
 
     def record_play(self, game_id: int) -> None:
         with self._conn() as c:

@@ -69,6 +69,7 @@ from dialogs import (
     EmulatorManagerDialog,
     ExtraScreenshotsDialog,
     GameEditDialog,
+    HiddenGamesDialog,
     LayoutLockDialog,
     PlatformDialog,
     PlatformManagerDialog,
@@ -291,9 +292,11 @@ class MainWindow(QMainWindow):
         self.act_scrape.triggered.connect(self._open_batch_scrape)
         self.act_trophies = QAction(t("act_trophies"), self)
         self.act_trophies.triggered.connect(self._open_retroachievements)
+        self.act_hidden_games = QAction(t("act_hidden_games"), self)
+        self.act_hidden_games.triggered.connect(self._open_hidden_games)
         self.act_backup = QAction(t("act_backup"), self)
         self.act_backup.triggered.connect(self._open_backup_restore)
-        self.tools_m.addActions([self.act_plats, self.act_scrape, self.act_trophies])
+        self.tools_m.addActions([self.act_plats, self.act_scrape, self.act_trophies, self.act_hidden_games])
         self.tools_m.addSeparator()
         self.tools_m.addAction(self.act_backup)
 
@@ -356,6 +359,8 @@ class MainWindow(QMainWindow):
         self.act_plats.setText(t("act_plats"))
         self.act_scrape.setText(t("act_scrape"))
         self.act_trophies.setText(t("act_trophies"))
+        if hasattr(self, "act_hidden_games"):
+            self.act_hidden_games.setText(t("act_hidden_games"))
         self.act_backup.setText(t("act_backup"))
 
         self.iface_m.setTitle(t("menu_interface"))
@@ -1848,7 +1853,7 @@ class MainWindow(QMainWindow):
         )
         menu.addAction(t("ctx_open_rom_dir"), lambda: self._open_rom_folder(game))
         menu.addSeparator()
-        menu.addAction(t("ctx_remove_game"), self._remove_selected_game)
+        menu.addAction(t("ctx_hide_game"), self._hide_selected_game)
         menu.exec(self.grid.viewport().mapToGlobal(pos))
 
     # ----- Pannello Dettagli (Colonna Destra) -----
@@ -2532,6 +2537,31 @@ class MainWindow(QMainWindow):
             self._translated_cache.pop(self.current_game_id, None)
             self.thumb_cache.clear()
             self.reload_games()
+
+    def _hide_selected_game(self) -> None:
+        if self.current_game_id is None:
+            return
+        g = self.db.get_game(self.current_game_id)
+        if g:
+            self.db.set_game_hidden(self.current_game_id, True)
+            self.current_game_id = None
+            self.reload_platforms()
+            if hasattr(self, "fav_tree"):
+                self.reload_favorites()
+            self.reload_games()
+            QTimer.singleShot(0, self.reload_games)
+            self.statusBar().showMessage(t("hidden_game_status", title=g["title"]), 5000)
+
+    def _open_hidden_games(self) -> None:
+        dlg = HiddenGamesDialog(self, self.db)
+        dlg.exec()
+        if dlg.restored_count > 0:
+            self.reload_platforms()
+            if hasattr(self, "fav_tree"):
+                self.reload_favorites()
+            self.reload_games()
+            QTimer.singleShot(0, self.reload_games)
+            self.statusBar().showMessage(t("hidden_restored_status", n=dlg.restored_count), 5000)
 
     def _remove_selected_game(self) -> None:
         if self.current_game_id is None:
