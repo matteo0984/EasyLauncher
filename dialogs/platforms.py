@@ -835,7 +835,8 @@ class PlatformManagerDialog(QDialog):
         self.db = db
         self.changed = False
         self.setWindowTitle(t("act_plats"))
-        self.resize(680, 440)
+        self.resize(880, 480)
+        self.setMinimumWidth(840)
 
         lay = QHBoxLayout(self)
         self.tree_w = QTreeWidget()
@@ -843,6 +844,7 @@ class PlatformManagerDialog(QDialog):
         self.tree_w.setIndentation(20)
         self.tree_w.setAnimated(True)
         self.tree_w.setExpandsOnDoubleClick(False)
+        self.tree_w.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.tree_w.setItemDelegate(_TreePillDelegate(self.tree_w))
         pal = self.tree_w.palette()
         pal.setColor(QPalette.Highlight, Qt.transparent)
@@ -865,19 +867,32 @@ class PlatformManagerDialog(QDialog):
         lay.addWidget(self.tree_w, 1)
 
         col = QVBoxLayout()
+        col.setSpacing(6)
         _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
         self.new_btn = QPushButton(t("plat_new_plat_btn"))
         self.new_btn.clicked.connect(self._new)
-        self.edit_btn = QPushButton(t("plat_ctx_edit"))
+        self.scan_all_btn = QPushButton(t("act_scan_all"))
+        self.scan_all_btn.clicked.connect(self._scan_all)
+        col.addWidget(self.new_btn)
+        col.addWidget(self.scan_all_btn)
+
+        col.addSpacing(10)
+        sep = QFrame()
+        sep.setFrameShape(QFrame.HLine)
+        sep.setStyleSheet("background-color: #2b303c; max-height: 1px; border: none;")
+        col.addWidget(sep)
+        col.addSpacing(10)
+
+        self.edit_btn = QPushButton(t("plat_edit_plat_btn"))
         self.edit_btn.setStyleSheet(_btn_dis_css)
         self.edit_btn.clicked.connect(self._edit)
-        self.scan_btn = QPushButton(t("plat_ctx_scan"))
+        self.scan_btn = QPushButton(t("plat_scan_plat_btn"))
         self.scan_btn.setStyleSheet(_btn_dis_css)
         self.scan_btn.clicked.connect(self._scan)
         self.del_btn = QPushButton(t("plat_ctx_del"))
         self.del_btn.setStyleSheet(_btn_dis_css)
         self.del_btn.clicked.connect(self._delete)
-        for b in (self.new_btn, self.edit_btn, self.scan_btn, self.del_btn):
+        for b in (self.edit_btn, self.scan_btn, self.del_btn):
             col.addWidget(b)
         col.addStretch(1)
         close_b = QPushButton(t("dlg_btn_close"))
@@ -1013,6 +1028,19 @@ class PlatformManagerDialog(QDialog):
             self.changed = True
             self._reload()
             self.platforms_changed.emit()
+
+    def _scan_all(self) -> None:
+        added, removed = 0, 0
+        for p in self.db.list_platforms():
+            res = self.db.scan_platform(p["id"])
+            added += res["added"]
+            removed += res["removed"]
+        self.changed = True
+        self._reload()
+        self.platforms_changed.emit()
+        QMessageBox.information(
+            self, t("plat_scan_done_title"), t("scan_all_done", added=added, removed=removed)
+        )
 
     def _scan(self) -> None:
         pid = self._selected_id()
