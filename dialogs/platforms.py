@@ -860,18 +860,24 @@ class PlatformManagerDialog(QDialog):
         self.tree_w.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree_w.customContextMenuRequested.connect(self._on_context_menu)
         self.tree_w.itemDoubleClicked.connect(lambda _it, _col: self._edit())
+        self.tree_w.currentItemChanged.connect(lambda _cur, _prev: self._sync_action_buttons())
         self.list_w = self.tree_w
         lay.addWidget(self.tree_w, 1)
 
         col = QVBoxLayout()
-        for label, slot in (
-            (t("plat_new_plat_btn"), self._new),
-            (t("plat_ctx_edit"), self._edit),
-            (t("plat_ctx_scan"), self._scan),
-            (t("plat_ctx_del"), self._delete),
-        ):
-            b = QPushButton(label)
-            b.clicked.connect(slot)
+        _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
+        self.new_btn = QPushButton(t("plat_new_plat_btn"))
+        self.new_btn.clicked.connect(self._new)
+        self.edit_btn = QPushButton(t("plat_ctx_edit"))
+        self.edit_btn.setStyleSheet(_btn_dis_css)
+        self.edit_btn.clicked.connect(self._edit)
+        self.scan_btn = QPushButton(t("plat_ctx_scan"))
+        self.scan_btn.setStyleSheet(_btn_dis_css)
+        self.scan_btn.clicked.connect(self._scan)
+        self.del_btn = QPushButton(t("plat_ctx_del"))
+        self.del_btn.setStyleSheet(_btn_dis_css)
+        self.del_btn.clicked.connect(self._delete)
+        for b in (self.new_btn, self.edit_btn, self.scan_btn, self.del_btn):
             col.addWidget(b)
         col.addStretch(1)
         close_b = QPushButton(t("dlg_btn_close"))
@@ -881,7 +887,14 @@ class PlatformManagerDialog(QDialog):
 
         self._reload()
 
+    def _sync_action_buttons(self) -> None:
+        has_sel = self._selected_id() is not None
+        self.edit_btn.setEnabled(has_sel)
+        self.scan_btn.setEnabled(has_sel)
+        self.del_btn.setEnabled(has_sel)
+
     def _reload(self) -> None:
+        prev_selected_id = self._selected_id()
         expanded_ids: set[int] = set()
         def _collect_expanded(it: QTreeWidgetItem) -> None:
             if it.isExpanded():
@@ -917,11 +930,11 @@ class PlatformManagerDialog(QDialog):
         def _make_item(p) -> QTreeWidgetItem:
             pid = int(p["id"])
             emus = self.db.platform_emulators(pid)
-            emu_lbl = emus[0]["name"] if emus else "Nessun emulatore"
+            emu_lbl = emus[0]["name"] if emus else t("plat_no_emu")
             sub_rows = children.get(pid, [])
             cnt = _family_count(pid, set()) if sub_rows else int(p["game_count"] or 0)
-            sub_txt = f", {len(sub_rows)} sottocartelle" if sub_rows else ""
-            it = QTreeWidgetItem([f"{p['name']}  ({cnt} giochi{sub_txt})   —   {emu_lbl}"])
+            sub_txt = t("plat_subfolders_count", n=len(sub_rows)) if sub_rows else ""
+            it = QTreeWidgetItem([t("plat_tree_item", name=p["name"], cnt=cnt, sub_txt=sub_txt, emu=emu_lbl)])
             it.setData(0, Qt.UserRole, pid)
             for ch in sub_rows:
                 it.addChild(_make_item(ch))
@@ -943,6 +956,27 @@ class PlatformManagerDialog(QDialog):
 
         for i in range(self.tree_w.topLevelItemCount()):
             _restore_children(self.tree_w.topLevelItem(i))
+
+        target_item: Optional[QTreeWidgetItem] = None
+        if prev_selected_id is not None:
+            def _find_item(it: QTreeWidgetItem) -> Optional[QTreeWidgetItem]:
+                if it.data(0, Qt.UserRole) == prev_selected_id:
+                    return it
+                for idx in range(it.childCount()):
+                    found = _find_item(it.child(idx))
+                    if found is not None:
+                        return found
+                return None
+
+            for i in range(self.tree_w.topLevelItemCount()):
+                target_item = _find_item(self.tree_w.topLevelItem(i))
+                if target_item is not None:
+                    break
+        if target_item is None and self.tree_w.topLevelItemCount() > 0:
+            target_item = self.tree_w.topLevelItem(0)
+        if target_item is not None:
+            self.tree_w.setCurrentItem(target_item)
+        self._sync_action_buttons()
 
     def _selected_id(self) -> Optional[int]:
         it = self.tree_w.currentItem()
