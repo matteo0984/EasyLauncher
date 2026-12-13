@@ -75,7 +75,7 @@ class EmulatorEditDialog(QDialog):
         self.db = db
         self.emu = emu
         self.saved_id: Optional[int] = None
-        self.setWindowTitle("Modifica Emulatore" if emu else "Nuovo Emulatore")
+        self.setWindowTitle(t("emu_edit_title") if emu else t("emu_new_title"))
         self.setMinimumWidth(520)
 
         lay = QVBoxLayout(self)
@@ -84,27 +84,28 @@ class EmulatorEditDialog(QDialog):
         self.name_ed = QLineEdit(emu["name"] if emu else "")
         exe_init = db.resolve(emu["exe_path"]) if emu else ""
         exe_row, self.exe_ed = _browse_row(
-            self, exe_init, file_filter="Eseguibili (*.exe *.bat *.cmd);;Tutti (*.*)"
+            self, exe_init, file_filter=t("emu_exe_filter")
         )
         self.args_ed = QLineEdit(emu["args"] if emu else '"{rom_path}"')
         wd_init = db.resolve(emu["work_dir"]) if (emu and emu["work_dir"]) else ""
         wd_row, self.wd_ed = _browse_row(self, wd_init, choose_dir=True)
 
-        hint = QLabel(
-            'Segnaposto supportati negli argomenti: {rom_path}, {rom_dir}, {rom_name}, {rom_stem}.\n'
-            'Esempio RetroArch: -L cores/snes9x_libretro.dll "{rom_path}"'
-        )
+        hint = QLabel(t("emu_placeholders_help"))
         hint.setObjectName("MutedHint")
         hint.setWordWrap(True)
 
-        form.addRow("Nome Emulatore:", self.name_ed)
-        form.addRow("Eseguibile (.exe):", exe_row)
-        form.addRow("Parametri comando:", self.args_ed)
-        form.addRow("Cartella lavoro (opz.):", wd_row)
+        form.addRow(t("emu_name_lbl"), self.name_ed)
+        form.addRow(t("emu_exe_lbl"), exe_row)
+        form.addRow(t("emu_args_lbl"), self.args_ed)
+        form.addRow(t("emu_workdir_lbl"), wd_row)
         form.addRow("", hint)
         lay.addLayout(form)
 
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        if btns.button(QDialogButtonBox.Save):
+            btns.button(QDialogButtonBox.Save).setText(t("dlg_btn_save"))
+        if btns.button(QDialogButtonBox.Cancel):
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_cancel"))
         btns.accepted.connect(self._save)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
@@ -114,7 +115,7 @@ class EmulatorEditDialog(QDialog):
         name = self.name_ed.text().strip()
         exe = self.exe_ed.text().strip()
         if not name or not exe:
-            QMessageBox.warning(self, "Dati mancanti", "Nome ed eseguibile sono obbligatori.")
+            QMessageBox.warning(self, t("emu_missing_data_title"), t("emu_missing_data_msg"))
             return
         args = self.args_ed.text().strip()
         wd = self.wd_ed.text().strip()
@@ -130,7 +131,7 @@ class EmulatorManagerDialog(QDialog):
     def __init__(self, parent: QWidget, db: Database):
         super().__init__(parent)
         self.db = db
-        self.setWindowTitle("Gestisci Emulatori")
+        self.setWindowTitle(t("emu_mgr_title"))
         self.resize(620, 380)
 
         lay = QHBoxLayout(self)
@@ -141,12 +142,12 @@ class EmulatorManagerDialog(QDialog):
         lay.addWidget(self.list_w, 1)
 
         col = QVBoxLayout()
-        for label, slot in (("Nuovo…", self._new), ("Modifica…", self._edit), ("Elimina", self._delete)):
+        for label, slot in ((t("emu_new_btn"), self._new), (t("plat_ctx_edit"), self._edit), (t("plat_ctx_del"), self._delete)):
             b = QPushButton(label)
             b.clicked.connect(slot)
             col.addWidget(b)
         col.addStretch(1)
-        close_b = QPushButton("Chiudi")
+        close_b = QPushButton(t("dlg_btn_close"))
         close_b.clicked.connect(self.accept)
         col.addWidget(close_b)
         lay.addLayout(col)
@@ -182,7 +183,7 @@ class EmulatorManagerDialog(QDialog):
         if eid is None:
             return
         emu = self.db.get_emulator(eid)
-        if emu and QMessageBox.question(self, "Elimina emulatore", f"Eliminare '{emu['name']}'?") == QMessageBox.Yes:
+        if emu and QMessageBox.question(self, t("emu_del_title"), t("emu_del_confirm", name=emu["name"])) == QMessageBox.Yes:
             self.db.delete_emulator(eid)
             self._reload()
 
@@ -192,9 +193,9 @@ class EmulatorManagerDialog(QDialog):
             return
         self.list_w.setCurrentItem(item)
         menu = QMenu(self)
-        menu.addAction("Modifica Emulatore…", self._edit)
+        menu.addAction(t("emu_edit_action"), self._edit)
         menu.addSeparator()
-        menu.addAction("Elimina Emulatore", self._delete)
+        menu.addAction(t("emu_del_action"), self._delete)
         menu.exec(self.list_w.viewport().mapToGlobal(pos))
 
 

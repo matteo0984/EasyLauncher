@@ -180,30 +180,30 @@ class PlatformDialog(QDialog):
         
         parent_plat = self.db.get_platform(self.parent_id) if self.parent_id else None
         if plat:
-            title = f"Modifica Sotto-sezione ({parent_plat['name']})" if parent_plat else "Modifica Piattaforma"
+            title = t("plat_edit_sub_title", name=parent_plat["name"]) if parent_plat else t("plat_edit_title")
         else:
-            title = f"Nuova Sotto-sezione di {parent_plat['name']}" if parent_plat else "Nuova Piattaforma"
+            title = t("plat_new_sub_title", name=parent_plat["name"]) if parent_plat else t("plat_new_title")
         self.setWindowTitle(title)
         self.resize(640, 620)
 
         lay = QVBoxLayout(self)
         form = QFormLayout()
 
-        name_label = "Nome Sotto-sezione:" if parent_plat else "Nome Piattaforma:"
+        name_label = t("plat_sub_name_lbl") if parent_plat else t("plat_name_lbl")
         self.name_ed = QLineEdit(plat["name"] if plat else "")
 
-        img_filter = f"Immagini ({' '.join('*' + e for e in IMAGE_EXTS)} *.ico);;Tutti (*.*)"
+        img_filter = t("img_files_filter")
         logo_init = db.resolve(plat["logo_path"]) if (plat and "logo_path" in plat.keys() and plat["logo_path"]) else ""
         logo_row, self.logo_ed = _browse_row(self, logo_init, file_filter=img_filter)
         _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
-        self.logo_web_btn = QPushButton("🌐 Cerca su Google")
+        self.logo_web_btn = QPushButton(t("btn_google"))
         self.logo_web_btn.setStyleSheet(_btn_dis_css)
-        self.logo_web_btn.setToolTip("Apre Google Immagini affiancato per trascinare il logo qui")
+        self.logo_web_btn.setToolTip(t("plat_logo_google_tip"))
         self.logo_web_btn.clicked.connect(self._pick_logo_web)
-        self.logo_close_browser_btn = QPushButton("✕ Chiudi browser")
+        self.logo_close_browser_btn = QPushButton(t("btn_close_browser"))
         self.logo_close_browser_btn.setStyleSheet(_btn_dis_css)
         self.logo_close_browser_btn.setEnabled(False)
-        self.logo_close_browser_btn.setToolTip("Chiude la finestra del browser aperta per il logo e riporta la finestra al centro")
+        self.logo_close_browser_btn.setToolTip(t("plat_logo_close_browser_tip"))
         self.logo_close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(self))
 
         def _on_logo_browser_state(is_open: bool) -> None:
@@ -225,7 +225,7 @@ class PlatformDialog(QDialog):
         self.logo_del_btn = QPushButton("🗑")
         self.logo_del_btn.setFixedWidth(34)
         self.logo_del_btn.setStyleSheet("padding: 5px;")
-        self.logo_del_btn.setToolTip("Rimuovi il logo selezionato")
+        self.logo_del_btn.setToolTip(t("plat_logo_remove_tip"))
         self.logo_del_btn.setEnabled(bool(logo_init))
         self.logo_del_btn.clicked.connect(self._clear_logo)
         logo_btns_w = QWidget()
@@ -240,7 +240,7 @@ class PlatformDialog(QDialog):
         icon_init = db.resolve(plat["icon_path"]) if (plat and plat["icon_path"]) else ""
         icons_dir = os.path.join(db.root, "icons")
         icon_row, self.icon_ed = _browse_row(
-            self, icon_init, file_filter="Immagini (*.png *.jpg *.jpeg *.ico *.webp);;Tutti (*.*)",
+            self, icon_init, file_filter=t("img_files_filter"),
             default_dir=icons_dir, prefer_default=True,
         )
         rom_init = db.resolve(plat["rom_dir"]) if (plat and plat["rom_dir"]) else ""
@@ -254,9 +254,9 @@ class PlatformDialog(QDialog):
         scan_opts_lay = QHBoxLayout(scan_opts_w)
         scan_opts_lay.setContentsMargins(0, 0, 0, 0)
         scan_opts_lay.setSpacing(14)
-        self.scan_subdirs_chk = QCheckBox("Scansiona sottocartelle")
+        self.scan_subdirs_chk = QCheckBox(t("plat_scan_subfolders"))
         self.scan_subdirs_chk.setChecked(scan_sub_init)
-        self.keep_structure_chk = QCheckBox("Mantieni struttura cartelle (crea sotto-sezioni)")
+        self.keep_structure_chk = QCheckBox(t("plat_keep_structure"))
         self.keep_structure_chk.setChecked(scan_sub_init and keep_str_init)
         self.keep_structure_chk.setEnabled(scan_sub_init)
 
@@ -275,17 +275,17 @@ class PlatformDialog(QDialog):
         self.preset_cb: Optional[QComboBox] = None
         if plat is None and parent_plat is None:
             self.preset_cb = QComboBox()
-            self.preset_cb.addItem("— Personalizzata (inserisci a mano) —", None)
+            self.preset_cb.addItem(t("plat_custom_preset"), None)
             icons_root = os.path.join(db.root, "icons")
             for p_name, p_icon, p_exts, p_prof in sorted(_PLATFORM_PRESETS, key=lambda x: x[0].lower()):
                 icon_file = os.path.join(icons_root, p_icon)
                 ic = QIcon(icon_file) if os.path.isfile(icon_file) else QIcon()
                 self.preset_cb.addItem(ic, p_name, (p_name, p_icon, p_exts, p_prof))
             self.preset_cb.currentIndexChanged.connect(self._on_preset_selected)
-            form.addRow("Dispositivo / Console:", self.preset_cb)
+            form.addRow(t("plat_device_lbl"), self.preset_cb)
 
         form.addRow(name_label, self.name_ed)
-        form.addRow("Logo (opzionale):", logo_row)
+        form.addRow(t("plat_logo_lbl"), logo_row)
         form.addRow("", logo_btns_w)
 
         _logo_norm_css = (
@@ -296,16 +296,16 @@ class PlatformDialog(QDialog):
         )
         logo_prev_wrap = _DropImageCard(normal_style=_logo_norm_css, hover_style=_logo_hover_css)
         logo_prev_wrap.setObjectName("LogoDropCard")
-        logo_prev_wrap.setToolTip("Trascina qui un logo da Chrome o dal PC")
+        logo_prev_wrap.setToolTip(t("plat_logo_drop_tip"))
         logo_prev_wrap.image_dropped.connect(self.logo_ed.setText)
         logo_prev_wrap.setFixedHeight(114)
         lp_lay = QVBoxLayout(logo_prev_wrap)
         lp_lay.setContentsMargins(6, 4, 6, 4)
         lp_lay.setSpacing(3)
-        self.logo_dim_lbl = QLabel("Nessun logo")
+        self.logo_dim_lbl = QLabel(t("plat_no_logo"))
         self.logo_dim_lbl.setObjectName("MutedHint")
         self.logo_dim_lbl.setStyleSheet("font-size: 11px;")
-        self.logo_preview = _ScaledPreviewLabel("Nessuna anteprima logo")
+        self.logo_preview = _ScaledPreviewLabel(t("plat_no_logo_preview"))
         self.logo_preview.setMinimumWidth(180)
         self.logo_preview.setFixedHeight(84)
         self.logo_preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -317,28 +317,25 @@ class PlatformDialog(QDialog):
         preview_row.setContentsMargins(0, 0, 0, 0)
         preview_row.setSpacing(8)
         preview_row.addWidget(self.logo_preview, 1)
-        self.white_bg_btn = QPushButton("Sfondo bianco")
-        self.white_bg_btn.setToolTip("Applica in automatico uno sfondo bianco dietro il logo")
+        self.white_bg_btn = QPushButton(t("plat_white_bg"))
+        self.white_bg_btn.setToolTip(t("plat_white_bg_tip"))
         self.white_bg_btn.setEnabled(False)
         self.white_bg_btn.clicked.connect(self._apply_white_logo_bg)
         preview_row.addWidget(self.white_bg_btn, 0, Qt.AlignVCenter)
         lp_lay.addLayout(preview_row)
         self.logo_ed.textChanged.connect(self._on_logo_text_changed)
         self._refresh_logo_preview()
-        form.addRow("Anteprima Logo:", logo_prev_wrap)
+        form.addRow(t("plat_logo_preview_lbl"), logo_prev_wrap)
 
-        form.addRow("Icona:", icon_row)
-        icon_credit = QLabel(
-            'Icone predefinite: <a style="color:#9ba2b2;" href="https://github.com/libretro/retroarch-assets">'
-            'Libretro / RetroArch Assets</a> (CC BY 4.0)'
-        )
+        form.addRow(t("plat_icon_lbl"), icon_row)
+        icon_credit = QLabel(t("plat_icon_credit"))
         icon_credit.setObjectName("MutedHint")
         icon_credit.setStyleSheet("font-size: 10.5px; color: #7e8699;")
         icon_credit.setOpenExternalLinks(True)
         form.addRow("", icon_credit)
-        form.addRow("Cartella ROM (opzionale):", rom_row)
+        form.addRow(t("plat_rom_dir_lbl"), rom_row)
         form.addRow("", scan_opts_w)
-        form.addRow("Estensioni supportate:", self.ext_ed)
+        form.addRow(t("plat_exts_lbl"), self.ext_ed)
 
         self.video_mode_cb = QComboBox()
         for lbl, code in (
@@ -364,23 +361,20 @@ class PlatformDialog(QDialog):
 
         # Sezione abbinamento emulatori
         hdr = QHBoxLayout()
-        hdr.addWidget(QLabel("Emulatori abbinati (seleziona uno o più emulatori e scegli il predefinito):"))
-        add_emu_btn = QPushButton("＋ Nuovo Emulatore…")
+        hdr.addWidget(QLabel(t("plat_emus_lbl")))
+        add_emu_btn = QPushButton(t("plat_new_emu_btn"))
         add_emu_btn.clicked.connect(self._quick_new_emulator)
         hdr.addStretch(1)
         hdr.addWidget(add_emu_btn)
         lay.addLayout(hdr)
 
-        emu_hint = QLabel(
-            "L'emulatore <b>Predefinito</b> ha la priorità e avvia i giochi con doppio clic o <b>Avvia Gioco</b>; "
-            "gli altri emulatori abbinati possono essere scelti con il <b>tasto destro del mouse sul gioco → Avvia con…</b>."
-        )
+        emu_hint = QLabel(t("plat_emu_priority_hint"))
         emu_hint.setWordWrap(True)
         emu_hint.setStyleSheet("font-size: 11px; color: #9ba2b2;")
         lay.addWidget(emu_hint)
 
         self.emu_table = QTableWidget(0, 4)
-        self.emu_table.setHorizontalHeaderLabels(["Abbina", "Predefinito", "Emulatore", "Argomenti specifici (opz.)"])
+        self.emu_table.setHorizontalHeaderLabels([t("plat_tbl_link"), t("plat_tbl_default"), t("plat_tbl_emu"), t("plat_tbl_args")])
         self.emu_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.emu_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.emu_table.verticalHeader().setVisible(False)
@@ -392,6 +386,10 @@ class PlatformDialog(QDialog):
         self._populate_emulators()
 
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        if btns.button(QDialogButtonBox.Save):
+            btns.button(QDialogButtonBox.Save).setText(t("dlg_btn_save"))
+        if btns.button(QDialogButtonBox.Cancel):
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_cancel"))
         btns.accepted.connect(self._save)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
@@ -483,9 +481,9 @@ class PlatformDialog(QDialog):
             return
 
         menu = QMenu(self)
-        menu.addAction(f"Modifica '{emu['name']}'…", lambda: self._edit_emulator_by_id(eid))
+        menu.addAction(t("plat_edit_emu_action", name=emu["name"]), lambda: self._edit_emulator_by_id(eid))
         menu.addSeparator()
-        menu.addAction(f"Elimina '{emu['name']}'", lambda: self._delete_emulator_by_id(eid))
+        menu.addAction(t("plat_del_emu_action", name=emu["name"]), lambda: self._delete_emulator_by_id(eid))
         menu.exec(self.emu_table.viewport().mapToGlobal(pos))
 
     def _edit_emulator_by_id(self, eid: int) -> None:
@@ -495,7 +493,7 @@ class PlatformDialog(QDialog):
 
     def _delete_emulator_by_id(self, eid: int) -> None:
         emu = self.db.get_emulator(eid)
-        if emu and QMessageBox.question(self, "Elimina emulatore", f"Eliminare '{emu['name']}'?") == QMessageBox.Yes:
+        if emu and QMessageBox.question(self, t("emu_del_title"), t("emu_del_confirm", name=emu["name"])) == QMessageBox.Yes:
             self.db.delete_emulator(eid)
             self._populate_emulators()
 
@@ -544,11 +542,11 @@ class PlatformDialog(QDialog):
             self.logo_del_btn.setEnabled(bool(path))
         if hasattr(self, "white_bg_btn"):
             if self._logo_has_white_bg:
-                self.white_bg_btn.setText("Rimuovi sfondo bianco")
-                self.white_bg_btn.setToolTip("Ripristina il logo originale senza sfondo bianco")
+                self.white_bg_btn.setText(t("plat_white_bg_remove"))
+                self.white_bg_btn.setToolTip(t("plat_white_bg_remove_tip"))
             else:
-                self.white_bg_btn.setText("Sfondo bianco")
-                self.white_bg_btn.setToolTip("Applica in automatico uno sfondo bianco dietro il logo")
+                self.white_bg_btn.setText(t("plat_white_bg"))
+                self.white_bg_btn.setToolTip(t("plat_white_bg_tip"))
         if path and os.path.isfile(path):
             im = QImage(path)
             if not im.isNull():
@@ -565,7 +563,7 @@ class PlatformDialog(QDialog):
                 return
         self.logo_preview.setPreviewPixmap(None)
         self.logo_preview.setToolTip("")
-        self.logo_dim_lbl.setText("Nessun logo")
+        self.logo_dim_lbl.setText(t("plat_no_logo"))
         if hasattr(self, "white_bg_btn"):
             self.white_bg_btn.setEnabled(False)
 
@@ -657,10 +655,10 @@ class PlatformDialog(QDialog):
     def _pick_logo_web(self) -> None:
         name = self.name_ed.text().strip()
         if not name:
-            QMessageBox.information(self, "Nome mancante", "Scrivi prima il nome della piattaforma per cercare il logo.")
+            QMessageBox.information(self, t("plat_missing_name_title"), t("plat_missing_name_search"))
             self.name_ed.setFocus()
             return
-        self.logo_dim_lbl.setText("👉 Clicca il logo su Google per ingrandirlo, poi trascinalo qui")
+        self.logo_dim_lbl.setText(t("plat_google_logo_hint"))
         _open_browser_side_by_side(self, f"{name} console logo transparent")
 
     def _quick_new_emulator(self) -> None:
@@ -671,7 +669,7 @@ class PlatformDialog(QDialog):
     def _save(self) -> None:
         name = self.name_ed.text().strip()
         if not name:
-            QMessageBox.warning(self, "Nome mancante", "Inserisci il nome della piattaforma.")
+            QMessageBox.warning(self, t("plat_missing_name_title"), t("plat_missing_name_msg"))
             return
 
         icon_raw = self.icon_ed.text().strip()
@@ -778,9 +776,9 @@ class PlatformDialog(QDialog):
                 )
         except sqlite3.IntegrityError as exc:
             if "UNIQUE" in str(exc).upper():
-                QMessageBox.warning(self, "Duplicato", f"Esiste già una piattaforma o sotto-sezione chiamata '{name}'.")
+                QMessageBox.warning(self, t("plat_dup_title"), t("plat_dup_msg", name=name))
             else:
-                QMessageBox.warning(self, "Errore database", f"Impossibile salvare la piattaforma:\n{exc}")
+                QMessageBox.warning(self, t("plat_db_err_title"), t("plat_db_err_msg", err=exc))
             return
 
         links: list[tuple[int, bool, str]] = []
@@ -867,16 +865,16 @@ class PlatformManagerDialog(QDialog):
 
         col = QVBoxLayout()
         for label, slot in (
-            ("Nuova Piattaforma…", self._new),
-            ("Modifica…", self._edit),
-            ("Scansiona ROM", self._scan),
-            ("Elimina", self._delete),
+            (t("plat_new_plat_btn"), self._new),
+            (t("plat_ctx_edit"), self._edit),
+            (t("plat_ctx_scan"), self._scan),
+            (t("plat_ctx_del"), self._delete),
         ):
             b = QPushButton(label)
             b.clicked.connect(slot)
             col.addWidget(b)
         col.addStretch(1)
-        close_b = QPushButton("Chiudi")
+        close_b = QPushButton(t("dlg_btn_close"))
         close_b.clicked.connect(self.accept)
         col.addWidget(close_b)
         lay.addLayout(col)
@@ -990,7 +988,7 @@ class PlatformManagerDialog(QDialog):
         self.changed = True
         self._reload()
         QMessageBox.information(
-            self, "Scansione completata", f"Aggiunti: {res['added']}\nRimossi: {res['removed']}"
+            self, t("plat_scan_done_title"), t("plat_scan_done_msg", added=res["added"], removed=res["removed"])
         )
 
     def _delete(self) -> None:
@@ -1014,10 +1012,10 @@ class PlatformManagerDialog(QDialog):
             return
         self.tree_w.setCurrentItem(it)
         menu = QMenu(self)
-        menu.addAction("Modifica…", self._edit)
-        menu.addAction("Scansiona ROM", self._scan)
+        menu.addAction(t("plat_ctx_edit"), self._edit)
+        menu.addAction(t("plat_ctx_scan"), self._scan)
         menu.addSeparator()
-        menu.addAction("Elimina", self._delete)
+        menu.addAction(t("plat_ctx_del"), self._delete)
         menu.exec(self.tree_w.viewport().mapToGlobal(pos))
 
 

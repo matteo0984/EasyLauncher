@@ -103,7 +103,7 @@ class ExtraScreenshotsDialog(QDialog):
         self.rom_stem = rom_stem
         self.shots: list[str] = [p for p in initial_shots if p and os.path.isfile(p)]
 
-        self.setWindowTitle("Foto Gameplay Extra")
+        self.setWindowTitle(t("ge_extra_photos_title"))
         self.resize(720, 520)
         self.setAcceptDrops(True)
 
@@ -112,18 +112,18 @@ class ExtraScreenshotsDialog(QDialog):
 
         top = QHBoxLayout()
         top.setSpacing(8)
-        self.pc_btn = QPushButton("📁 Aggiungi dal PC…")
-        self.pc_btn.setToolTip("Seleziona una o più immagini gameplay dal computer")
+        self.pc_btn = QPushButton(t("ge_btn_add_pc"))
+        self.pc_btn.setToolTip(t("ge_btn_add_pc_tip"))
         self.pc_btn.clicked.connect(self._add_from_pc)
         _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
-        self.web_btn = QPushButton("🌐 Cerca su Google")
+        self.web_btn = QPushButton(t("btn_google"))
         self.web_btn.setStyleSheet(_btn_dis_css)
-        self.web_btn.setToolTip("Apre Google Immagini affiancato per trascinare le foto qui")
+        self.web_btn.setToolTip(t("ge_google_photos_tip"))
         self.web_btn.clicked.connect(self._add_from_web)
-        self.close_browser_btn = QPushButton("✕ Chiudi browser")
+        self.close_browser_btn = QPushButton(t("btn_close_browser"))
         self.close_browser_btn.setStyleSheet(_btn_dis_css)
         self.close_browser_btn.setEnabled(False)
-        self.close_browser_btn.setToolTip("Chiude la finestra del browser aperta per le foto e riporta la finestra al centro")
+        self.close_browser_btn.setToolTip(t("ge_close_browser_photos_tip"))
         self.close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(self))
 
         def _on_extra_browser_state(is_open: bool) -> None:
@@ -140,7 +140,7 @@ class ExtraScreenshotsDialog(QDialog):
         top.addWidget(self.count_lbl)
         lay.addLayout(top)
 
-        self.drop_hint_lbl = QLabel("👉 Trascina qui le immagini (su Google clicca prima la foto per ingrandirla a risoluzione piena)")
+        self.drop_hint_lbl = QLabel(t("ge_drop_hint_extra"))
         self.drop_hint_lbl.setStyleSheet("color: #f58a1f; font-size: 11.5px; padding: 2px 4px;")
         lay.addWidget(self.drop_hint_lbl)
 
@@ -159,6 +159,10 @@ class ExtraScreenshotsDialog(QDialog):
         lay.addWidget(scroll, 1)
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        if btns.button(QDialogButtonBox.Ok):
+            btns.button(QDialogButtonBox.Ok).setText(t("dlg_btn_ok"))
+        if btns.button(QDialogButtonBox.Cancel):
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_cancel"))
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
@@ -173,9 +177,9 @@ class ExtraScreenshotsDialog(QDialog):
                 w.deleteLater()
 
         n = len(self.shots)
-        self.count_lbl.setText(f"{n} foto" if n else "Nessuna foto extra")
+        self.count_lbl.setText(t("ge_extra_count", n=n) if n else t("ge_no_extra_photos"))
         if not self.shots:
-            empty = QLabel("Nessuna foto aggiuntiva.\nTrascina qui le immagini da Chrome o usa 'Aggiungi dal PC…' / 'Cerca su Google'.")
+            empty = QLabel(t("ge_extra_empty_hint"))
             empty.setAlignment(Qt.AlignCenter)
             empty.setObjectName("MutedHint")
             empty.setMinimumHeight(180)
@@ -192,7 +196,7 @@ class ExtraScreenshotsDialog(QDialog):
             cl.setContentsMargins(8, 8, 8, 8)
             cl.setSpacing(5)
 
-            prev = _ScaledPreviewLabel("Immagine non valida")
+            prev = _ScaledPreviewLabel(t("ge_invalid_img"))
             prev.setFixedSize(198, 120)
             prev.setStyleSheet(
                 "background: #12151c; border: 1px dashed #2b313e; border-radius: 4px; color: #6c7486;"
@@ -202,7 +206,7 @@ class ExtraScreenshotsDialog(QDialog):
                 prev.setPreviewPixmap(pm)
                 dim_txt = f"{pm.width()}×{pm.height()} px"
             else:
-                dim_txt = "Non valida"
+                dim_txt = t("ge_invalid_short")
             prev.setToolTip(path)
             cl.addWidget(prev)
 
@@ -212,8 +216,8 @@ class ExtraScreenshotsDialog(QDialog):
             dim_lbl = QLabel(dim_txt)
             dim_lbl.setObjectName("MutedHint")
             dim_lbl.setStyleSheet("border: none; background: transparent; font-size: 11px;")
-            del_b = QPushButton("🗑 Elimina")
-            del_b.setToolTip("Rimuovi questa foto")
+            del_b = QPushButton(t("ge_btn_del_photo"))
+            del_b.setToolTip(t("ge_btn_del_photo_tip"))
             del_b.setStyleSheet("padding: 3px 8px;")
             del_b.clicked.connect(lambda _=False, i=idx: self._remove_at(i))
             bot.addWidget(dim_lbl, 1)
@@ -230,9 +234,9 @@ class ExtraScreenshotsDialog(QDialog):
     def _add_from_pc(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
             self,
-            "Seleziona foto gameplay",
+            t("ge_select_gameplay_photos"),
             "",
-            "Immagini (*.png *.jpg *.jpeg *.webp *.bmp)",
+            t("img_files_filter"),
         )
         added = False
         for p in paths:
@@ -243,7 +247,7 @@ class ExtraScreenshotsDialog(QDialog):
             self._rebuild_grid()
 
     def _add_from_web(self) -> None:
-        self.drop_hint_lbl.setText("👉 Clicca prima la foto su Google per ingrandirla a risoluzione piena, poi trascinala qui")
+        self.drop_hint_lbl.setText(t("ge_drop_hint_google"))
         q = f"{self.game_title} {self.platform_name} screenshot gameplay".strip()
         _open_browser_side_by_side(self, q)
 
@@ -276,18 +280,18 @@ class GameEditDialog(QDialog):
         self.game_id = game_id
         self.worker: Optional[SingleScrapeWorker] = None
         self.metadata_cleared = False
-        self.setWindowTitle("Modifica / Scarica Metadati")
+        self.setWindowTitle(t("ge_title"))
         self.resize(760, 740)
 
         lay = QVBoxLayout(self)
 
         # Barra superiore con pulsante Scraper singolo
         top_bar = QHBoxLayout()
-        self.scrape_btn = QPushButton("🌐  Scarica Metadati Online")
+        self.scrape_btn = QPushButton(t("ge_btn_scrape"))
         self.scrape_btn.setObjectName("AccentButton")
         self.scrape_btn.clicked.connect(self._scrape_now)
-        self.meta_settings_btn = QPushButton("⚙  Impostazioni Metadati")
-        self.meta_settings_btn.setToolTip("Apri le impostazioni di priorità e chiavi API dei metadati")
+        self.meta_settings_btn = QPushButton(t("ge_btn_meta_settings"))
+        self.meta_settings_btn.setToolTip(t("ge_btn_meta_settings_tip"))
         self.meta_settings_btn.clicked.connect(self._open_metadata_settings)
         self.scrape_status = QLabel("")
         self.scrape_status.setObjectName("MutedHint")
@@ -323,22 +327,22 @@ class GameEditDialog(QDialog):
             ("dropped", "status_dropped"),
         ):
             self.status_cb.addItem(t(lbl_key), code)
-        self.fav_chk = QCheckBox("Segna come preferito")
+        self.fav_chk = QCheckBox(t("ge_chk_fav"))
 
         self.desc_ed = QPlainTextEdit()
         self.desc_ed.setMinimumHeight(140)
 
-        form.addRow("Titolo:", self.title_ed)
-        form.addRow("Piattaforma / Sotto-sezione:", self.plat_ed)
-        form.addRow("Anno di uscita:", self.year_ed)
-        form.addRow("Genere:", self.genre_ed)
-        form.addRow("Sviluppatore:", self.dev_ed)
-        form.addRow("Publisher:", self.pub_ed)
-        form.addRow("Giocatori:", self.players_ed)
-        form.addRow("Valutazione (0-5):", self.rating_sp)
+        form.addRow(t("ge_lbl_title"), self.title_ed)
+        form.addRow(t("ge_lbl_plat_sub"), self.plat_ed)
+        form.addRow(t("ge_lbl_year"), self.year_ed)
+        form.addRow(t("lbl_genre"), self.genre_ed)
+        form.addRow(t("lbl_developer"), self.dev_ed)
+        form.addRow(t("lbl_publisher"), self.pub_ed)
+        form.addRow(t("lbl_players"), self.players_ed)
+        form.addRow(t("ge_lbl_rating"), self.rating_sp)
         form.addRow(t("lbl_status") + ":", self.status_cb)
         form.addRow("", self.fav_chk)
-        form.addRow("Descrizione / Trama:", self.desc_ed)
+        form.addRow(t("ge_lbl_desc"), self.desc_ed)
         tabs.addTab(gen_tab, t("tab_general"))
 
         # --- Tab Media (anteprima stile Playnite) ---
@@ -370,7 +374,7 @@ class GameEditDialog(QDialog):
             )
             card = _DropImageCard(normal_style=_norm_css, hover_style=_hover_css)
             card.setObjectName("MediaCard")
-            card.setToolTip(f"Trascina qui un'immagine da Chrome o dal PC per impostare {title_txt}")
+            card.setToolTip(t("ge_slot_drop_tip", slot=title_txt))
             c_lay = QVBoxLayout(card)
             c_lay.setContentsMargins(10, 10, 10, 10)
             c_lay.setSpacing(6)
@@ -385,16 +389,16 @@ class GameEditDialog(QDialog):
 
             btn_row = QHBoxLayout()
             btn_row.setSpacing(6)
-            browse_btn = QPushButton("📁 Sfoglia…")
-            browse_btn.setToolTip(f"Seleziona {title_txt} dal disco")
-            web_btn = QPushButton("🌐 Cerca su Google")
+            browse_btn = QPushButton(t("btn_browse"))
+            browse_btn.setToolTip(t("ge_slot_browse_tip", slot=title_txt))
+            web_btn = QPushButton(t("btn_google"))
             web_btn.setStyleSheet(_btn_dis_css)
-            web_btn.setToolTip(f"Apre Google Immagini affiancato per cercare {title_txt}")
+            web_btn.setToolTip(t("ge_slot_google_tip", slot=title_txt))
             self._google_btns.append(web_btn)
             del_btn = QPushButton("🗑")
             del_btn.setFixedWidth(34)
             del_btn.setStyleSheet("padding: 5px;")
-            del_btn.setToolTip(f"Elimina definitivamente {title_txt} dal disco")
+            del_btn.setToolTip(t("ge_slot_del_tip", slot=title_txt))
 
             btn_row.addWidget(browse_btn)
             btn_row.addWidget(web_btn)
@@ -402,15 +406,15 @@ class GameEditDialog(QDialog):
             btn_row.addStretch(1)
             c_lay.addLayout(btn_row)
 
-            dim_lbl = QLabel("Nessuna immagine")
+            dim_lbl = QLabel(t("ge_no_img"))
             dim_lbl.setObjectName("MutedHint")
             dim_lbl.setStyleSheet("border: none; background: transparent; font-size: 11px;")
             c_lay.addWidget(dim_lbl)
 
             prev_lbl = (
-                _BannerPositionPreview("Trascina qui l'immagine\n(da Chrome o dal PC)")
+                _BannerPositionPreview(t("ge_drag_img_placeholder"))
                 if kind == "logos"
-                else _ScaledPreviewLabel("Trascina qui l'immagine\n(da Chrome o dal PC)")
+                else _ScaledPreviewLabel(t("ge_drag_img_placeholder"))
             )
             if kind == "logos":
                 self.logo_prev = prev_lbl
@@ -422,7 +426,7 @@ class GameEditDialog(QDialog):
             def _browse() -> None:
                 start_dir = os.path.dirname(ed.text()) if ed.text() and os.path.isfile(ed.text()) else ""
                 path, _ = QFileDialog.getOpenFileName(
-                    self, f"Seleziona {title_txt}", start_dir, img_filter
+                    self, t("ge_select_slot_title", slot=title_txt), start_dir, img_filter
                 )
                 if path:
                     ed.setText(path)
@@ -441,24 +445,24 @@ class GameEditDialog(QDialog):
             return card, ed
 
         box_card, self.box_ed = _make_media_card(
-            "Copertina (Box Art)", "boxart", "boxart_path", QSize(240, 290)
+            t("mf_boxart"), "boxart", "boxart_path", QSize(240, 290)
         )
         logo_card, self.logo_ed = _make_media_card(
-            "Logo / Locandina", "logos", "logo_path", QSize(260, 120)
+            t("mf_logo"), "logos", "logo_path", QSize(260, 120)
         )
         shot_card, self.shot_ed = _make_media_card(
-            "Screenshot", "screenshots", "screenshot_path", QSize(260, 150)
+            t("mf_screenshot"), "screenshots", "screenshot_path", QSize(260, 150)
         )
         self._extra_shots: list[str] = []
         extra_row = QHBoxLayout()
         extra_row.setContentsMargins(0, 2, 0, 0)
         extra_row.setSpacing(6)
-        self.add_extra_shot_btn = QPushButton("🖼 Foto Extra…")
-        self.add_extra_shot_btn.setToolTip("Gestisci le foto di gameplay aggiuntive (dal PC o da Internet)")
-        self.clear_extra_shot_btn = QPushButton("Svuota")
-        self.clear_extra_shot_btn.setToolTip("Rimuovi tutte le foto gameplay aggiuntive")
+        self.add_extra_shot_btn = QPushButton(t("ge_btn_extra_photos"))
+        self.add_extra_shot_btn.setToolTip(t("ge_btn_extra_photos_tip"))
+        self.clear_extra_shot_btn = QPushButton(t("ge_btn_clear_extra"))
+        self.clear_extra_shot_btn.setToolTip(t("ge_btn_clear_extra_tip"))
         self.clear_extra_shot_btn.setEnabled(False)
-        self.extra_shots_lbl = QLabel("Nessuna foto extra")
+        self.extra_shots_lbl = QLabel(t("ge_no_extra_photos"))
         self.extra_shots_lbl.setObjectName("MutedHint")
         self.extra_shots_lbl.setStyleSheet("border: none; background: transparent; font-size: 11px;")
         self.add_extra_shot_btn.clicked.connect(self._add_extra_screenshots)
@@ -472,10 +476,10 @@ class GameEditDialog(QDialog):
         media_top_lay = QHBoxLayout(media_top_w)
         media_top_lay.setContentsMargins(0, 0, 0, 0)
         media_top_lay.setSpacing(10)
-        self.media_close_browser_btn = QPushButton("✕ Chiudi browser")
+        self.media_close_browser_btn = QPushButton(t("btn_close_browser"))
         self.media_close_browser_btn.setStyleSheet(_btn_dis_css)
         self.media_close_browser_btn.setEnabled(False)
-        self.media_close_browser_btn.setToolTip("Chiude la finestra del browser aperta per le foto e riporta la finestra al centro")
+        self.media_close_browser_btn.setToolTip(t("ge_close_browser_photos_tip"))
         self.media_close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(self))
 
         def _on_browser_state(is_open: bool) -> None:
@@ -484,7 +488,7 @@ class GameEditDialog(QDialog):
             self.media_close_browser_btn.setEnabled(is_open)
 
         self._browser_state_cb = _on_browser_state
-        self.media_drop_hint = QLabel("👉 Trascina qui le immagini da Chrome o dal PC (su Google cliccala prima per ingrandirla a risoluzione piena)")
+        self.media_drop_hint = QLabel(t("ge_drop_hint_extra"))
         self.media_drop_hint.setStyleSheet("color: #f58a1f; font-size: 11.5px; padding: 2px 4px;")
         self.media_drop_hint.setWordWrap(True)
         media_top_lay.addWidget(self.media_close_browser_btn)
@@ -650,7 +654,7 @@ class GameEditDialog(QDialog):
                 return
         prev_lbl.setPreviewPixmap(None)
         prev_lbl.setToolTip("")
-        dim_lbl.setText("Nessuna immagine")
+        dim_lbl.setText(t("ge_no_img"))
 
     def _load_fields(self) -> None:
         g = self.db.get_game(self.game_id)
@@ -786,9 +790,9 @@ class GameEditDialog(QDialog):
             from PySide6.QtMultimedia import QMediaPlayer
 
             if status == QMediaPlayer.LoadingMedia or status == QMediaPlayer.BufferingMedia:
-                self.vid_prev_lbl.setText("Caricamento video…")
+                self.vid_prev_lbl.setText(t("ge_vid_loading"))
             elif status == QMediaPlayer.InvalidMedia:
-                self.vid_prev_lbl.setText("⚠ Video non raggiungibile o formato non supportato")
+                self.vid_prev_lbl.setText(t("ge_vid_err"))
         except Exception:
             pass
 
@@ -825,7 +829,7 @@ class GameEditDialog(QDialog):
             self,
             t("vid_browse"),
             self.vid_path_ed.text().strip() or self.db.root,
-            "Video (*.mp4 *.webm *.mkv *.avi *.mov *.m4v);;Tutti (*.*)",
+            t("ge_vid_file_filter"),
         )
         if not chosen:
             return
@@ -896,7 +900,7 @@ class GameEditDialog(QDialog):
             "logos": "logo",
             "screenshots": "game play",
         }.get(kind, "")
-        self.media_drop_hint.setText("👉 Su Google clicca prima l'immagine per ingrandirla a risoluzione piena, poi trascinala sulla casella")
+        self.media_drop_hint.setText(t("ge_drop_hint_slot"))
         _open_browser_side_by_side(self, f"{title} {plat_name} {suffix}".strip())
 
     def _open_metadata_settings(self) -> None:
@@ -907,7 +911,7 @@ class GameEditDialog(QDialog):
 
     def _scrape_now(self) -> None:
         self.scrape_btn.setEnabled(False)
-        self.scrape_status.setText("Ricerca metadati in corso…")
+        self.scrape_status.setText(t("ge_scraping"))
         self.worker = SingleScrapeWorker(self.db.root, self.game_id)
         self.worker.finished_scrape.connect(self._on_scraped)
         self.worker.start()
@@ -926,8 +930,8 @@ class GameEditDialog(QDialog):
             return
         reply = QMessageBox.warning(
             self,
-            "Conferma eliminazione immagine",
-            f"Attenzione: l'immagine '{label}' di '{g['title']}' verrà eliminata definitivamente dal disco.\n\nVuoi continuare?",
+            t("ge_del_img_title"),
+            t("ge_del_img_msg", slot=label, title=g["title"]),
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
@@ -936,7 +940,7 @@ class GameEditDialog(QDialog):
         self.db.clear_game_image(self.game_id, col)
         target_ed.clear()
         self.metadata_cleared = True
-        self.scrape_status.setText(f"{label} eliminata.")
+        self.scrape_status.setText(t("ge_img_deleted", slot=label))
 
     def _copy_if_needed(self, plat: sqlite3.Row, kind: str, rom_file: str, chosen: str, current_stored: str) -> str:
         chosen = chosen.strip()
@@ -956,7 +960,7 @@ class GameEditDialog(QDialog):
     def _save(self) -> None:
         title = self.title_ed.text().strip()
         if not title:
-            QMessageBox.warning(self, "Titolo mancante", "Il titolo non può essere vuoto.")
+            QMessageBox.warning(self, t("ge_missing_title_hdr"), t("ge_missing_title_msg"))
             return
         year_txt = self.year_ed.text().strip()
         year = int(year_txt) if year_txt.isdigit() else None

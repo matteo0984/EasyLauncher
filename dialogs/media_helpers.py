@@ -63,7 +63,7 @@ from database import (
     restore_backup,
     safe_name,
 )
-from i18n import get_lang, t
+from i18n import get_lang, t, t
 from scraper import ScraperManager
 
 
@@ -76,7 +76,7 @@ def _browse_row(parent: QWidget, initial: str, choose_dir: bool = False,
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(6)
     edit = QLineEdit(initial, box)
-    btn = QPushButton("Sfoglia…", box)
+    btn = QPushButton(t("mh_browse"), box)
 
     def pick() -> None:
         cur = edit.text().strip()
@@ -89,9 +89,9 @@ def _browse_row(parent: QWidget, initial: str, choose_dir: bool = False,
         else:
             start = parent.window().property("app_root") or ""
         if choose_dir:
-            res = QFileDialog.getExistingDirectory(parent, "Seleziona cartella", start)
+            res = QFileDialog.getExistingDirectory(parent, t("mh_select_folder"), start)
         else:
-            res, _ = QFileDialog.getOpenFileName(parent, "Seleziona file", start, file_filter)
+            res, _ = QFileDialog.getOpenFileName(parent, t("mh_select_file"), start, file_filter)
         if res:
             edit.setText(os.path.normpath(res))
 
@@ -112,7 +112,7 @@ def _password_row(parent: QWidget, edit: QLineEdit) -> QWidget:
     eye_btn.setCheckable(True)
     eye_btn.setFixedHeight(28)
     eye_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 2px 8px; }")
-    eye_btn.setToolTip("Mostra / Nascondi")
+    eye_btn.setToolTip(t("mh_show_hide"))
     eye_btn.toggled.connect(
         lambda checked: edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
     )

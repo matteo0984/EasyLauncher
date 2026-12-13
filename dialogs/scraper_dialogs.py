@@ -417,7 +417,7 @@ class MetadataSettingsWidget(QWidget):
                             import webbrowser
                             webbrowser.open(f"file:///{gp.replace(os.sep, '/')}")
                         return
-            QMessageBox.information(self, t("meta_guide_btn"), "File guida non trovato (docs/igdb_guide.html).")
+            QMessageBox.information(self, t("meta_guide_btn"), t("sc_guide_not_found"))
 
         self.igdb_guide_btn.clicked.connect(_open_igdb_guide)
         igdb_guide_hint = QLabel(t("meta_guide_hint"))
@@ -428,24 +428,17 @@ class MetadataSettingsWidget(QWidget):
         api_lay.addLayout(igdb_guide_row)
 
         # ScreenScraper
-        ss_lbl = QLabel("<b>ScreenScraper.fr</b>  <span style='color:#9ba2b2;'>(Hash CRC32/MD5 + IT/EN)</span>")
+        ss_lbl = QLabel(f"<b>ScreenScraper.fr</b>  <span style='color:#9ba2b2;'>{t('sc_ss_sub')}</span>")
         api_lay.addWidget(ss_lbl)
         form2 = QFormLayout()
         form2.setVerticalSpacing(4)
         form2.setContentsMargins(0, 0, 0, 0)
         self.ss_user_ed = QLineEdit(keys.get("screenscraper_user", ""))
         self.ss_pass_ed = QLineEdit(keys.get("screenscraper_password", ""))
-        form2.addRow("Utente:", self.ss_user_ed)
-        form2.addRow("Password:", _password_row(self, self.ss_pass_ed))
+        form2.addRow(t("sc_user_lbl"), self.ss_user_ed)
+        form2.addRow(t("sc_pass_lbl"), _password_row(self, self.ss_pass_ed))
         api_lay.addLayout(form2)
-        api_lay.addWidget(
-            make_hint(
-                'Registrandoti gratuitamente abiliti il riconoscimento preciso delle ROM tramite '
-                '<b>CRC32 + MD5 + dimensione file</b> (con fallback per titolo). '
-                'Sito web / Crea account gratuito: '
-                '<a style="color:#f58a1f;" href="https://www.screenscraper.fr/">https://www.screenscraper.fr/</a>'
-            )
-        )
+        api_lay.addWidget(make_hint(t("sc_ss_hint")))
 
         # TheGamesDB
         tgdb_lbl = QLabel("<b>TheGamesDB</b>")
@@ -456,15 +449,10 @@ class MetadataSettingsWidget(QWidget):
         self.tgdb_ed = QLineEdit(keys.get("thegamesdb", ""))
         form1.addRow("API Key:", self.tgdb_ed)
         api_lay.addLayout(form1)
-        api_lay.addWidget(
-            make_hint(
-                'Sito web / Richiedi API Key gratuita: '
-                '<a style="color:#f58a1f;" href="https://thegamesdb.net/">https://thegamesdb.net/</a>'
-            )
-        )
+        api_lay.addWidget(make_hint(t("sc_tgdb_hint")))
 
         # SteamGridDB
-        sgdb_lbl = QLabel("<b>SteamGridDB</b>  <span style='color:#9ba2b2;'>(Copertine verticali 600×900 e loghi PNG)</span>")
+        sgdb_lbl = QLabel(f"<b>SteamGridDB</b>  <span style='color:#9ba2b2;'>{t('sc_sgdb_sub')}</span>")
         api_lay.addWidget(sgdb_lbl)
         form4 = QFormLayout()
         form4.setVerticalSpacing(4)
@@ -472,13 +460,7 @@ class MetadataSettingsWidget(QWidget):
         self.sgdb_key_ed = QLineEdit(keys.get("steamgriddb", ""))
         form4.addRow("API Key:", _password_row(self, self.sgdb_key_ed))
         api_lay.addLayout(form4)
-        api_lay.addWidget(
-            make_hint(
-                'Sito web / Genera API Key gratuita: '
-                '<a style="color:#f58a1f;" href="https://www.steamgriddb.com/profile/preferences/api">'
-                'https://www.steamgriddb.com/profile/preferences/api</a>'
-            )
-        )
+        api_lay.addWidget(make_hint(t("sc_sgdb_hint")))
 
         class _ConfirmSubDialog(QDialog):
             def __init__(sub_self, parent_w, check_fn):
@@ -559,7 +541,7 @@ class MetadataSettingsWidget(QWidget):
 
         scope_row = QHBoxLayout()
         scope_row.setSpacing(10)
-        scope_lbl = QLabel("Piattaforma:")
+        scope_lbl = QLabel(t("sc_plat_lbl"))
         self.plat_scope_cb = QComboBox()
         self.plat_scope_cb.setMinimumWidth(180)
         self.plat_scope_cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -608,17 +590,17 @@ class MetadataSettingsWidget(QWidget):
         ctrl_row = QHBoxLayout()
         ctrl_row.setSpacing(6)
         self.global_src_cb = _SourceMultiCombo(["libretro", "igdb", "screenscraper"], self)
-        apply_all_btn = QPushButton("Applica")
+        apply_all_btn = QPushButton(t("sc_apply"))
         ctrl_row.addWidget(self.global_src_cb, 1)
         ctrl_row.addWidget(apply_all_btn)
         adv_lay.addLayout(ctrl_row)
 
         ctrl_row2 = QHBoxLayout()
         ctrl_row2.setSpacing(6)
-        select_all_btn = QPushButton("Seleziona tutto")
-        deselect_all_btn = QPushButton("Deseleziona tutto")
-        self.reset_defaults_btn = QPushButton("↺ Ripristina ordine default")
-        self.reset_defaults_btn.setToolTip("Ripristina l'ordine consigliato delle fonti per tutti i campi")
+        select_all_btn = QPushButton(t("sc_select_all"))
+        deselect_all_btn = QPushButton(t("sc_deselect_all"))
+        self.reset_defaults_btn = QPushButton(t("sc_reset_order"))
+        self.reset_defaults_btn.setToolTip(t("sc_reset_order_tip"))
         ctrl_row2.addWidget(select_all_btn)
         ctrl_row2.addWidget(deselect_all_btn)
         ctrl_row2.addWidget(self.reset_defaults_btn)
@@ -834,7 +816,7 @@ class MetadataSettingsWidget(QWidget):
 
         # Barra inferiore fissa (nessun tasto Salva inline: la lingua si salva subito e le finestre separate hanno il proprio Salva)
         bottom = QHBoxLayout()
-        note = QLabel("Impostazioni salvate in data/config.json nella cartella del programma.")
+        note = QLabel(t("sc_saved_hint"))
         note.setObjectName("MutedHint")
         bottom.addWidget(note, 1)
         self.save_btn: Optional[QPushButton] = None
@@ -1012,7 +994,7 @@ class MetadataSettingsWidget(QWidget):
     def _save_inline(self) -> None:
         self.save_to_config()
         if hasattr(self, "saved_lbl"):
-            self.saved_lbl.setText("Salvato!")
+            self.saved_lbl.setText(t("sc_saved_toast"))
             self._saved_timer.start(1000)
 
 
@@ -1038,7 +1020,7 @@ class ScrapeBatchDialog(QDialog):
         self.continued_in_background = False
         self._missing_report: Optional[dict] = None
         self._start_ts: float = 0.0
-        self.setWindowTitle("Scarica Metadati e Copertine")
+        self.setWindowTitle(t("sc_dlg_title"))
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setMouseTracking(True)
@@ -1068,7 +1050,7 @@ class ScrapeBatchDialog(QDialog):
         self._max_btn = QPushButton("□")
         self._max_btn.setFixedSize(26, 22)
         self._max_btn.setCursor(Qt.PointingHandCursor)
-        self._max_btn.setToolTip("Ingrandisci / Ripristina")
+        self._max_btn.setToolTip(t("sc_maximize_tip"))
         self._max_btn.setStyleSheet(
             "QPushButton { background: transparent; border: 1px solid #353b4a; border-radius: 4px; color: #c7cdd9; font-size: 12px; padding: 0; }"
             "QPushButton:hover { background: #262b38; color: #ffffff; }"
@@ -1121,20 +1103,20 @@ class ScrapeBatchDialog(QDialog):
         only_lay = QHBoxLayout(only_row)
         only_lay.setContentsMargins(0, 0, 0, 0)
         only_lay.setSpacing(8)
-        self.only_missing_chk = QCheckBox("Scarica solo metadati mancanti")
+        self.only_missing_chk = QCheckBox(t("sc_only_missing"))
         self.only_missing_chk.setChecked(True)
         self.only_missing_chk.setStyleSheet(
             "QCheckBox:disabled { color: #4b5162; } "
             "QCheckBox::indicator:disabled { background-color: #191c24; border: 1px solid #2b303c; }"
         )
-        only_hint = QLabel("(se disattivato tutti i metadati che verranno trovati sovrascriveranno quelli esistenti)")
+        only_hint = QLabel(t("sc_only_missing_note"))
         only_hint.setObjectName("MutedHint")
         only_hint.setStyleSheet("QLabel:disabled { color: #3f4554; }")
         only_hint.setWordWrap(True)
         only_lay.addWidget(self.only_missing_chk)
         only_lay.addWidget(only_hint, 1)
 
-        self.clear_before_chk = QCheckBox("Cancella tutti i metadati prima della scansione")
+        self.clear_before_chk = QCheckBox(t("sc_wipe_before"))
         self.clear_before_chk.setChecked(False)
         self.clear_before_chk.toggled.connect(
             lambda checked: (
@@ -1143,7 +1125,7 @@ class ScrapeBatchDialog(QDialog):
             )
         )
 
-        form.addRow("Piattaforma:", self.plat_cb)
+        form.addRow(t("sc_plat_lbl"), self.plat_cb)
         form.addRow("", only_row)
         form.addRow("", self.clear_before_chk)
         lay.addLayout(form)
@@ -1162,10 +1144,10 @@ class ScrapeBatchDialog(QDialog):
         lay.addWidget(self.log, 1)
 
         btns = QHBoxLayout()
-        self.start_btn = QPushButton("Avvia Download")
+        self.start_btn = QPushButton(t("sc_start_dl"))
         self.start_btn.setObjectName("AccentButton")
         self.start_btn.clicked.connect(self._start)
-        self.stop_btn = QPushButton("Interrompi")
+        self.stop_btn = QPushButton(t("sc_stop_dl"))
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self._stop)
         self.export_btn = QPushButton(t("scrape_export_missing_btn"))
@@ -1202,10 +1184,10 @@ class ScrapeBatchDialog(QDialog):
 
         bottom_bar = QHBoxLayout()
         bottom_bar.addStretch(1)
-        self.bg_btn = QPushButton("Continua in background")
+        self.bg_btn = QPushButton(t("sc_bg_btn"))
         self.bg_btn.setEnabled(False)
         self.bg_btn.clicked.connect(self._continue_in_background)
-        self.close_btn = QPushButton("Chiudi")
+        self.close_btn = QPushButton(t("dlg_btn_close"))
         self.close_btn.clicked.connect(self.accept)
         bottom_bar.addWidget(self.bg_btn)
         bottom_bar.addWidget(self.close_btn)

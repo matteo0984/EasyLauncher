@@ -75,12 +75,16 @@ class SettingsDialog(QDialog):
 
     def __init__(self, parent: QWidget, config: Config):
         super().__init__(parent)
-        self.setWindowTitle("Impostazioni Metadati")
+        self.setWindowTitle(t("meta_tab_settings"))
         self.resize(920, 720)
         lay = QVBoxLayout(self)
         self.widget = MetadataSettingsWidget(config, self, standalone=True)
         lay.addWidget(self.widget, 1)
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        if btns.button(QDialogButtonBox.Save):
+            btns.button(QDialogButtonBox.Save).setText(t("dlg_btn_save"))
+        if btns.button(QDialogButtonBox.Cancel):
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_cancel"))
         btns.accepted.connect(self._save)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
@@ -203,9 +207,9 @@ class BackupRestoreDialog(QDialog):
         default_path = os.path.join(self.db.root, default_name)
         zip_path, _ = QFileDialog.getSaveFileName(
             self,
-            "Salva file di Backup completo",
+            t("bk_save_dlg_title"),
             default_path,
-            "Archivio Backup EasyLauncher (*.zip)",
+            t("bk_zip_filter"),
         )
         if not zip_path:
             return
@@ -215,7 +219,7 @@ class BackupRestoreDialog(QDialog):
         self.config.save()
         self._set_busy(True)
         self.pbar.setRange(0, 0)
-        self.status_lbl.setText("Creazione archivio di backup in corso…")
+        self.status_lbl.setText(t("bk_creating"))
 
         self._worker = _BackupRestoreWorker("backup", self.db, zip_path)
         self._worker.progress.connect(self._on_progress)
@@ -226,35 +230,36 @@ class BackupRestoreDialog(QDialog):
     def _start_restore(self) -> None:
         zip_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Seleziona file di Backup da ripristinare",
+            t("bk_open_dlg_title"),
             self.db.root,
-            "Archivio Backup EasyLauncher (*.zip)",
+            t("bk_zip_filter"),
         )
         if not zip_path:
             return
         try:
             manifest = inspect_backup(zip_path)
         except Exception as exc:
-            QMessageBox.warning(self, "Backup non valido", f"Impossibile leggere il backup:\n{exc}")
+            QMessageBox.warning(self, t("bk_invalid_title"), t("bk_invalid_msg", err=exc))
             return
 
-        created = manifest.get("created_at", "") or "data sconosciuta"
-        msg = (
-            f"Ripristinare il backup selezionato?\n\n"
-            f"• Data backup: {created}\n"
-            f"• Piattaforme: {manifest.get('platforms', '?')}  |  Giochi: {manifest.get('games', '?')}\n"
-            f"• Preferiti: {manifest.get('favorites', '?')}  |  Emulatori: {manifest.get('emulators', '?')}\n"
-            f"• File inclusi: {manifest.get('files', '?')}\n\n"
-            "I dati e le impostazioni attuali verranno sostituiti con quelli del backup."
+        created = manifest.get("created_at", "") or t("bk_unknown_date")
+        msg = t(
+            "bk_confirm_msg",
+            created=created,
+            platforms=manifest.get("platforms", "?"),
+            games=manifest.get("games", "?"),
+            favorites=manifest.get("favorites", "?"),
+            emulators=manifest.get("emulators", "?"),
+            files=manifest.get("files", "?"),
         )
-        if QMessageBox.question(self, "Conferma Ripristino", msg) != QMessageBox.Yes:
+        if QMessageBox.question(self, t("bk_confirm_title"), msg) != QMessageBox.Yes:
             return
 
         # Chiude tutte le connessioni DB prima di sostituire i file
         self.db.close_all()
         self._set_busy(True)
         self.pbar.setRange(0, 0)
-        self.status_lbl.setText("Ripristino dati e immagini in corso…")
+        self.status_lbl.setText(t("bk_restoring"))
 
         self._worker = _BackupRestoreWorker("restore", self.db, zip_path)
         self._worker.progress.connect(self._on_progress)
@@ -270,13 +275,17 @@ class BackupRestoreDialog(QDialog):
     def _on_backup_ok(self, res: dict, zip_path: str) -> None:
         self._set_busy(False)
         size_mb = os.path.getsize(zip_path) / (1024 * 1024) if os.path.isfile(zip_path) else 0.0
-        summary = (
-            f"Backup completato ({size_mb:.1f} MB): {os.path.basename(zip_path)}\n"
-            f"Piattaforme: {res.get('platforms', 0)} · Giochi: {res.get('games', 0)} · "
-            f"Preferiti: {res.get('favorites', 0)} · File: {res.get('files', 0)}"
+        summary = t(
+            "bk_done_summary",
+            size_mb=size_mb,
+            name=os.path.basename(zip_path),
+            platforms=res.get("platforms", 0),
+            games=res.get("games", 0),
+            favorites=res.get("favorites", 0),
+            files=res.get("files", 0),
         )
         self.status_lbl.setText(summary)
-        QMessageBox.information(self, "Backup completato", f"{summary}\n\nPercorso:\n{zip_path}")
+        QMessageBox.information(self, t("bk_done_title"), t("bk_done_path", summary=summary, path=zip_path))
 
     def _on_restore_ok(self, res: dict) -> None:
         # Riapre e migra il DB ripristinato e ricarica la configurazione
@@ -284,18 +293,19 @@ class BackupRestoreDialog(QDialog):
             self.db._migrate()
             self.config.load()
         except Exception as exc:
-            self._on_error(f"Errore riapertura database dopo il ripristino:\n{exc}")
+            self._on_error(t("bk_reopen_err", err=exc))
             return
 
         self.restored = True
         self._set_busy(False)
-        summary = (
-            f"Ripristino completato!\n"
-            f"Piattaforme: {res.get('platforms', '?')} · Giochi: {res.get('games', '?')} · "
-            f"Preferiti: {res.get('favorites', '?')}"
+        summary = t(
+            "bk_restore_summary",
+            platforms=res.get("platforms", "?"),
+            games=res.get("games", "?"),
+            favorites=res.get("favorites", "?"),
         )
         self.status_lbl.setText(summary)
-        QMessageBox.information(self, "Ripristino completato", summary)
+        QMessageBox.information(self, t("bk_restore_done_title"), summary)
 
     def _on_error(self, err: str) -> None:
         try:
@@ -303,8 +313,8 @@ class BackupRestoreDialog(QDialog):
         except Exception:
             pass
         self._set_busy(False)
-        self.status_lbl.setText(f"Errore: {err}")
-        QMessageBox.critical(self, "Errore Backup / Ripristino", err)
+        self.status_lbl.setText(t("bk_err_prefix", err=err))
+        QMessageBox.critical(self, t("bk_err_title"), err)
 
 
 class AppearanceDialog(QDialog):
@@ -1298,18 +1308,13 @@ class RetroAchievementsDialog(QDialog):
         super().__init__(parent)
         self.db = db
         self.config = config
-        self.setWindowTitle("RetroAchievements")
+        self.setWindowTitle(t("ra_title"))
         self.resize(520, 320)
 
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
 
-        intro = QLabel(
-            "<b>RetroAchievements</b> aggiunge obiettivi / trofei ai giochi retro.<br>"
-            "Registrandoti e inserendo il tuo Username e la Web API Key personale (gratuita) "
-            "abiliti il riconoscimento automatico delle ROM tramite hash <b>MD5</b> (con fallback per titolo) "
-            "e la sincronizzazione dei progressi nei dettagli dei giochi."
-        )
+        intro = QLabel(t("ra_dlg_desc"))
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
@@ -1317,18 +1322,14 @@ class RetroAchievementsDialog(QDialog):
         form = QFormLayout()
         form.setVerticalSpacing(8)
         self.ra_user_ed = QLineEdit(keys.get("ra_username", ""))
-        self.ra_user_ed.setPlaceholderText("Es. tuo_username")
+        self.ra_user_ed.setPlaceholderText(t("ra_user_ph"))
         self.ra_key_ed = QLineEdit(keys.get("ra_api_key", ""))
-        self.ra_key_ed.setPlaceholderText("Web API Key da retroachievements.org")
-        form.addRow("Username:", self.ra_user_ed)
+        self.ra_key_ed.setPlaceholderText(t("ra_key_ph"))
+        form.addRow(t("ra_user_lbl"), self.ra_user_ed)
         form.addRow("Web API Key:", _password_row(self, self.ra_key_ed))
         lay.addLayout(form)
 
-        hint = QLabel(
-            'Ottieni la Web API Key gratuita su: '
-            '<a style="color:#f58a1f;" href="https://retroachievements.org/controlpanel.php">'
-            'https://retroachievements.org/controlpanel.php</a>'
-        )
+        hint = QLabel(t("ra_key_hint"))
         hint.setOpenExternalLinks(True)
         hint.setObjectName("MutedHint")
         lay.addWidget(hint)
@@ -1341,15 +1342,16 @@ class RetroAchievementsDialog(QDialog):
         synced_games = int(row_stats[0] or 0) if row_stats else 0
         sum_unl = int(row_stats[1] or 0) if row_stats else 0
         sum_tot = int(row_stats[2] or 0) if row_stats else 0
-        stats_lbl = QLabel(
-            f"Giochi sincronizzati in libreria: <b>{synced_games}</b>  ·  "
-            f"Obiettivi sbloccati: <b>{sum_unl} / {sum_tot}</b>"
-        )
+        stats_lbl = QLabel(t("ra_stats_summary", synced=synced_games, unlocked=sum_unl, total=sum_tot))
         stats_lbl.setObjectName("MutedHint")
         lay.addWidget(stats_lbl)
         lay.addStretch(1)
 
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        if btns.button(QDialogButtonBox.Save):
+            btns.button(QDialogButtonBox.Save).setText(t("dlg_btn_save"))
+        if btns.button(QDialogButtonBox.Cancel):
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_cancel"))
         btns.accepted.connect(self._save)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)

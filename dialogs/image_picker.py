@@ -642,7 +642,7 @@ class _ImageTile(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
         lay.setSpacing(4)
-        self.img_lbl = QLabel("Caricamento…")
+        self.img_lbl = QLabel(t("ip_loading"))
         self.img_lbl.setAlignment(Qt.AlignCenter)
         self.img_lbl.setFixedSize(214, 174)
         self.img_lbl.setStyleSheet("background-color: #14161b; border-radius: 4px;")
@@ -705,11 +705,11 @@ class WebImagePickerDialog(QDialog):
         self._selected_idx: Optional[int] = None
 
         label_kind = {
-            "boxart": "Copertina (Box Art)",
-            "screenshots": "Screenshot",
-            "logos": "Logo Piattaforma" if search_mode == "logo" else "Logo / Locandina",
+            "boxart": t("mf_boxart"),
+            "screenshots": t("mf_screenshot"),
+            "logos": t("ip_plat_logo") if search_mode == "logo" else t("mf_logo"),
         }.get(kind, kind)
-        self.setWindowTitle(f"Cerca Immagini Web — {label_kind}")
+        self.setWindowTitle(t("ip_title", title=label_kind))
         self.resize(780, 620)
 
         lay = QVBoxLayout(self)
@@ -730,7 +730,7 @@ class WebImagePickerDialog(QDialog):
         # Pulsante Carica altro centrato
         more_row = QHBoxLayout()
         more_row.addStretch(1)
-        self.more_btn = QPushButton("Carica altro")
+        self.more_btn = QPushButton(t("ip_load_more"))
         self.more_btn.setMinimumWidth(180)
         self.more_btn.clicked.connect(self._load_more)
         self.status_lbl = QLabel("")
@@ -742,21 +742,21 @@ class WebImagePickerDialog(QDialog):
 
         # Barra inferiore stile Playnite: Cerca | [query] | Seleziona | Cancella
         bot = QHBoxLayout()
-        self.search_btn = QPushButton("Cerca")
+        self.search_btn = QPushButton(t("ip_search_btn"))
         self.search_btn.clicked.connect(self._new_search)
         self.query_ed = QLineEdit(initial_query)
         self.query_ed.returnPressed.connect(self._new_search)
 
-        self.select_btn = QPushButton("Seleziona")
+        self.select_btn = QPushButton(t("ip_select_btn"))
         self.select_btn.setObjectName("AccentButton")
         self.select_btn.setEnabled(False)
         self.select_btn.clicked.connect(self._confirm_selected)
 
-        cancel_btn = QPushButton("Cancella")
+        cancel_btn = QPushButton(t("ip_clear_btn"))
         cancel_btn.clicked.connect(self.reject)
 
-        ext_btn = QPushButton("Google Browser")
-        ext_btn.setToolTip("Apri la ricerca su Google Immagini nel tuo browser")
+        ext_btn = QPushButton(t("ip_google_browser"))
+        ext_btn.setToolTip(t("ip_google_browser_tip"))
         ext_btn.clicked.connect(self._open_google_browser)
 
         bot.addWidget(self.search_btn)
@@ -796,7 +796,7 @@ class WebImagePickerDialog(QDialog):
             return
         self.more_btn.setEnabled(False)
         self.search_btn.setEnabled(False)
-        self.status_lbl.setText("Ricerca immagini in corso…")
+        self.status_lbl.setText(t("ip_searching"))
         gen = self._generation
         prev_w = getattr(self, "_worker", None)
         if prev_w is not None and prev_w.isRunning():
@@ -831,7 +831,7 @@ class WebImagePickerDialog(QDialog):
         self.more_btn.setEnabled(bool(new_urls))
 
         if not new_urls and not self._tiles:
-            self.status_lbl.setText("Nessuna immagine trovata. Prova a scrivere solo il nome del gioco.")
+            self.status_lbl.setText(t("ip_none_found"))
             return
 
         for u in new_urls:
@@ -843,14 +843,14 @@ class WebImagePickerDialog(QDialog):
             self._grid_lay.addWidget(tile, idx // 3, idx % 3)
             self._pool.start(_ImageFetchTask(gen, idx, u, "", self._signals))
 
-        self.status_lbl.setText(f"{len(self._tiles)} immagini trovate — clicca per selezionare.")
+        self.status_lbl.setText(t("ip_found_count", n=len(self._tiles)))
 
     def _on_failed(self, gen: int, err: str) -> None:
         if gen != self._generation:
             return
         self.more_btn.setEnabled(True)
         self.search_btn.setEnabled(True)
-        self.status_lbl.setText(f"Errore ricerca: {err}")
+        self.status_lbl.setText(t("ip_search_err", err=err))
 
     def _on_image_fetched(self, gen: int, idx: int, img: QImage, raw: bytes, ext: str, w: int, h: int) -> None:
         if gen != self._generation or idx >= len(self._tiles):
