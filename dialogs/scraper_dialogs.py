@@ -83,11 +83,11 @@ class SingleScrapeWorker(QThread):
         try:
             game = db.get_game(self.game_id)
             if game is None:
-                self.finished_scrape.emit(False, "Gioco non trovato.")
+                self.finished_scrape.emit(False, t("sc_game_not_found"))
                 return
             plat = db.get_platform(game["platform_id"])
             if plat is None:
-                self.finished_scrape.emit(False, "Piattaforma non trovata.")
+                self.finished_scrape.emit(False, t("sc_plat_not_found"))
                 return
             mgr = ScraperManager(db, cfg)
             ok, msg = mgr.scrape_game(game, plat, overwrite_manual=True)
@@ -123,7 +123,7 @@ class BatchScrapeWorker(QThread):
             )
             self.completed.emit(stats)
         except Exception as exc:
-            self.progress.emit(0, 0, f"Errore durante la scansione: {exc}")
+            self.progress.emit(0, 0, t("sc_scan_err", err=exc))
             self.completed.emit({"updated": 0, "skipped": 0, "failed": 0})
         finally:
             db.close()
@@ -148,18 +148,18 @@ _ALL_SOURCES: list[tuple[str, str]] = [
 _SOURCE_NAME_MAP: dict[str, str] = dict(_ALL_SOURCES)
 
 _METADATA_FIELDS: list[tuple[str, str, list[str]]] = [
-    ("title", "Titolo", ["screenscraper", "igdb", "nintendo", "launchbox", "adb", "thegamesdb", "steam", "gog", "wikipedia", "wikidata"]),
-    ("genre", "Genere", ["igdb", "nintendo", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
-    ("release_year", "Data di uscita / Anno", ["igdb", "nintendo", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
-    ("developer", "Sviluppatore", ["igdb", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
-    ("publisher", "Editore", ["igdb", "nintendo", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
-    ("players", "Giocatori", ["screenscraper", "nintendo", "launchbox", "adb", "thegamesdb"]),
-    ("description", "Descrizione", ["screenscraper", "nintendo", "igdb", "launchbox", "adb", "thegamesdb", "steam", "wikipedia", "wikidata"]),
-    ("rating", "Valutazione", ["igdb", "screenscraper"]),
-    ("boxart", "Immagine di copertina", ["libretro", "nintendo", "launchbox", "steamgriddb", "adb", "screenscraper", "thegamesdb", "igdb", "steam", "gog", "wikipedia", "wikidata"]),
-    ("logo", "Logo / Locandina", ["libretro", "launchbox", "steamgriddb", "adb", "screenscraper", "steam", "gog", "thegamesdb", "igdb", "wikipedia", "wikidata"]),
-    ("screenshot", "Screenshot", ["libretro", "launchbox", "adb", "screenscraper", "igdb", "thegamesdb", "steam", "gog"]),
-    ("video", "Video", ["screenscraper", "adb", "steam"]),
+    ("title", "mf_title", ["screenscraper", "igdb", "nintendo", "launchbox", "adb", "thegamesdb", "steam", "gog", "wikipedia", "wikidata"]),
+    ("genre", "mf_genre", ["igdb", "nintendo", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
+    ("release_year", "mf_release_year", ["igdb", "nintendo", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
+    ("developer", "mf_developer", ["igdb", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
+    ("publisher", "mf_publisher", ["igdb", "nintendo", "launchbox", "adb", "screenscraper", "thegamesdb", "steam", "gog", "wikidata"]),
+    ("players", "mf_players", ["screenscraper", "nintendo", "launchbox", "adb", "thegamesdb"]),
+    ("description", "mf_description", ["screenscraper", "nintendo", "igdb", "launchbox", "adb", "thegamesdb", "steam", "wikipedia", "wikidata"]),
+    ("rating", "mf_rating", ["igdb", "screenscraper"]),
+    ("boxart", "mf_boxart", ["libretro", "nintendo", "launchbox", "steamgriddb", "adb", "screenscraper", "thegamesdb", "igdb", "steam", "gog", "wikipedia", "wikidata"]),
+    ("logo", "mf_logo", ["libretro", "launchbox", "steamgriddb", "adb", "screenscraper", "steam", "gog", "thegamesdb", "igdb", "wikipedia", "wikidata"]),
+    ("screenshot", "mf_screenshot", ["libretro", "launchbox", "adb", "screenscraper", "igdb", "thegamesdb", "steam", "gog"]),
+    ("video", "mf_video", ["screenscraper", "adb", "steam"]),
 ]
 
 
@@ -192,7 +192,7 @@ class _SourceMultiCombo(QPushButton):
 
     def _refresh_text(self) -> None:
         names = [_SOURCE_NAME_MAP[s] for s in self._order if s in self._enabled and s in _SOURCE_NAME_MAP]
-        self._full_text = ", ".join(names) if names else "(Nessuna fonte selezionata)"
+        self._full_text = ", ".join(names) if names else t("sc_no_source_selected")
         self.setToolTip(self._full_text)
         self._apply_elide()
 
@@ -657,7 +657,7 @@ class MetadataSettingsWidget(QWidget):
                 _, default_vm_val = _default_video_for_plat_key(self._active_plat_key)
             active_srcs = f_cfg.get("sources", default_srcs)
 
-            lbl = QLabel(flabel)
+            lbl = QLabel(t(flabel))
             lbl.setMinimumWidth(160)
             chk = QCheckBox()
             chk.setChecked(bool(enabled))
@@ -1387,7 +1387,7 @@ class ScrapeBatchDialog(QDialog):
             self.updated_any = True
             self.log.clear()
             self._log_html_lines.clear()
-            self.log.appendPlainText(f"Cancellati i metadati di {cleared} giochi. Avvio scansione…")
+            self.log.appendPlainText(t("sc_cleared_start", cleared=cleared))
         else:
             self.log.clear()
             self._log_html_lines.clear()
@@ -1467,7 +1467,7 @@ class ScrapeBatchDialog(QDialog):
         if self.worker:
             self.worker.stop()
             self.stop_btn.setEnabled(False)
-            self.log.appendPlainText("Interruzione richiesta…")
+            self.log.appendPlainText(t("sc_stop_requested"))
 
     def _on_progress(self, idx: int, total: int, msg: str) -> None:
         self.pbar.setMaximum(max(total, 1))
@@ -1541,7 +1541,7 @@ class ScrapeBatchDialog(QDialog):
                 import csv
                 with open(path, "w", newline="", encoding="utf-8-sig") as fh:
                     w = csv.writer(fh)
-                    w.writerow(["Platform", "Title", "ROM", "Missing"])
+                    w.writerow([t("sc_csv_platform"), t("sc_csv_title"), "ROM", t("sc_csv_missing")])
                     for it in items:
                         miss_lbls = ", ".join(self._missing_field_label(k) for k in it.get("missing", []))
                         w.writerow([it.get("platform", ""), it.get("title", ""), it.get("rom_file", ""), miss_lbls])
@@ -1551,7 +1551,7 @@ class ScrapeBatchDialog(QDialog):
                     cnt = int(counts.get(fk, 0) or 0)
                     if cnt > 0:
                         lines.append(f"- {self._missing_field_label(fk)}: {cnt}")
-                lines.extend(["", f"Dettaglio giochi ({len(items)}):", ""])
+                lines.extend(["", t("sc_report_games_hdr", count=len(items)), ""])
                 for it in items:
                     miss_lbls = ", ".join(self._missing_field_label(k) for k in it.get("missing", []))
                     lines.append(f"[{it.get('platform', '')}] {it.get('title', '')} ({it.get('rom_file', '')}) -> {miss_lbls}")
