@@ -14,7 +14,7 @@ import time
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPalette, QPixmap
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 from database import Config, Database, app_root, ensure_tree
 from ui_main import MainWindow, apply_app_theme, apply_window_titlebar
@@ -58,17 +58,30 @@ def main() -> int:
     dark_filter = _DarkTitleBarFilter(app)
     app.installEventFilter(dark_filter)
 
-    splash: QLabel | None = None
+    splash: QWidget | None = None
     t_splash_start = time.monotonic()
     splash_file = os.path.join(root, "icons", "splash_logo.png")
     if os.path.isfile(splash_file):
         pm = QPixmap(splash_file)
         if not pm.isNull():
-            splash = QLabel()
+            splash = QWidget()
             splash.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-            splash.setStyleSheet("border: none; margin: 0px; padding: 0px;")
-            splash.setPixmap(pm)
-            splash.resize(pm.size())
+            splash.setStyleSheet("background-color: #202126; border: none; margin: 0px; padding: 0px;")
+            sp_lay = QVBoxLayout(splash)
+            sp_lay.setContentsMargins(0, 0, 0, 0)
+            sp_lay.setSpacing(0)
+            logo_lbl = QLabel()
+            logo_lbl.setPixmap(pm)
+            logo_lbl.setFixedSize(pm.size())
+            sub_lbl = QLabel("Your Portable Retro Gaming Hub")
+            sub_lbl.setAlignment(Qt.AlignCenter)
+            sub_lbl.setStyleSheet(
+                "color: #d6dbe6; font-size: 13px; font-weight: 600; "
+                "letter-spacing: 1.5px; padding: 2px 12px 14px 12px; background-color: #202126;"
+            )
+            sp_lay.addWidget(logo_lbl)
+            sp_lay.addWidget(sub_lbl)
+            splash.adjustSize()
             screen = app.primaryScreen()
             if screen is not None:
                 geo = screen.availableGeometry()
