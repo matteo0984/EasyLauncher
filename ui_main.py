@@ -444,6 +444,7 @@ class MainWindow(QMainWindow):
             self.folder_btn.setToolTip(t("btn_open_folder_tip"))
         if hasattr(self, "shot_add_btn"):
             self.shot_add_btn.setToolTip(t("shot_add_tip"))
+            self._update_shot_nav()
         if hasattr(self, "bg_scrape_details_btn"):
             self.bg_scrape_details_btn.setText(t("bg_scrape_details"))
         if hasattr(self, "bg_scrape_stop_btn"):
@@ -851,26 +852,47 @@ class MainWindow(QMainWindow):
         self.shot_next_btn.clicked.connect(lambda: self._step_preview_shot(1))
         self.shot_next_btn.setVisible(False)
 
-        self.shot_idx_lbl = QLabel("", self.preview_lbl)
+        self.shot_idx_lbl = QLabel("")
         self.shot_idx_lbl.setAlignment(Qt.AlignCenter)
         self.shot_idx_lbl.setStyleSheet(
-            "background-color: rgba(18, 21, 28, 185); color: #eef1f7; "
-            "border: 1px solid #3c4354; border-radius: 9px; font-size: 11px; padding: 1px 8px;"
+            "background-color: #181b23; color: #eef1f7; "
+            "border: 1px solid #3c4354; border-radius: 9px; font-size: 11px; padding: 2px 9px;"
         )
         self.shot_idx_lbl.setVisible(False)
 
-        self.shot_add_btn = _CirclePlusButton(self.preview_lbl)
+        self.video_mute_btn = QPushButton("🔇")
+        self.video_mute_btn.setFixedSize(28, 28)
+        self.video_mute_btn.setFocusPolicy(Qt.NoFocus)
+        self.video_mute_btn.setCursor(Qt.PointingHandCursor)
+        self.video_mute_btn.setToolTip(t("video_unmute_tip"))
+        self.video_mute_btn.setStyleSheet(_nav_css)
+        self.video_mute_btn.clicked.connect(self._toggle_video_mute)
+        self.video_mute_btn.setVisible(False)
+
+        self.shot_add_btn = _CirclePlusButton(self.preview_box)
         self.shot_add_btn.setToolTip(t("shot_add_tip"))
         self.shot_add_btn.clicked.connect(self._open_extra_screenshots_direct)
         self.shot_add_btn.setVisible(False)
-        self.video_preview = VideoPreviewWidget(self.preview_lbl)
+        self.video_preview = VideoPreviewWidget(self.preview_lbl, show_overlay_mute=False)
         self._has_game_video = False
+        self._video_eff_local = ""
+        self._video_eff_url = ""
+        self._video_eff_mode = "off"
 
         self.preview_splitter.setStretchFactor(0, 2)
         self.preview_splitter.setStretchFactor(1, 3)
         self.preview_splitter.setSizes([140, 220])
         self.preview_splitter.splitterMoved.connect(self._on_preview_splitter_moved)
         pv_lay.addWidget(self.preview_splitter, 1)
+
+        media_bar = QHBoxLayout()
+        media_bar.setContentsMargins(2, 6, 2, 0)
+        media_bar.setSpacing(6)
+        media_bar.addWidget(self.shot_idx_lbl, 0, Qt.AlignVCenter)
+        media_bar.addStretch(1)
+        media_bar.addWidget(self.video_mute_btn, 0, Qt.AlignVCenter)
+        media_bar.addWidget(self.shot_add_btn, 0, Qt.AlignVCenter)
+        pv_lay.addLayout(media_bar)
 
         self.right_splitter.addWidget(self.preview_box)
 
@@ -1864,18 +1886,17 @@ class MainWindow(QMainWindow):
             self._preview_source = None
             self._preview_shots = []
             self._preview_shot_idx = 0
+            self._has_game_video = False
+            self._video_eff_local = ""
+            self._video_eff_url = ""
+            self._video_eff_mode = "off"
             self.banner_lbl.setPixmap(QPixmap())
             self.banner_lbl.setVisible(False)
             self.preview_lbl.setPixmap(QPixmap())
             self.preview_lbl.setVisible(True)
             self.preview_lbl.setText(t("no_game_selected"))
             self._update_shot_nav()
-            if hasattr(self, "video_preview"):
-                self.video_preview.setGeometry(self.preview_lbl.rect())
-                self.shot_prev_btn.raise_()
-                self.shot_next_btn.raise_()
-                self.shot_idx_lbl.raise_()
-                self.shot_add_btn.raise_()
+            self._layout_video_preview()
             self.d_title.setText(t("no_game_title"))
             self.play_btn.setEnabled(False)
             self.fav_btn.setEnabled(False)
@@ -2013,6 +2034,9 @@ class MainWindow(QMainWindow):
         else:
             eff_local, eff_url, eff_mode = "", vid_url, "stream"
         self._has_game_video = eff_mode != "off" and bool((eff_local and os.path.isfile(eff_local)) or eff_url)
+        self._video_eff_local = eff_local
+        self._video_eff_url = eff_url
+        self._video_eff_mode = eff_mode
         self._update_preview_pixmap()
         if hasattr(self, "video_preview"):
             self.video_preview.schedule_play(eff_local, eff_url, eff_mode)
@@ -2168,44 +2192,78 @@ class MainWindow(QMainWindow):
             self.grid.viewport().update()
             self._update_preview_pixmap()
 
-    def _step_preview_shot(self, delta: int) -> None:
-        if hasattr(self, "video_preview"):
-            self.video_preview.stop_and_hide()
-        if len(self._preview_shots) <= 1:
+    def _toggle_video_mute(self) -> None:
+        if not hasattr(self, "video_preview"):
             return
-        self._preview_shot_idx = (self._preview_shot_idx + delta) % len(self._preview_shots)
-        self._preview_source = self._preview_shots[self._preview_shot_idx]
-        self._update_preview_pixmap()
+        self.video_preview.toggle_mute()
+        muted = self.video_preview.is_muted()
+        self.video_mute_btn.setText("🔇" if muted else "🔊")
+        self.video_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
+
+    def _carousel_total(self) -> int:
+        return (1 if getattr(self, "_has_game_video", False) else 0) + len(self._preview_shots)
+
+    def _layout_video_preview(self) -> None:
+        if not hasattr(self, "video_preview"):
+            return
+        w, h = self.preview_lbl.width(), self.preview_lbl.height()
+        arrows_vis = self.shot_prev_btn.isVisible()
+        if arrows_vis and w > 90:
+            self.video_preview.setGeometry(38, 0, w - 76, h)
+        else:
+            self.video_preview.setGeometry(self.preview_lbl.rect())
+        self.shot_prev_btn.raise_()
+        self.shot_next_btn.raise_()
+
+    def _step_preview_shot(self, delta: int) -> None:
+        total = self._carousel_total()
+        if total <= 1 or not self._preview_shots:
+            return
+        self._preview_shot_idx = (self._preview_shot_idx + delta) % total
+        has_vid = getattr(self, "_has_game_video", False)
+        if has_vid and self._preview_shot_idx == 0:
+            self._preview_source = self._preview_shots[0] if self._preview_shots else None
+            self._update_preview_pixmap()
+            if hasattr(self, "video_preview"):
+                self.video_preview.schedule_play(
+                    self._video_eff_local, self._video_eff_url, self._video_eff_mode, immediate=True
+                )
+        else:
+            if hasattr(self, "video_preview"):
+                self.video_preview.stop_and_hide()
+            shot_idx = (self._preview_shot_idx - 1) if has_vid else self._preview_shot_idx
+            shot_idx = max(0, min(shot_idx, len(self._preview_shots) - 1))
+            self._preview_source = self._preview_shots[shot_idx]
+            self._update_preview_pixmap()
 
     def _update_shot_nav(self) -> None:
         w, h = self.preview_lbl.width(), self.preview_lbl.height()
-        can_add = self.current_game_id is not None and self.preview_lbl.isVisible()
-        self.shot_add_btn.setVisible(can_add)
-        if can_add:
-            self.shot_add_btn.move(
-                max(8, w - self.shot_add_btn.width() - 8),
-                max(8, h - self.shot_add_btn.height() - 8),
-            )
-            self.shot_add_btn.raise_()
+        has_game = self.current_game_id is not None
+        self.shot_add_btn.setVisible(has_game)
+        has_vid = bool(getattr(self, "_has_game_video", False)) and has_game
+        if hasattr(self, "video_mute_btn"):
+            self.video_mute_btn.setVisible(has_vid)
+            if has_vid and hasattr(self, "video_preview"):
+                muted = self.video_preview.is_muted()
+                self.video_mute_btn.setText("🔇" if muted else "🔊")
+                self.video_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
 
-        multi = len(self._preview_shots) > 1 and self.preview_lbl.isVisible()
-        self.shot_prev_btn.setVisible(multi)
-        self.shot_next_btn.setVisible(multi)
-        self.shot_idx_lbl.setVisible(multi)
-        if not multi:
-            return
-        cy = max(6, (h - self.shot_prev_btn.height()) // 2)
-        self.shot_prev_btn.move(8, cy)
-        self.shot_next_btn.move(max(8, w - self.shot_next_btn.width() - 8), cy)
-        self.shot_idx_lbl.setText(f"{self._preview_shot_idx + 1} / {len(self._preview_shots)}")
-        self.shot_idx_lbl.adjustSize()
-        self.shot_idx_lbl.move(
-            max(8, (w - self.shot_idx_lbl.width()) // 2),
-            max(6, h - self.shot_idx_lbl.height() - 8),
-        )
-        self.shot_prev_btn.raise_()
-        self.shot_next_btn.raise_()
-        self.shot_idx_lbl.raise_()
+        total = self._carousel_total()
+        can_scroll = has_game and len(self._preview_shots) > 0 and total > 1 and self.preview_lbl.isVisible()
+        self.shot_prev_btn.setVisible(can_scroll)
+        self.shot_next_btn.setVisible(can_scroll)
+        self.shot_idx_lbl.setVisible(can_scroll)
+        if can_scroll:
+            cy = max(6, (h - self.shot_prev_btn.height()) // 2)
+            self.shot_prev_btn.move(6, cy)
+            self.shot_next_btn.move(max(6, w - self.shot_next_btn.width() - 6), cy)
+            if has_vid and self._preview_shot_idx == 0:
+                self.shot_idx_lbl.setText(f"▶ {t('mf_video')} • 1 / {total}")
+            else:
+                self.shot_idx_lbl.setText(f"{self._preview_shot_idx + 1} / {total}")
+            self.shot_prev_btn.raise_()
+            self.shot_next_btn.raise_()
+        self._layout_video_preview()
 
     def _open_extra_screenshots_direct(self) -> None:
         if self.current_game_id is None:
@@ -2294,12 +2352,6 @@ class MainWindow(QMainWindow):
         if self.preview_lbl.isVisible() and self._preview_source is not None and not self._preview_source.isNull():
             self._apply_scaled_pixmap(self.preview_lbl, self._preview_source)
         self._update_shot_nav()
-        if hasattr(self, "video_preview"):
-            self.video_preview.setGeometry(self.preview_lbl.rect())
-            self.shot_prev_btn.raise_()
-            self.shot_next_btn.raise_()
-            self.shot_idx_lbl.raise_()
-            self.shot_add_btn.raise_()
 
     def _update_preview_pixmap(self) -> None:
         has_banner = self._banner_source is not None and not self._banner_source.isNull()
@@ -2342,12 +2394,6 @@ class MainWindow(QMainWindow):
                 self.preview_splitter.setSizes([int(tot * 0.42), int(tot * 0.58)])
 
         self._update_shot_nav()
-        if hasattr(self, "video_preview"):
-            self.video_preview.setGeometry(self.preview_lbl.rect())
-            self.shot_prev_btn.raise_()
-            self.shot_next_btn.raise_()
-            self.shot_idx_lbl.raise_()
-            self.shot_add_btn.raise_()
         if has_banner or has_shot:
             QTimer.singleShot(0, self._rescale_previews)
 
