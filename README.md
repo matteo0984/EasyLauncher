@@ -9,9 +9,16 @@
     <img src="https://img.shields.io/badge/License-MIT%20Open%20Source-3fb950?style=for-the-badge" alt="MIT License" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20(64--bit)-0078d4?style=for-the-badge" alt="Windows" />
     <img src="https://img.shields.io/badge/Languages-EN%20%7C%20IT%20%7C%20FR%20%7C%20ES%20%7C%20DE-6e7681?style=for-the-badge" alt="5 Languages" />
+    <a href="https://github.com/matteo0984/EasyLauncher-Android">
+      <img src="https://img.shields.io/badge/Android-EasyLauncher--Android-3ddc84?style=for-the-badge&logo=android" alt="EasyLauncher Android" />
+    </a>
   </p>
   <p><strong>English</strong> · <a href="README_IT.md">🇮🇹 Italiano</a></p>
 </div>
+
+---
+
+> 📱 **Looking for the Android version?** Check out **[EasyLauncher-Android](https://github.com/matteo0984/EasyLauncher-Android)** (native Kotlin / Jetpack Compose frontend for Android devices).
 
 ---
 
