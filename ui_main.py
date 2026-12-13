@@ -398,8 +398,8 @@ class MainWindow(QMainWindow):
             self.sort_cb.setItemText(0, f"{prefix} {t('sort_title')}")
             self.sort_cb.setItemText(1, f"{prefix} {t('sort_year')}")
             self.sort_cb.setItemText(2, f"{prefix} {t('lbl_developer').rstrip(':：')}")
-            self.sort_cb.setItemText(3, f"{prefix} {t('sort_recent')}")
-            self.sort_cb.setItemText(4, f"{prefix} {t('sort_rating')}")
+            self.sort_cb.setItemText(3, f"{prefix} {t('sort_played')}")
+            self.sort_cb.setItemText(4, f"{prefix} {t('sort_added')}")
         if hasattr(self, "filter_btn"):
             self._update_filter_btn_label()
         if hasattr(self, "random_btn"):
@@ -437,6 +437,19 @@ class MainWindow(QMainWindow):
             self.edit_btn.setText(t("btn_edit_meta"))
         if hasattr(self, "folder_btn"):
             self.folder_btn.setToolTip(t("btn_open_folder_tip"))
+        if hasattr(self, "shot_add_btn"):
+            self.shot_add_btn.setToolTip(t("shot_add_tip"))
+        if hasattr(self, "bg_scrape_details_btn"):
+            self.bg_scrape_details_btn.setText(t("bg_scrape_details"))
+        if hasattr(self, "bg_scrape_stop_btn"):
+            self.bg_scrape_stop_btn.setText(t("bg_scrape_stop"))
+        if hasattr(self, "center_title_lbl") and self.current_platform_id is None and getattr(self, "left_stack", None) and self.left_stack.currentIndex() == 0:
+            self.center_title_lbl.setText(t("all_platforms"))
+        if self.current_game_id is None:
+            if hasattr(self, "preview_lbl"):
+                self.preview_lbl.setText(t("no_game_title"))
+            if hasattr(self, "d_title"):
+                self.d_title.setText(t("no_game_selected"))
         if hasattr(self, "_meta_key_labels"):
             key_map = {
                 "platform": "lbl_platform",
@@ -502,11 +515,11 @@ class MainWindow(QMainWindow):
         self.sort_cb.setStyleSheet("QComboBox { min-width: 0px; padding: 2px 6px; }")
         self.sort_cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.sort_cb.setMinimumContentsLength(5)
-        self.sort_cb.addItem("Ordina: Titolo", "title")
-        self.sort_cb.addItem("Ordina: Anno", "year")
-        self.sort_cb.addItem("Ordina: Sviluppatore", "developer")
-        self.sort_cb.addItem("Ordina: Più giocati", "played")
-        self.sort_cb.addItem("Ordina: Aggiunti di recente", "added")
+        self.sort_cb.addItem(f"{t('sort_label')} {t('sort_title')}", "title")
+        self.sort_cb.addItem(f"{t('sort_label')} {t('sort_year')}", "year")
+        self.sort_cb.addItem(f"{t('sort_label')} {t('lbl_developer').rstrip(':：')}", "developer")
+        self.sort_cb.addItem(f"{t('sort_label')} {t('sort_played')}", "played")
+        self.sort_cb.addItem(f"{t('sort_label')} {t('sort_added')}", "added")
         self.sort_cb.currentIndexChanged.connect(lambda _: self.reload_games())
         self._title_bar._tools_slot.addWidget(self.sort_cb)
 
@@ -715,7 +728,7 @@ class MainWindow(QMainWindow):
         self.center_header = QLabel("")
         self.center_header.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.center_header.setVisible(False)
-        self.center_title_lbl = QLabel("Tutte le Piattaforme")
+        self.center_title_lbl = QLabel(t("all_platforms"))
         self.center_title_lbl.setObjectName("HeaderTitle")
         self.center_title_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         header_lay.addWidget(self.center_header, 0, Qt.AlignLeft | Qt.AlignVCenter)
@@ -808,7 +821,7 @@ class MainWindow(QMainWindow):
         self.banner_lbl.setVisible(False)
         self.preview_splitter.addWidget(self.banner_lbl)
 
-        self.preview_lbl = QLabel("Nessun gioco selezionato")
+        self.preview_lbl = QLabel(t("no_game_title"))
         self.preview_lbl.setAlignment(Qt.AlignCenter)
         self.preview_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.preview_lbl.setMinimumHeight(80)
@@ -842,7 +855,7 @@ class MainWindow(QMainWindow):
         self.shot_idx_lbl.setVisible(False)
 
         self.shot_add_btn = _CirclePlusButton(self.preview_lbl)
-        self.shot_add_btn.setToolTip("Aggiungi / gestisci foto gameplay extra")
+        self.shot_add_btn.setToolTip(t("shot_add_tip"))
         self.shot_add_btn.clicked.connect(self._open_extra_screenshots_direct)
         self.shot_add_btn.setVisible(False)
         self.video_preview = VideoPreviewWidget(self.preview_lbl)
@@ -864,12 +877,12 @@ class MainWindow(QMainWindow):
         dl.setContentsMargins(10, 5, 10, 5)
         dl.setSpacing(4)
 
-        self.d_title = QLabel("Seleziona un gioco")
+        self.d_title = QLabel(t("no_game_selected"))
         self.d_title.setObjectName("DetailGameTitle")
         self.d_title.setWordWrap(True)
         dl.addWidget(self.d_title)
 
-        self.play_btn = QPushButton("▶   AVVIA GIOCO")
+        self.play_btn = QPushButton(t("btn_play"))
         self.play_btn.setObjectName("PlayButton")
         self.play_btn.setMinimumHeight(36)
         self.play_btn.setEnabled(False)
@@ -878,11 +891,11 @@ class MainWindow(QMainWindow):
 
         action_row = QHBoxLayout()
         action_row.setSpacing(6)
-        self.fav_btn = QPushButton("☆ Preferito")
+        self.fav_btn = QPushButton(t("btn_fav"))
         self.fav_btn.setObjectName("DetailActionBtn")
         self.fav_btn.setEnabled(False)
         self.fav_btn.clicked.connect(self._toggle_favorite)
-        self.edit_btn = QPushButton("✎ Modifica / Metadati")
+        self.edit_btn = QPushButton(t("btn_edit_meta"))
         self.edit_btn.setObjectName("DetailActionBtn")
         self.edit_btn.setEnabled(False)
         self.edit_btn.clicked.connect(self._edit_selected)
@@ -890,7 +903,7 @@ class MainWindow(QMainWindow):
         self.folder_btn.setObjectName("DetailActionBtn")
         self.folder_btn.setIcon(self.style().standardIcon(QStyle.SP_DirOpenIcon))
         self.folder_btn.setFixedWidth(36)
-        self.folder_btn.setToolTip("Apri cartella del gioco")
+        self.folder_btn.setToolTip(t("btn_open_folder_tip"))
         self.folder_btn.setEnabled(False)
         self.folder_btn.clicked.connect(self._open_selected_rom_folder)
         action_row.addWidget(self.fav_btn, 1)
@@ -1144,12 +1157,12 @@ class MainWindow(QMainWindow):
         self.bg_scrape_pbar.setFixedWidth(180)
         self.bg_scrape_pbar.setFixedHeight(16)
         self.bg_scrape_pbar.setTextVisible(True)
-        self.bg_scrape_details_btn = QPushButton("Dettagli")
+        self.bg_scrape_details_btn = QPushButton(t("bg_scrape_details"))
         self.bg_scrape_details_btn.setFixedSize(78, 22)
         self.bg_scrape_details_btn.setStyleSheet("padding: 2px 8px; font-size: 9pt;")
         self.bg_scrape_details_btn.clicked.connect(lambda: self._open_batch_scrape())
 
-        self.bg_scrape_stop_btn = QPushButton("Interrompi")
+        self.bg_scrape_stop_btn = QPushButton(t("bg_scrape_stop"))
         self.bg_scrape_stop_btn.setFixedSize(90, 22)
         self.bg_scrape_stop_btn.setStyleSheet("padding: 2px 8px; font-size: 9pt;")
         self.bg_scrape_stop_btn.clicked.connect(self._stop_bg_scrape)
@@ -1422,7 +1435,7 @@ class MainWindow(QMainWindow):
         icons_dir = os.path.join(self.db.root, "icons")
         start_dir = icons_dir if os.path.isdir(icons_dir) else self.db.root
         fp, _ = QFileDialog.getOpenFileName(
-            self, t("fav_change_icon"), start_dir, "Images (*.png *.ico *.jpg *.jpeg *.webp *.bmp)"
+            self, t("fav_change_icon"), start_dir, t("img_files_filter")
         )
         if not fp or not os.path.isfile(fp):
             return
@@ -2045,7 +2058,7 @@ class MainWindow(QMainWindow):
         if gid == self.current_game_id:
             self.translate_btn.setText(t("btn_translate"))
             self.translate_btn.setEnabled(True)
-            self.statusBar().showMessage(f"Errore traduzione: {err}", 5000)
+            self.statusBar().showMessage(t("translate_err", err=err), 5000)
 
     def _clip_pixmap_rounded(self, pix: QPixmap, radius: int, dpr: float) -> QPixmap:
         if radius <= 0 or pix.isNull():
@@ -2311,7 +2324,7 @@ class MainWindow(QMainWindow):
             self.preview_lbl.setVisible(True)
             self.preview_lbl.setPixmap(QPixmap())
             if self.current_game_id is not None:
-                self.preview_lbl.setText("Nessuna immagine disponibile")
+                self.preview_lbl.setText(t("no_img_available"))
 
         cur_pv = self.preview_splitter.sizes()
         collapsed = len(cur_pv) == 2 and (cur_pv[0] < 30 or cur_pv[1] < 30)
@@ -2366,7 +2379,7 @@ class MainWindow(QMainWindow):
                     g = self.db.get_game(gid)
                     pt_sec = int(g["play_time"]) if g and g["play_time"] else elapsed
                     self._meta_labels["play_time"].setText(self._format_play_time(pt_sec))
-                self.statusBar().showMessage(f"Sessione terminata: +{self._format_play_time(elapsed)}", 5000)
+                self.statusBar().showMessage(t("session_ended_status", time=self._format_play_time(elapsed)), 5000)
                 self._start_ra_sync(gid, silent=True)
         self._active_sessions = still_running
         if not self._active_sessions:
@@ -2474,7 +2487,7 @@ class MainWindow(QMainWindow):
             rom_override_path = self.disc_cb.currentData() or None
         res = launch_game(self.db, gid, emulator_override_id, rom_override_path=rom_override_path)
         if not res.ok:
-            QMessageBox.warning(self, "Avvio non riuscito", res.message)
+            QMessageBox.warning(self, t("launch_failed_title"), res.message)
             return
         if res.process is not None:
             self._active_sessions.append((gid, res.process, time.monotonic()))
@@ -2578,7 +2591,7 @@ class MainWindow(QMainWindow):
                 if changed_scan_cfg:
                     res = self.db.scan_platform(plat_id)
                     self.statusBar().showMessage(
-                        f"{new_plat['name']}: +{res['added']} aggiunte, -{res['removed']} rimosse.",
+                        t("plat_scan_delta", name=new_plat["name"], added=res["added"], removed=res["removed"]),
                         5000,
                     )
             self.reload_platforms()
@@ -2632,7 +2645,7 @@ class MainWindow(QMainWindow):
             self.reload_platforms()
             self.reload_games()
             QTimer.singleShot(0, self.reload_games)
-            self.statusBar().showMessage("Backup ripristinato correttamente.", 5000)
+            self.statusBar().showMessage(t("backup_restored_status"), 5000)
 
     def _toggle_dynamic_blur(self, checked: bool) -> None:
         self.config.data["bg_dynamic_blur"] = bool(checked)
@@ -3112,7 +3125,7 @@ class MainWindow(QMainWindow):
                 if os.path.isfile(fp):
                     QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(fp)))
                     return
-        QMessageBox.information(self, t("menu_info"), "Manuale non trovato (docs/manual.html).")
+        QMessageBox.information(self, t("menu_info"), t("manual_not_found"))
 
     def _open_github(self) -> None:
         from PySide6.QtCore import QUrl
@@ -3242,9 +3255,9 @@ class MainWindow(QMainWindow):
         if total > 0:
             self.bg_scrape_pbar.setMaximum(total)
             self.bg_scrape_pbar.setValue(idx)
-            self.bg_scrape_lbl.setText(f"Metadati: {idx}/{total}")
+            self.bg_scrape_lbl.setText(t("bg_scrape_progress", idx=idx, total=total))
         else:
-            self.bg_scrape_lbl.setText("Download metadati in background…")
+            self.bg_scrape_lbl.setText(t("bg_scrape_starting"))
             self.bg_scrape_pbar.setValue(0)
         self.bg_scrape_stop_btn.setEnabled(True)
         self.bg_bar_w.setVisible(True)
@@ -3256,13 +3269,13 @@ class MainWindow(QMainWindow):
         self.bg_scrape_pbar.setMaximum(max(total, 1))
         self.bg_scrape_pbar.setValue(idx)
         eta = ScrapeBatchDialog._format_eta(time.monotonic() - self._bg_scrape_start_ts, idx, total) if self._bg_scrape_start_ts else ""
-        self.bg_scrape_lbl.setText(f"Metadati: {idx}/{total} ({eta})" if eta else f"Metadati: {idx}/{total}")
+        self.bg_scrape_lbl.setText(f"{t('bg_scrape_progress', idx=idx, total=total)} ({eta})" if eta else t("bg_scrape_progress", idx=idx, total=total))
 
     def _stop_bg_scrape(self) -> None:
         if self._bg_scrape_worker and self._bg_scrape_worker.isRunning():
             self._bg_scrape_worker.stop()
             self.bg_scrape_stop_btn.setEnabled(False)
-            self.bg_scrape_lbl.setText("Interruzione in corso…")
+            self.bg_scrape_lbl.setText(t("bg_scrape_stopping"))
 
     def _on_bg_scrape_completed(self, stats: dict) -> None:
         self.bg_bar_w.setVisible(False)
@@ -3288,7 +3301,7 @@ class MainWindow(QMainWindow):
         self.reload_platforms()
         self.reload_games()
         self.statusBar().showMessage(
-            f"Scansione completata: +{res['added']} aggiunti, -{res['removed']} rimossi.", 5000
+            t("scan_done_status", added=res["added"], removed=res["removed"]), 5000
         )
 
     def _scan_current_or_all(self) -> None:
@@ -3306,23 +3319,23 @@ class MainWindow(QMainWindow):
         self.reload_platforms()
         self.reload_games()
         QMessageBox.information(
-            self, "Scansione ROM", f"Scansione di tutte le piattaforme completata.\nAggiunti: {added}\nRimossi: {removed}"
+            self, t("scan_plat_title"), t("scan_all_done", added=added, removed=removed)
         )
 
     def _add_roms_manually(self) -> None:
         if self.current_platform_id is None:
             QMessageBox.information(
-                self, "Seleziona piattaforma", "Seleziona prima una piattaforma nell'albero a sinistra."
+                self, t("select_plat_title"), t("select_plat_first")
             )
             return
-        files, _ = QFileDialog.getOpenFileNames(self, "Seleziona file ROM", self.db.root)
+        files, _ = QFileDialog.getOpenFileNames(self, t("select_rom_files"), self.db.root)
         if not files:
             return
         added = self.db.add_games(self.current_platform_id, files)
         self.db.link_existing_media(self.current_platform_id)
         self.reload_platforms()
         self.reload_games()
-        self.statusBar().showMessage(f"Aggiunti {added} giochi.", 4000)
+        self.statusBar().showMessage(t("added_games_status", added=added), 4000)
 
     def _valid_dropped_roms(self, mime_data) -> list[str]:
         if self.current_platform_id is None or mime_data is None or not mime_data.hasUrls():
@@ -3355,8 +3368,8 @@ class MainWindow(QMainWindow):
         self.db.link_existing_media(self.current_platform_id)
         self.reload_platforms()
         self.reload_games()
-        pname = plat["name"] if plat else "piattaforma"
-        self.statusBar().showMessage(f"Aggiunti {added} giochi a {pname}.", 4000)
+        pname = plat["name"] if plat else ""
+        self.statusBar().showMessage(t("added_games_to_status", added=added, name=pname), 4000)
 
     def dragEnterEvent(self, event) -> None:
         if self._valid_dropped_roms(event.mimeData()):

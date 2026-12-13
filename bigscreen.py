@@ -807,7 +807,7 @@ class _BigConfirmDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(14)
-        self.cancel_btn = QPushButton("Annulla")
+        self.cancel_btn = QPushButton(t("btn_cancel_short"))
         self.cancel_btn.setIcon(_make_abxy_icon("b", 22))
         self.cancel_btn.setIconSize(QSize(22, 22))
         self.cancel_btn.setFocusPolicy(Qt.NoFocus)
@@ -1100,13 +1100,13 @@ class _BigFavoriteFolderDialog(QDialog):
             fb_lay.addWidget(folder_cb, 1)
             rw_lay.addWidget(folder_box, 1)
 
-            ren_btn = QPushButton("✏ Rinomina")
+            ren_btn = QPushButton(t("bs_fav_rename"))
             ren_btn.setFocusPolicy(Qt.NoFocus)
             ren_btn.setCursor(Qt.PointingHandCursor)
             ren_btn.clicked.connect(lambda _c=False, f_id=fid, fn=fname: self._rename_folder(f_id, fn))
             rw_lay.addWidget(ren_btn)
 
-            del_btn = QPushButton("🗑 Elimina")
+            del_btn = QPushButton(t("bs_fav_delete"))
             del_btn.setFocusPolicy(Qt.NoFocus)
             del_btn.setCursor(Qt.PointingHandCursor)
             del_btn.clicked.connect(lambda _c=False, f_id=fid, fn=fname: self._delete_folder(f_id, fn))
@@ -1413,7 +1413,7 @@ class BigScreenWindow(QWidget):
         zp_lay = QHBoxLayout(self.zoom_pill)
         zp_lay.setContentsMargins(12, 0, 12, 0)
         zp_lay.setSpacing(8)
-        zoom_lbl = QLabel("Zoom")
+        zoom_lbl = QLabel(t("bs_zoom"))
         zoom_lbl.setStyleSheet("color: #b5bfd4; font-size: 13px; font-weight: bold; border: none; background: transparent;")
         self.zoom_bar = QProgressBar()
         self.zoom_bar.setRange(0, 100)
@@ -2031,11 +2031,11 @@ class BigScreenWindow(QWidget):
         self.header_lbl.setVisible(True)
         n_folders = sum(1 for e in entries if e["kind"] == "folder")
         n_games = len(entries) - n_folders
-        q_note = f'  •  Filtro: "{q}"' if q else ""
+        q_note = t("bs_filter_note", q=q) if q else ""
         if n_folders:
-            self.sub_lbl.setText(f"({n_folders} cartelle, {n_games} giochi){q_note}")
+            self.sub_lbl.setText(t("bs_folders_games_count", folders=n_folders, games=n_games, q_note=q_note))
         else:
-            self.sub_lbl.setText(f"({n_games} giochi){q_note}")
+            self.sub_lbl.setText(t("bs_games_only_count", games=n_games, q_note=q_note))
         self.sub_lbl.setVisible(True)
         self.stack.setCurrentIndex(1)
         self._fit_grid_columns()
@@ -2047,15 +2047,15 @@ class BigScreenWindow(QWidget):
             self.game_grid.scrollTo(first)
             self._update_selected_game_ui(0)
         else:
-            self.game_title_lbl.setText("Nessun contenuto in questa sezione")
+            self.game_title_lbl.setText(t("bs_no_content"))
             self.game_meta_lbl.setText("")
             self._set_dynamic_bg("")
 
     def _back_to_platforms(self) -> None:
         self._search_query = ""
         self._folder_history.clear()
-        self.left_title_lbl.setText("PIATTAFORME")
-        self.left_sub_lbl.setText(f"({len(self._platforms)} sezioni)")
+        self.left_title_lbl.setText(t("bs_platforms_hdr"))
+        self.left_sub_lbl.setText(f"({t('bs_sections_count', n=len(self._platforms))})")
         self.left_title_lbl.setVisible(True)
         self.left_sub_lbl.setVisible(True)
         self.plat_logo_lbl.clear()
@@ -2078,9 +2078,9 @@ class BigScreenWindow(QWidget):
             sp = ent["platform"]
             cnt = ent.get("count", 0)
             self.game_title_lbl.setText(f"📁 {sp['name']}")
-            kind_lbl = "Cartella preferiti" if ent.get("fav_folder") else "Sottocartella"
-            self.game_meta_lbl.setText(f"{kind_lbl}  •  {cnt} giochi")
-            self.launch_btn.setText("▶  APRI CARTELLA")
+            kind_lbl = t("bs_fav_folder_kind") if ent.get("fav_folder") else t("bs_subfolder_kind")
+            self.game_meta_lbl.setText(t("bs_folder_meta", kind=kind_lbl, cnt=cnt))
+            self.launch_btn.setText(t("bs_open_folder"))
             self._set_dynamic_bg("")
             return
 
@@ -2401,7 +2401,7 @@ class BigScreenWindow(QWidget):
             self.detail_translate_btn.setText(t("btn_translate"))
             self.detail_translate_btn.setEnabled(True)
             self.detail_translate_btn.setCursor(Qt.PointingHandCursor)
-            self.detail_meta_lbl.setText(f"Errore traduzione: {err}")
+            self.detail_meta_lbl.setText(t("translate_err", err=err))
             self.detail_meta_lbl.setVisible(True)
 
     def _sync_detail_ra(self) -> None:
@@ -2538,7 +2538,7 @@ class BigScreenWindow(QWidget):
         self.detail_photo_idx_lbl.setVisible(multi)
         if n == 0:
             self.detail_photo_lbl.setPixmap(QPixmap())
-            self.detail_photo_lbl.setText("Nessuna foto gameplay disponibile")
+            self.detail_photo_lbl.setText(t("bs_no_photos"))
             return
         self.detail_photo_idx_lbl.setText(f"{self._detail_photo_idx + 1} / {n}")
         pm = self._detail_photos[self._detail_photo_idx]
@@ -2615,10 +2615,10 @@ class BigScreenWindow(QWidget):
         res: LaunchResult = launch_game(self.db, gid)
         if not res.ok:
             if self.stack.currentIndex() == 2:
-                self.detail_meta_lbl.setText(f"Errore avvio: {res.message}")
+                self.detail_meta_lbl.setText(t("bs_launch_err", msg=res.message))
                 self.detail_meta_lbl.setVisible(True)
             else:
-                self.game_meta_lbl.setText(f"Errore avvio: {res.message}")
+                self.game_meta_lbl.setText(t("bs_launch_err", msg=res.message))
             return
         if res.process is not None:
             self.detail_video.stop_and_hide()
@@ -2720,13 +2720,13 @@ class BigScreenWindow(QWidget):
 
     def _on_b_hold_changed(self, secs: float) -> None:
         if self.stack.currentIndex() != 0 or secs <= 0.0:
-            self.pad_lbl.setText("Controller connesso" if getattr(self, "_pad_connected", False) else "Tastiera / Pad pronto")
+            self.pad_lbl.setText(t("bs_pad_connected") if getattr(self, "_pad_connected", False) else t("bs_pad_ready"))
             return
         if secs >= 3.0:
             self.close()
             return
         rem = max(0.1, 3.0 - secs)
-        self.pad_lbl.setText(f"Uscita tra {rem:.1f}s...")
+        self.pad_lbl.setText(t("bs_exiting_in", secs=rem))
 
     def _on_pad_action(self, act: str) -> None:
         if act in ("start", "back"):
