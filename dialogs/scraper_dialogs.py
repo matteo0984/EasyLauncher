@@ -287,6 +287,153 @@ class _SourceMultiCombo(QPushButton):
         pop.show()
 
 
+class SelectiveMetadataClearDialog(QDialog):
+    """Finestra separata per cancellare selettivamente singoli metadati o media per piattaforma."""
+
+    def __init__(
+        self,
+        parent: QWidget,
+        db: Database,
+        default_platform_id: Optional[int] = None,
+    ):
+        super().__init__(parent)
+        self.db = db
+        self.cleared_any = False
+        self.setWindowTitle(t("sel_clear_title"))
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setWindowModality(Qt.WindowModal)
+        self.setMinimumWidth(620)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 6, 6, 6)
+        card = QFrame(self)
+        card.setObjectName("FramelessCard")
+        card.setStyleSheet(
+            "QFrame#FramelessCard { background-color: #16181e; border: 1px solid #353b4a; border-radius: 9px; }"
+        )
+        outer.addWidget(card)
+
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        hdr = QLabel(f"<b>{html.escape(t('sel_clear_title'))}</b>")
+        hdr.setStyleSheet("font-size: 13pt; color: #f3f4f6;")
+        lay.addWidget(hdr)
+
+        hint_lbl = QLabel(t("sel_clear_hint"))
+        hint_lbl.setObjectName("MutedHint")
+        hint_lbl.setWordWrap(True)
+        lay.addWidget(hint_lbl)
+
+        plat_row = QHBoxLayout()
+        plat_row.setSpacing(10)
+        plat_row.addWidget(QLabel(t("sc_plat_lbl")))
+        self.plat_cb = QComboBox()
+        self.plat_cb.setMinimumWidth(240)
+        self.plat_cb.addItem(t("all_platforms"), None)
+        all_plats = self.db.list_platforms()
+        plat_by_id = {int(p["id"]): p for p in all_plats}
+        for p in all_plats:
+            if "parent_id" in p.keys() and p["parent_id"]:
+                continue
+            self.plat_cb.addItem(p["name"], int(p["id"]))
+        if default_platform_id is not None:
+            root_sel = default_platform_id
+            while root_sel in plat_by_id and ("parent_id" in plat_by_id[root_sel].keys()) and plat_by_id[root_sel]["parent_id"]:
+                root_sel = int(plat_by_id[root_sel]["parent_id"])
+            idx = self.plat_cb.findData(root_sel)
+            if idx >= 0:
+                self.plat_cb.setCurrentIndex(idx)
+        plat_row.addWidget(self.plat_cb, 1)
+        lay.addLayout(plat_row)
+
+        sel_row = QHBoxLayout()
+        sel_row.setSpacing(8)
+        btn_all = QPushButton(t("sc_select_all"))
+        btn_none = QPushButton(t("sc_deselect_all"))
+        sel_row.addWidget(btn_all)
+        sel_row.addWidget(btn_none)
+        sel_row.addStretch(1)
+        lay.addLayout(sel_row)
+
+        grid_box = QFrame()
+        grid_box.setStyleSheet("QFrame { background-color: #1b1e25; border: 1px solid #2b303c; border-radius: 6px; }")
+        grid = QGridLayout(grid_box)
+        grid.setContentsMargins(12, 10, 12, 10)
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(8)
+
+        field_specs = [
+            ("title", t("mf_title")),
+            ("genre", t("mf_genre")),
+            ("release_year", t("mf_release_year")),
+            ("developer", t("mf_developer")),
+            ("publisher", t("mf_publisher")),
+            ("players", t("mf_players")),
+            ("rating", t("mf_rating")),
+            ("description", t("mf_description")),
+            ("boxart", t("mf_boxart")),
+            ("logo", t("mf_logo")),
+            ("screenshot", t("mf_screenshot")),
+            ("extra_screenshots", t("sel_clear_extra_shots")),
+            ("video_path", t("log_video_downloaded")),
+            ("video_url", t("log_video_link")),
+        ]
+        self._checks: list[tuple[str, str, QCheckBox]] = []
+        for idx, (fkey, flabel) in enumerate(field_specs):
+            cb = QCheckBox(flabel)
+            cb.setStyleSheet("QCheckBox { background: transparent; border: none; }")
+            cb.stateChanged.connect(self._sync_exec_btn)
+            self._checks.append((fkey, flabel, cb))
+            grid.addWidget(cb, idx // 2, idx % 2)
+        lay.addWidget(grid_box)
+
+        btn_all.clicked.connect(lambda: [cb.setChecked(True) for _, _, cb in self._checks])
+        btn_none.clicked.connect(lambda: [cb.setChecked(False) for _, _, cb in self._checks])
+
+        bot = QHBoxLayout()
+        bot.addStretch(1)
+        self.exec_btn = QPushButton(t("sel_clear_exec_btn"))
+        self.exec_btn.setObjectName("AccentButton")
+        self.exec_btn.setStyleSheet(
+            "QPushButton#AccentButton:disabled { background-color: #1f232c; color: #5c6375; border: 1px solid #2b303c; }"
+        )
+        self.exec_btn.setEnabled(False)
+        self.exec_btn.clicked.connect(self._execute_clear)
+        close_btn = QPushButton(t("btn_close"))
+        close_btn.clicked.connect(self.accept)
+        bot.addWidget(self.exec_btn)
+        bot.addWidget(close_btn)
+        lay.addLayout(bot)
+
+    def _sync_exec_btn(self) -> None:
+        self.exec_btn.setEnabled(any(cb.isChecked() for _, _, cb in self._checks))
+
+    def _execute_clear(self) -> None:
+        chosen = [(fk, lbl) for fk, lbl, cb in self._checks if cb.isChecked()]
+        if not chosen:
+            return
+        pid = self.plat_cb.currentData()
+        plat_name = self.plat_cb.currentText()
+        games_cnt = len(self.db.list_games(platform_id=pid, include_subplatforms=True, include_hidden=True))
+        fields_txt = "\n• ".join(lbl for _, lbl in chosen)
+        mb = QMessageBox(self)
+        mb.setIcon(QMessageBox.Warning)
+        mb.setWindowTitle(t("sel_clear_confirm_title"))
+        mb.setText(t("sel_clear_confirm_msg", plat=plat_name, games=games_cnt, fields=fields_txt))
+        yes_b = mb.addButton(t("btn_yes"), QMessageBox.YesRole)
+        no_b = mb.addButton(t("btn_no"), QMessageBox.NoRole)
+        mb.setDefaultButton(no_b)
+        mb.exec()
+        if mb.clickedButton() is not yes_b:
+            return
+        cleared = self.db.clear_platform_metadata_selective(pid, [fk for fk, _ in chosen])
+        self.cleared_any = True
+        QMessageBox.information(self, t("sel_clear_title"), t("sel_clear_done_msg", count=cleared))
+
+
 class MetadataSettingsWidget(QWidget):
     def __init__(
         self,
@@ -812,6 +959,40 @@ class MetadataSettingsWidget(QWidget):
         select_all_btn.clicked.connect(lambda: [c.setChecked(True) for c, _ in self._field_controls.values()])
         deselect_all_btn.clicked.connect(lambda: [c.setChecked(False) for c, _ in self._field_controls.values()])
         self.reset_defaults_btn.clicked.connect(on_reset_defaults)
+
+        # --- 4. Cancellazione selettiva metadati/media per piattaforma ---
+        sel_hdr_row = QHBoxLayout()
+        sel_hdr_row.setSpacing(10)
+        self.sel_clear_btn = QPushButton(t("sel_clear_btn"))
+        self.sel_clear_btn.setCursor(Qt.PointingHandCursor)
+        self.sel_clear_btn.setToolTip(t("sel_clear_hint"))
+        sel_hdr_hint = make_hint(t("sel_clear_hint"))
+        sel_hdr_row.addWidget(self.sel_clear_btn)
+        sel_hdr_row.addWidget(sel_hdr_hint, 1)
+        lay.addLayout(sel_hdr_row)
+
+        def _open_selective_clear() -> None:
+            db_ref = self._db
+            db_tmp_local: Optional[Database] = None
+            try:
+                if db_ref is None and getattr(self.config, "root", ""):
+                    db_tmp_local = Database(self.config.root)
+                    db_ref = db_tmp_local
+                if db_ref is None:
+                    return
+                cur_pkey = str(self.plat_scope_cb.currentData() or "")
+                def_pid = int(cur_pkey) if cur_pkey.isdigit() else None
+                dlg = SelectiveMetadataClearDialog(self, db_ref, default_platform_id=def_pid)
+                dlg.exec()
+                if dlg.cleared_any:
+                    p_dlg = self.window()
+                    if hasattr(p_dlg, "updated_any"):
+                        p_dlg.updated_any = True
+            finally:
+                if db_tmp_local is not None:
+                    db_tmp_local.close()
+
+        self.sel_clear_btn.clicked.connect(_open_selective_clear)
         lay.addStretch(1)
 
         # Barra inferiore fissa (nessun tasto Salva inline: la lingua si salva subito e le finestre separate hanno il proprio Salva)
