@@ -1778,8 +1778,9 @@ class BigScreenWindow(QWidget):
         nav_row.setSpacing(8)
         _dnav_css = (
             "QPushButton { background-color: rgba(28, 33, 46, 205); color: #eef1f7; "
-            "border: 1px solid rgba(255, 255, 255, 40); border-radius: 14px; font-weight: bold; padding: 4px 12px; } "
-            f"QPushButton:hover {{ background-color: {self._accent}; color: #111318; border-color: {self._accent}; }}"
+            "border: 1px solid rgba(255, 255, 255, 40); border-radius: 14px; font-weight: bold; padding: 4px 14px; } "
+            f"QPushButton:hover {{ background-color: {self._accent}; color: #111318; border-color: {self._accent}; }} "
+            f'QPushButton[navActive="true"] {{ background-color: {self._accent}; color: #111318; border: 2px solid #ffffff; }}'
         )
         self.detail_prev_btn = QPushButton(t("bs_photo_prev"))
         self.detail_prev_btn.setFocusPolicy(Qt.NoFocus)
@@ -2320,6 +2321,9 @@ class BigScreenWindow(QWidget):
         if self.detail_translate_btn.isEnabled():
             rows.append([self.detail_translate_btn])
         rows.append([self.detail_play_btn])
+        media_row = [b for b in (self.detail_prev_btn, self.detail_next_btn, self.detail_mute_btn) if b.isVisible() and b.isEnabled()]
+        if media_row:
+            rows.append(media_row)
         return rows
 
     def _set_detail_nav_btn(self, btn: Optional[QPushButton]) -> None:
@@ -2329,6 +2333,9 @@ class BigScreenWindow(QWidget):
             self.detail_ra_view_btn,
             self.detail_translate_btn,
             self.detail_play_btn,
+            self.detail_prev_btn,
+            self.detail_next_btn,
+            self.detail_mute_btn,
         )
         for b in all_btns:
             b.setProperty("navActive", b is btn)
