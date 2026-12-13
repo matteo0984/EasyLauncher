@@ -1328,6 +1328,10 @@ class BigScreenWindow(QWidget):
         self._detail_logo_pm: Optional[QPixmap] = None
         self._detail_photos: list[QPixmap] = []
         self._detail_photo_idx: int = 0
+        self._detail_has_video: bool = False
+        self._detail_vid_local: str = ""
+        self._detail_vid_url: str = ""
+        self._detail_vid_mode: str = "off"
         self._detail_nav_btn: Optional[QPushButton] = None
         self._translated_cache: dict[int, tuple[str, str]] = {}
         self._showing_translated: bool = False
@@ -1762,13 +1766,15 @@ class BigScreenWindow(QWidget):
         dpf_lay.setContentsMargins(10, 10, 10, 10)
         self.detail_photo_lbl = QLabel(t("bs_no_gameplay"))
         self.detail_photo_lbl.setAlignment(Qt.AlignCenter)
-        self.detail_photo_lbl.setMinimumHeight(220)
+        self.detail_photo_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.detail_photo_lbl.setMinimumHeight(180)
         self.detail_photo_lbl.setStyleSheet("background: transparent; border: none; color: #8f99ad; font-size: 14px;")
-        self.detail_video = VideoPreviewWidget(self.detail_photo_lbl)
+        self.detail_video = VideoPreviewWidget(self.detail_photo_lbl, show_overlay_mute=False)
         dpf_lay.addWidget(self.detail_photo_lbl, 1)
 
         nav_row = QHBoxLayout()
-        nav_row.setContentsMargins(4, 0, 4, 0)
+        nav_row.setContentsMargins(4, 4, 4, 0)
+        nav_row.setSpacing(8)
         _dnav_css = (
             "QPushButton { background-color: rgba(28, 33, 46, 205); color: #eef1f7; "
             "border: 1px solid rgba(255, 255, 255, 40); border-radius: 14px; font-weight: bold; padding: 4px 12px; } "
@@ -1787,11 +1793,19 @@ class BigScreenWindow(QWidget):
         self.detail_next_btn.setCursor(Qt.PointingHandCursor)
         self.detail_next_btn.setStyleSheet(_dnav_css)
         self.detail_next_btn.clicked.connect(lambda: self._step_detail_photo(1))
+        self.detail_mute_btn = QPushButton("🔇")
+        self.detail_mute_btn.setFocusPolicy(Qt.NoFocus)
+        self.detail_mute_btn.setCursor(Qt.PointingHandCursor)
+        self.detail_mute_btn.setToolTip(t("video_unmute_tip"))
+        self.detail_mute_btn.setStyleSheet(_dnav_css)
+        self.detail_mute_btn.clicked.connect(self._toggle_detail_mute)
+        self.detail_mute_btn.setVisible(False)
         nav_row.addWidget(self.detail_prev_btn)
         nav_row.addStretch(1)
         nav_row.addWidget(self.detail_photo_idx_lbl)
         nav_row.addStretch(1)
         nav_row.addWidget(self.detail_next_btn)
+        nav_row.addWidget(self.detail_mute_btn)
         dpf_lay.addLayout(nav_row)
         dr_lay.addWidget(self.detail_photo_frame, 62)
 
@@ -2280,8 +2294,6 @@ class BigScreenWindow(QWidget):
             photos.append(self._detail_logo_pm)
         self._detail_photos = photos
         self._detail_photo_idx = 0
-        self.stack.setCurrentIndex(2)
-        QTimer.singleShot(0, self._update_detail_photo)
         vid_local = self.db.resolve(g["video_path"]) if "video_path" in g.keys() and g["video_path"] else ""
         vid_url = (g["video_url"] if "video_url" in g.keys() else "") or ""
         plat_vid_mode = self.db.get_platform_video_mode(g["platform_id"])
@@ -2291,6 +2303,12 @@ class BigScreenWindow(QWidget):
             eff_local, eff_url, eff_mode = vid_local, "", "local"
         else:
             eff_local, eff_url, eff_mode = "", vid_url, "stream"
+        self._detail_has_video = eff_mode != "off" and bool((eff_local and os.path.isfile(eff_local)) or eff_url)
+        self._detail_vid_local = eff_local
+        self._detail_vid_url = eff_url
+        self._detail_vid_mode = eff_mode
+        self.stack.setCurrentIndex(2)
+        QTimer.singleShot(0, self._update_detail_photo)
         self.detail_video.schedule_play(eff_local, eff_url, eff_mode)
 
     def _detail_nav_rows(self) -> list[list[QPushButton]]:
@@ -2512,12 +2530,28 @@ class BigScreenWindow(QWidget):
         finally:
             self._poller.set_paused(False)
 
+    def _toggle_detail_mute(self) -> None:
+        self.detail_video.toggle_mute()
+        muted = self.detail_video.is_muted()
+        self.detail_mute_btn.setText("🔇" if muted else "🔊")
+        self.detail_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
+
+    def _detail_carousel_total(self) -> int:
+        return (1 if self._detail_has_video else 0) + len(self._detail_photos)
+
     def _step_detail_photo(self, delta: int) -> None:
-        self.detail_video.stop_and_hide()
-        if len(self._detail_photos) <= 1:
+        total = self._detail_carousel_total()
+        if total <= 1 or not self._detail_photos:
             return
-        self._detail_photo_idx = (self._detail_photo_idx + delta) % len(self._detail_photos)
-        self._update_detail_photo()
+        self._detail_photo_idx = (self._detail_photo_idx + delta) % total
+        if self._detail_has_video and self._detail_photo_idx == 0:
+            self._update_detail_photo()
+            self.detail_video.schedule_play(
+                self._detail_vid_local, self._detail_vid_url, self._detail_vid_mode, immediate=True
+            )
+        else:
+            self.detail_video.stop_and_hide()
+            self._update_detail_photo()
 
     def _update_detail_photo(self) -> None:
         self.detail_video.setGeometry(self.detail_photo_lbl.rect())
@@ -2531,17 +2565,29 @@ class BigScreenWindow(QWidget):
             self.detail_logo_lbl.setPixmap(QPixmap())
             self.detail_logo_lbl.setText("")
 
+        muted = self.detail_video.is_muted()
+        self.detail_mute_btn.setText("🔇" if muted else "🔊")
+        self.detail_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
+        self.detail_mute_btn.setVisible(self._detail_has_video)
+
         n = len(self._detail_photos)
-        multi = n > 1
+        total = self._detail_carousel_total()
+        multi = n > 0 and total > 1
         self.detail_prev_btn.setVisible(multi)
         self.detail_next_btn.setVisible(multi)
         self.detail_photo_idx_lbl.setVisible(multi)
+        if multi:
+            if self._detail_has_video and self._detail_photo_idx == 0:
+                self.detail_photo_idx_lbl.setText(f"▶ {t('mf_video')} • 1 / {total}")
+            else:
+                self.detail_photo_idx_lbl.setText(f"{self._detail_photo_idx + 1} / {total}")
         if n == 0:
             self.detail_photo_lbl.setPixmap(QPixmap())
-            self.detail_photo_lbl.setText(t("bs_no_photos"))
+            self.detail_photo_lbl.setText("" if self._detail_has_video else t("bs_no_photos"))
             return
-        self.detail_photo_idx_lbl.setText(f"{self._detail_photo_idx + 1} / {n}")
-        pm = self._detail_photos[self._detail_photo_idx]
+        shot_idx = (self._detail_photo_idx - 1) if self._detail_has_video else self._detail_photo_idx
+        shot_idx = max(0, min(shot_idx, n - 1))
+        pm = self._detail_photos[shot_idx]
         sz = self.detail_photo_lbl.size()
         if sz.width() > 20 and sz.height() > 20:
             scaled = pm.scaled(sz, Qt.KeepAspectRatio, Qt.SmoothTransformation)
