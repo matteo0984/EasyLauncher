@@ -979,13 +979,21 @@ class ScraperManager:
         missing_items: list[dict[str, object]] = []
 
         # Pre-riscalda indice Libretro, DB locale LaunchBox XML e cache CRC32 una sola volta prima dei worker paralleli
+        if total > 0 and on_progress:
+            on_progress(0, 0, t("scr_prep_count", total=total))
         reg_warm = self._build_registry()
         lb_warm = reg_warm.get("launchbox")
-        if isinstance(lb_warm, LaunchBoxScraper):
+        if isinstance(lb_warm, LaunchBoxScraper) and total > 0:
+            if on_progress:
+                on_progress(0, 0, t("scr_prep_launchbox"))
             lb_warm._ensure_xml_db()
         ls_warm = reg_warm.get("libretro")
         seen_warm_plats: set[str] = set()
+        if total > 0 and on_progress and isinstance(ls_warm, LibretroScraper):
+            on_progress(0, 0, t("scr_prep_libretro"))
         for g in games:
+            if should_stop and should_stop():
+                break
             pl = plat_cache.get(g["platform_id"])
             if pl is None or pl["name"] in seen_warm_plats:
                 continue
@@ -994,10 +1002,15 @@ class ScraperManager:
                 repo_w = LibretroScraper._resolve_repo(pl["name"])
                 if repo_w:
                     for fld in ("Named_Boxarts", "Named_Snaps", "Named_Titles"):
+                        if should_stop and should_stop():
+                            break
                         ls_warm._list_folder_pngs(repo_w, fld)
-                    ls_warm._load_metadat(repo_w)
+                    if not (should_stop and should_stop()):
+                        ls_warm._load_metadat(repo_w)
             if not g["boxart_path"] and g["rom_path"]:
                 self._resolve_nointro_by_crc(pl["name"], self.db.resolve(g["rom_path"]))
+        if total > 0 and on_progress and not (should_stop and should_stop()):
+            on_progress(0, total, t("scr_prep_ready", total=total))
 
         def _count_extra_shots(g_obj: sqlite3.Row) -> int:
             raw = g_obj["extra_screenshots"] if "extra_screenshots" in g_obj.keys() else "[]"
