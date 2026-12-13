@@ -7,6 +7,7 @@ from .emulators import EmulatorEditDialog, EmulatorManagerDialog
 from .game_edit import ExtraScreenshotsDialog, GameEditDialog
 from .image_picker import WebImagePickerDialog
 from .platforms import PlatformDialog, PlatformManagerDialog
+from .random_picker import RandomGameDialog
 from .scraper_dialogs import (
     BatchScrapeWorker,
     MetadataSettingsWidget,
@@ -37,6 +38,7 @@ __all__ = [
     "MetadataSettingsWidget",
     "PlatformDialog",
     "PlatformManagerDialog",
+    "RandomGameDialog",
     "RetroAchievementsDialog",
     "ScrapeBatchDialog",
     "SettingsDialog",
