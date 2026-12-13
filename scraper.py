@@ -20,6 +20,7 @@ from urllib.parse import quote, unquote
 import requests
 
 from database import Config, Database, clean_title
+from i18n import t
 from scrapers import (
     ArcadeDBScraper,
     BaseScraper,
@@ -664,7 +665,7 @@ class ScraperManager:
                             sources_used.append(fb_name)
 
             if not sources_used:
-                return False, f"Nessun risultato: {game['title']}"
+                return False, t("scr_no_result", title=game["title"])
 
             def _pick(fkey: str, attr: str):
                 fcfg = field_prefs.get(fkey, {})
@@ -745,7 +746,7 @@ class ScraperManager:
                         sources_used.append(fb_name)
 
             if not sources_used:
-                return False, f"Nessun risultato: {game['title']}"
+                return False, t("scr_no_result", title=game["title"])
 
         updates: dict[str, object] = {"scraped": 1}
         if merged.title and overwrite_manual:
@@ -883,11 +884,11 @@ class ScraperManager:
             if not game["scraped"]:
                 with self._db_write_lock:
                     self.db.update_game(game["id"], scraped=1)
-            return False, f"Nessun nuovo dato: {game['title']}"
+            return False, t("scr_no_new_data", title=game["title"])
 
         with self._db_write_lock:
             self.db.update_game(game["id"], **updates)
-        return True, f"Aggiornato ({', '.join(sources_used)}): {game['title']}"
+        return True, t("scr_updated_msg", sources=", ".join(sources_used), title=game["title"])
 
     def scrape_platform(
         self,
@@ -1110,7 +1111,7 @@ class ScraperManager:
                     try:
                         ok, msg, item, miss_keys, vid_new, vid_miss, g_new_meta = fut.result()
                     except Exception as exc:
-                        ok, msg, item, miss_keys, vid_new, vid_miss, g_new_meta = False, f"Errore: {exc}", {}, [], False, False, 0
+                        ok, msg, item, miss_keys, vid_new, vid_miss, g_new_meta = False, t("scr_err_msg", err=exc), {}, [], False, False, 0
                     new_meta_count += g_new_meta
                     if ok:
                         ok_count += 1
