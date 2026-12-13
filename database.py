@@ -1107,6 +1107,103 @@ class Database:
             )
         return len(updates)
 
+    def clear_platform_metadata_selective(self, platform_id: Optional[int], fields: Iterable[str]) -> int:
+        """Azzera solo i campi metadati/media indicati per la piattaforma (o tutte se None)."""
+        chosen = {str(f).strip() for f in fields if str(f).strip()}
+        if not chosen:
+            return 0
+        media_root = os.path.normpath(os.path.abspath(os.path.join(self.root, "media")))
+        conn = self._conn()
+
+        if platform_id is None:
+            games = conn.execute(
+                "SELECT id, rom_file, boxart_path, screenshot_path, logo_path, extra_screenshots, video_path FROM games"
+            ).fetchall()
+        else:
+            pids: list[int] = []
+            queue = [platform_id]
+            while queue:
+                cur = queue.pop(0)
+                if cur in pids:
+                    continue
+                pids.append(cur)
+                for sub in self.list_subplatforms(cur):
+                    queue.append(sub["id"])
+            placeholders = ",".join("?" for _ in pids)
+            games = conn.execute(
+                f"SELECT id, rom_file, boxart_path, screenshot_path, logo_path, extra_screenshots, video_path "
+                f"FROM games WHERE platform_id IN ({placeholders})",
+                pids,
+            ).fetchall()
+
+        if not games:
+            return 0
+
+        media_map = {
+            "boxart": "boxart_path",
+            "screenshot": "screenshot_path",
+            "logo": "logo_path",
+            "video_path": "video_path",
+        }
+        for g in games:
+            for fk, col in media_map.items():
+                if fk in chosen:
+                    self._delete_managed_media(media_root, g[col])
+            if "extra_screenshots" in chosen:
+                try:
+                    extra_list = json.loads(g["extra_screenshots"] or "[]")
+                except (ValueError, TypeError):
+                    extra_list = []
+                for ep in extra_list:
+                    if isinstance(ep, str):
+                        self._delete_managed_media(media_root, ep)
+
+        set_clauses: list[str] = ["scraped=0"]
+        if "description" in chosen:
+            set_clauses.append("description=''")
+        if "genre" in chosen:
+            set_clauses.append("genre=''")
+        if "release_year" in chosen:
+            set_clauses.append("release_year=NULL")
+        if "developer" in chosen:
+            set_clauses.append("developer=''")
+        if "publisher" in chosen:
+            set_clauses.append("publisher=''")
+        if "players" in chosen:
+            set_clauses.append("players=''")
+        if "rating" in chosen:
+            set_clauses.append("rating=NULL")
+        if "boxart" in chosen:
+            set_clauses.append("boxart_path=''")
+        if "screenshot" in chosen:
+            set_clauses.append("screenshot_path=''")
+        if "extra_screenshots" in chosen:
+            set_clauses.append("extra_screenshots='[]'")
+        if "logo" in chosen:
+            set_clauses.extend(["logo_path=''", "logo_offset_x=0.5", "logo_offset_y=0.0"])
+        if "video_path" in chosen:
+            set_clauses.append("video_path=''")
+        if "video_url" in chosen:
+            set_clauses.append("video_url=''")
+
+        sql_set = ", ".join(set_clauses)
+        with conn:
+            if "title" in chosen:
+                updates = []
+                for g in games:
+                    t_clean = clean_title(g["rom_file"])
+                    updates.append((t_clean, search_title(t_clean), g["id"]))
+                conn.executemany(
+                    f"UPDATE games SET title=?, search_title=?, {sql_set} WHERE id=?",
+                    updates,
+                )
+            else:
+                conn.executemany(
+                    f"UPDATE games SET {sql_set} WHERE id=?",
+                    [(g["id"],) for g in games],
+                )
+        return len(games)
+
     # ----- scanner ROM -----
     def scan_platform(self, platform_id: int) -> dict[str, int]:
         """Allinea il database alla cartella ROM della piattaforma.
