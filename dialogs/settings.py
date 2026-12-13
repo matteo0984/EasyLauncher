@@ -1363,3 +1363,77 @@ class RetroAchievementsDialog(QDialog):
         self.config.data["api_keys"] = api_keys
         self.config.save()
         self.accept()
+
+
+class HiddenGamesDialog(QDialog):
+    """Elenco dei giochi nascosti dalla libreria con ripristino singolo o totale."""
+
+    def __init__(self, parent: QWidget, db: Database):
+        super().__init__(parent)
+        self.db = db
+        self.restored_count = 0
+        self.setWindowTitle(t("hidden_dlg_title"))
+        self.resize(620, 440)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        self.count_lbl = QLabel("")
+        self.count_lbl.setObjectName("MutedHint")
+        lay.addWidget(self.count_lbl)
+
+        self.list_w = QListWidget()
+        self.list_w.setSelectionMode(QListWidget.ExtendedSelection)
+        self.list_w.itemSelectionChanged.connect(self._sync_buttons)
+        self.list_w.itemDoubleClicked.connect(lambda _it: self._restore_selected())
+        lay.addWidget(self.list_w, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        self.restore_sel_btn = QPushButton(t("hidden_restore_btn"))
+        self.restore_sel_btn.setObjectName("AccentButton")
+        self.restore_sel_btn.clicked.connect(self._restore_selected)
+        self.restore_all_btn = QPushButton(t("hidden_restore_all_btn"))
+        self.restore_all_btn.clicked.connect(self._restore_all)
+        close_btn = QPushButton(t("dlg_btn_close"))
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(self.restore_sel_btn)
+        btn_row.addWidget(self.restore_all_btn)
+        btn_row.addStretch(1)
+        btn_row.addWidget(close_btn)
+        lay.addLayout(btn_row)
+
+        self._reload()
+
+    def _reload(self) -> None:
+        self.list_w.clear()
+        rows = self.db.list_hidden_games()
+        for r in rows:
+            pname = r["platform_name"] or ""
+            rom_f = r["rom_file"] or ""
+            label = f"{r['title']}  —  {pname} ({rom_f})" if pname else f"{r['title']} ({rom_f})"
+            it = QListWidgetItem(label)
+            it.setData(Qt.UserRole, int(r["id"]))
+            self.list_w.addItem(it)
+        self.count_lbl.setText(t("hidden_dlg_count", n=len(rows)) if rows else t("hidden_dlg_empty"))
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        has_rows = self.list_w.count() > 0
+        has_sel = len(self.list_w.selectedItems()) > 0
+        self.restore_sel_btn.setEnabled(has_sel)
+        self.restore_all_btn.setEnabled(has_rows)
+
+    def _restore_selected(self) -> None:
+        ids = [int(it.data(Qt.UserRole)) for it in self.list_w.selectedItems()]
+        if not ids:
+            return
+        self.restored_count += self.db.restore_hidden_games(ids)
+        self._reload()
+
+    def _restore_all(self) -> None:
+        ids = [int(self.list_w.item(i).data(Qt.UserRole)) for i in range(self.list_w.count())]
+        if not ids:
+            return
+        self.restored_count += self.db.restore_hidden_games(ids)
+        self._reload()
