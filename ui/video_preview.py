@@ -15,10 +15,11 @@ from i18n import t
 class VideoPreviewWidget(QWidget):
     """Overlay video con debounce 650ms, muto di default, loop infinito e fallback immediato allo screenshot."""
 
-    def __init__(self, parent: Optional[QWidget] = None, debounce_ms: int = 650):
+    def __init__(self, parent: Optional[QWidget] = None, debounce_ms: int = 650, show_overlay_mute: bool = True):
         super().__init__(parent)
         self.setAttribute(Qt.WA_StyledBackground, False)
         self._muted = True
+        self._show_overlay_mute = show_overlay_mute
         self._pending_url: Optional[QUrl] = None
         self._player = None
         self._audio = None
@@ -60,6 +61,7 @@ class VideoPreviewWidget(QWidget):
             "QPushButton:hover { border-color: #f58a1f; }"
         )
         self._mute_btn.clicked.connect(self.toggle_mute)
+        self._mute_btn.setVisible(self._show_overlay_mute)
 
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
@@ -70,8 +72,12 @@ class VideoPreviewWidget(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._mute_btn.move(max(6, self.width() - self._mute_btn.width() - 8), max(6, self.height() - self._mute_btn.height() - 8))
-        self._mute_btn.raise_()
+        if self._show_overlay_mute:
+            self._mute_btn.move(max(6, self.width() - self._mute_btn.width() - 8), max(6, self.height() - self._mute_btn.height() - 8))
+            self._mute_btn.raise_()
+
+    def is_muted(self) -> bool:
+        return self._muted
 
     def toggle_mute(self) -> None:
         self._muted = not self._muted
@@ -80,7 +86,7 @@ class VideoPreviewWidget(QWidget):
         self._mute_btn.setText("🔇" if self._muted else "🔊")
         self._mute_btn.setToolTip(t("video_unmute_tip") if self._muted else t("video_mute_tip"))
 
-    def schedule_play(self, local_path: str, stream_url: str, mode: str) -> None:
+    def schedule_play(self, local_path: str, stream_url: str, mode: str, immediate: bool = False) -> None:
         self.stop_and_hide()
         if self._player is None or (mode or "stream").lower() == "off":
             return
@@ -92,7 +98,10 @@ class VideoPreviewWidget(QWidget):
         if qurl is None or not qurl.isValid():
             return
         self._pending_url = qurl
-        self._debounce.start()
+        if immediate:
+            self._start_pending()
+        else:
+            self._debounce.start()
 
     def _start_pending(self) -> None:
         if self._player is None or self._pending_url is None:
@@ -107,7 +116,8 @@ class VideoPreviewWidget(QWidget):
             if state == QMediaPlayer.PlayingState:
                 self.setVisible(True)
                 self.raise_()
-                self._mute_btn.raise_()
+                if self._show_overlay_mute:
+                    self._mute_btn.raise_()
         except Exception:
             pass
 
