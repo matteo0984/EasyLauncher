@@ -1,6 +1,7 @@
 <div align="center">
   <img src="icons/app_icon.png" alt="EasyLauncher Logo" width="112" />
   <h1>EasyLauncher</h1>
+  <p><em><strong>Your Portable Retro Gaming Hub</strong></em></p>
   <p><strong>Frontend Open Source, 100% Portable e Intuitivo per Emulatori e Collezioni Retro</strong></p>
   <p>
     <a href="https://github.com/matteo0984/EasyLauncher/releases/latest">
