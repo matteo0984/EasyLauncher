@@ -327,6 +327,7 @@ CREATE TABLE games (
     ra_achievements_total INTEGER NOT NULL DEFAULT 0,
     ra_achievements_unlocked INTEGER NOT NULL DEFAULT 0,
     ra_last_sync    TEXT NOT NULL DEFAULT '',
+    hidden          INTEGER NOT NULL DEFAULT 0,
     UNIQUE (platform_id, rom_path)
 );
 
