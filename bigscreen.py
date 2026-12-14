@@ -70,7 +70,7 @@ from dialogs import ChooseFavoriteFolderDialog
 from i18n import get_lang, t
 from launcher import LaunchResult, launch_game
 from ui.video_preview import VideoPreviewWidget
-from ui.widgets import _TranslateSignals, _TranslateTask, _is_text_in_lang
+from ui.widgets import _CirclePlusButton, _TranslateSignals, _TranslateTask, _is_text_in_lang
 
 
 def _make_abxy_icon(active: str, size: int = 24) -> QIcon:
@@ -1770,44 +1770,80 @@ class BigScreenWindow(QWidget):
         self.detail_photo_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.detail_photo_lbl.setMinimumHeight(180)
         self.detail_photo_lbl.setStyleSheet("background: transparent; border: none; color: #8f99ad; font-size: 14px;")
-        self.detail_video = VideoPreviewWidget(self.detail_photo_lbl, show_overlay_mute=False)
+        self.detail_video = VideoPreviewWidget(self.detail_photo_lbl, debounce_ms=3000, show_overlay_mute=False)
+        self.detail_video.playing_changed.connect(self._on_detail_video_playing_changed)
+        self.detail_video.failed.connect(self._on_detail_video_failed)
+        self._detail_showing_video = False
         dpf_lay.addWidget(self.detail_photo_lbl, 1)
 
         nav_row = QHBoxLayout()
-        nav_row.setContentsMargins(4, 4, 4, 0)
+        nav_row.setContentsMargins(4, 6, 4, 0)
         nav_row.setSpacing(8)
-        _dnav_css = (
-            "QPushButton { background-color: rgba(28, 33, 46, 205); color: #eef1f7; "
-            "border: 1px solid rgba(255, 255, 255, 40); border-radius: 14px; font-weight: bold; padding: 4px 14px; } "
-            f"QPushButton:hover {{ background-color: {self._accent}; color: #111318; border-color: {self._accent}; }} "
+        _media_tab_css = (
+            "QPushButton { min-height: 28px; max-height: 28px; background-color: #181b23; color: #eef1f7; "
+            "border: 1px solid #3c4354; border-radius: 10px; font-size: 12px; font-weight: 600; padding: 0px 12px; } "
+            f"QPushButton:hover {{ border-color: {self._accent}; }} "
+            f"QPushButton:checked {{ background-color: rgba(245, 138, 31, 0.22); color: {self._accent}; border: 1.5px solid {self._accent}; }} "
             f'QPushButton[navActive="true"] {{ background-color: {self._accent}; color: #111318; border: 2px solid #ffffff; }}'
         )
-        self.detail_prev_btn = QPushButton(t("bs_photo_prev"))
-        self.detail_prev_btn.setFocusPolicy(Qt.NoFocus)
-        self.detail_prev_btn.setCursor(Qt.PointingHandCursor)
-        self.detail_prev_btn.setStyleSheet(_dnav_css)
-        self.detail_prev_btn.clicked.connect(lambda: self._step_detail_photo(-1))
-        self.detail_photo_idx_lbl = QLabel("")
-        self.detail_photo_idx_lbl.setAlignment(Qt.AlignCenter)
-        self.detail_photo_idx_lbl.setStyleSheet("color: #cbd5e1; font-size: 13px; font-weight: bold; border: none; background: transparent;")
-        self.detail_next_btn = QPushButton(t("bs_photo_next"))
-        self.detail_next_btn.setFocusPolicy(Qt.NoFocus)
-        self.detail_next_btn.setCursor(Qt.PointingHandCursor)
-        self.detail_next_btn.setStyleSheet(_dnav_css)
-        self.detail_next_btn.clicked.connect(lambda: self._step_detail_photo(1))
-        self.detail_mute_btn = QPushButton("🔇")
-        self.detail_mute_btn.setFocusPolicy(Qt.NoFocus)
-        self.detail_mute_btn.setCursor(Qt.PointingHandCursor)
+
+        def _make_detail_play_icon(color_hex: str) -> QIcon:
+            pm = QPixmap(14, 14)
+            pm.fill(Qt.transparent)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(color_hex))
+            p.drawPolygon([QPointF(3.0, 1.8), QPointF(12.2, 7.0), QPointF(3.0, 12.2)])
+            p.end()
+            return QIcon(pm)
+
+        self._detail_play_icon_idle = _make_detail_play_icon("#eef1f7")
+        self._detail_play_icon_active = _make_detail_play_icon(self._accent)
+
+        self.detail_video_btn = QPushButton(t("mf_video"))
+        self.detail_video_btn.setFixedHeight(28)
+        self.detail_video_btn.setIcon(self._detail_play_icon_idle)
+        self.detail_video_btn.setIconSize(QSize(13, 13))
+        self.detail_video_btn.setCheckable(True)
+        self.detail_video_btn.setFocusPolicy(Qt.NoFocus)
+        self.detail_video_btn.setCursor(Qt.PointingHandCursor)
+        self.detail_video_btn.setStyleSheet(_media_tab_css)
+        self.detail_video_btn.clicked.connect(lambda: self._select_detail_media_tab(video=True))
+        self.detail_video_btn.setVisible(False)
+
+        self.detail_mute_btn = _CirclePlusButton(self.detail_photo_frame, symbol="mute", size=28)
+        self.detail_mute_btn.accent_color = self._accent
         self.detail_mute_btn.setToolTip(t("video_unmute_tip"))
-        self.detail_mute_btn.setStyleSheet(_dnav_css)
         self.detail_mute_btn.clicked.connect(self._toggle_detail_mute)
         self.detail_mute_btn.setVisible(False)
-        nav_row.addWidget(self.detail_prev_btn)
+
+        self.detail_prev_btn = _CirclePlusButton(self.detail_photo_frame, symbol="left", size=28)
+        self.detail_prev_btn.accent_color = self._accent
+        self.detail_prev_btn.clicked.connect(lambda: self._step_detail_photo(-1))
+        self.detail_prev_btn.setVisible(False)
+
+        self.detail_images_btn = QPushButton(t("media_images_btn"))
+        self.detail_images_btn.setFixedHeight(28)
+        self.detail_images_btn.setCheckable(True)
+        self.detail_images_btn.setFocusPolicy(Qt.NoFocus)
+        self.detail_images_btn.setCursor(Qt.PointingHandCursor)
+        self.detail_images_btn.setStyleSheet(_media_tab_css)
+        self.detail_images_btn.clicked.connect(lambda: self._select_detail_media_tab(video=False))
+        self.detail_images_btn.setVisible(False)
+
+        self.detail_next_btn = _CirclePlusButton(self.detail_photo_frame, symbol="right", size=28)
+        self.detail_next_btn.accent_color = self._accent
+        self.detail_next_btn.clicked.connect(lambda: self._step_detail_photo(1))
+        self.detail_next_btn.setVisible(False)
+
         nav_row.addStretch(1)
-        nav_row.addWidget(self.detail_photo_idx_lbl)
+        nav_row.addWidget(self.detail_video_btn, 0, Qt.AlignVCenter)
+        nav_row.addWidget(self.detail_mute_btn, 0, Qt.AlignVCenter)
+        nav_row.addWidget(self.detail_prev_btn, 0, Qt.AlignVCenter)
+        nav_row.addWidget(self.detail_images_btn, 0, Qt.AlignVCenter)
+        nav_row.addWidget(self.detail_next_btn, 0, Qt.AlignVCenter)
         nav_row.addStretch(1)
-        nav_row.addWidget(self.detail_next_btn)
-        nav_row.addWidget(self.detail_mute_btn)
         dpf_lay.addLayout(nav_row)
         dr_lay.addWidget(self.detail_photo_frame, 62)
 
@@ -2309,9 +2345,14 @@ class BigScreenWindow(QWidget):
         self._detail_vid_local = eff_local
         self._detail_vid_url = eff_url
         self._detail_vid_mode = eff_mode
+        self._detail_showing_video = self._detail_has_video and len(self._detail_photos) == 0
+        self.detail_video.stop_and_hide()
         self.stack.setCurrentIndex(2)
         QTimer.singleShot(0, self._update_detail_photo)
-        self.detail_video.schedule_play(eff_local, eff_url, eff_mode)
+        if self._detail_has_video:
+            self.detail_video.schedule_play(
+                eff_local, eff_url, eff_mode, immediate=(len(self._detail_photos) == 0)
+            )
 
     def _detail_nav_rows(self) -> list[list[QPushButton]]:
         rows: list[list[QPushButton]] = []
@@ -2321,7 +2362,16 @@ class BigScreenWindow(QWidget):
         if self.detail_translate_btn.isEnabled():
             rows.append([self.detail_translate_btn])
         rows.append([self.detail_play_btn])
-        media_row = [b for b in (self.detail_prev_btn, self.detail_next_btn, self.detail_mute_btn) if b.isVisible() and b.isEnabled()]
+        media_row = [
+            b for b in (
+                self.detail_video_btn,
+                self.detail_mute_btn,
+                self.detail_prev_btn,
+                self.detail_images_btn,
+                self.detail_next_btn,
+            )
+            if b.isVisible() and b.isEnabled()
+        ]
         if media_row:
             rows.append(media_row)
         return rows
@@ -2333,9 +2383,11 @@ class BigScreenWindow(QWidget):
             self.detail_ra_view_btn,
             self.detail_translate_btn,
             self.detail_play_btn,
-            self.detail_prev_btn,
-            self.detail_next_btn,
+            self.detail_video_btn,
             self.detail_mute_btn,
+            self.detail_prev_btn,
+            self.detail_images_btn,
+            self.detail_next_btn,
         )
         for b in all_btns:
             b.setProperty("navActive", b is btn)
@@ -2541,25 +2593,42 @@ class BigScreenWindow(QWidget):
     def _toggle_detail_mute(self) -> None:
         self.detail_video.toggle_mute()
         muted = self.detail_video.is_muted()
-        self.detail_mute_btn.setText("🔇" if muted else "🔊")
+        self.detail_mute_btn.setSymbol("mute" if muted else "unmute")
         self.detail_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
 
-    def _detail_carousel_total(self) -> int:
-        return (1 if self._detail_has_video else 0) + len(self._detail_photos)
+    def _on_detail_video_playing_changed(self, playing: bool) -> None:
+        if playing:
+            self._detail_showing_video = True
+            self.detail_photo_lbl.setPixmap(QPixmap())
+            self.detail_photo_lbl.setText("")
+            self._update_detail_photo()
+        elif not self._detail_showing_video:
+            self._update_detail_photo()
 
-    def _step_detail_photo(self, delta: int) -> None:
-        total = self._detail_carousel_total()
-        if total <= 1 or not self._detail_photos:
-            return
-        self._detail_photo_idx = (self._detail_photo_idx + delta) % total
-        if self._detail_has_video and self._detail_photo_idx == 0:
+    def _on_detail_video_failed(self) -> None:
+        if self._detail_showing_video and self._detail_photos:
+            self._select_detail_media_tab(video=False)
+
+    def _select_detail_media_tab(self, video: bool) -> None:
+        if video and self._detail_has_video:
+            self._detail_showing_video = True
             self._update_detail_photo()
             self.detail_video.schedule_play(
                 self._detail_vid_local, self._detail_vid_url, self._detail_vid_mode, immediate=True
             )
         else:
+            self._detail_showing_video = False
             self.detail_video.stop_and_hide()
             self._update_detail_photo()
+
+    def _step_detail_photo(self, delta: int) -> None:
+        n = len(self._detail_photos)
+        if n <= 1:
+            return
+        self._detail_showing_video = False
+        self.detail_video.stop_and_hide()
+        self._detail_photo_idx = (self._detail_photo_idx + delta) % n
+        self._update_detail_photo()
 
     def _update_detail_photo(self) -> None:
         self.detail_video.setGeometry(self.detail_photo_lbl.rect())
@@ -2573,28 +2642,38 @@ class BigScreenWindow(QWidget):
             self.detail_logo_lbl.setPixmap(QPixmap())
             self.detail_logo_lbl.setText("")
 
-        muted = self.detail_video.is_muted()
-        self.detail_mute_btn.setText("🔇" if muted else "🔊")
-        self.detail_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
-        self.detail_mute_btn.setVisible(self._detail_has_video)
-
+        has_vid = bool(self._detail_has_video)
         n = len(self._detail_photos)
-        total = self._detail_carousel_total()
-        multi = n > 0 and total > 1
+        vid_active = has_vid and self._detail_showing_video
+
+        self.detail_video_btn.setText(t("mf_video"))
+        self.detail_video_btn.setIcon(self._detail_play_icon_active if vid_active else self._detail_play_icon_idle)
+        self.detail_video_btn.setVisible(has_vid)
+        self.detail_video_btn.setChecked(vid_active)
+
+        cur_img = (self._detail_photo_idx + 1) if n > 0 else 0
+        self.detail_images_btn.setText(f"{t('media_images_btn')} {cur_img}/{n}")
+        self.detail_images_btn.setVisible(n > 0)
+        self.detail_images_btn.setChecked(n > 0 and not vid_active)
+
+        muted = self.detail_video.is_muted()
+        self.detail_mute_btn.setSymbol("mute" if muted else "unmute")
+        self.detail_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
+        self.detail_mute_btn.setVisible(has_vid)
+
+        multi = n > 1
         self.detail_prev_btn.setVisible(multi)
         self.detail_next_btn.setVisible(multi)
-        self.detail_photo_idx_lbl.setVisible(multi)
-        if multi:
-            if self._detail_has_video and self._detail_photo_idx == 0:
-                self.detail_photo_idx_lbl.setText(f"▶ {t('mf_video')} • 1 / {total}")
-            else:
-                self.detail_photo_idx_lbl.setText(f"{self._detail_photo_idx + 1} / {total}")
+
+        if vid_active:
+            self.detail_photo_lbl.setPixmap(QPixmap())
+            self.detail_photo_lbl.setText("")
+            return
         if n == 0:
             self.detail_photo_lbl.setPixmap(QPixmap())
-            self.detail_photo_lbl.setText("" if self._detail_has_video else t("bs_no_photos"))
+            self.detail_photo_lbl.setText("" if has_vid else t("bs_no_photos"))
             return
-        shot_idx = (self._detail_photo_idx - 1) if self._detail_has_video else self._detail_photo_idx
-        shot_idx = max(0, min(shot_idx, n - 1))
+        shot_idx = max(0, min(self._detail_photo_idx, n - 1))
         pm = self._detail_photos[shot_idx]
         sz = self.detail_photo_lbl.size()
         if sz.width() > 20 and sz.height() > 20:
