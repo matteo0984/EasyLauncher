@@ -508,17 +508,25 @@ class _CirclePlusButton(QPushButton):
         r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         hovered = self.underMouse()
         pressed = self.isDown()
+        nav_active = bool(self.property("navActive"))
         ac = QColor(self.accent_color)
         if pressed:
             painter.setBrush(QColor(ac.red(), ac.green(), ac.blue(), 195))
             pen_col = ac
+            pen_w = 1.6
+        elif nav_active:
+            painter.setBrush(QColor(ac.red(), ac.green(), ac.blue(), 210))
+            pen_col = QColor("#ffffff")
+            pen_w = 2.0
         elif hovered:
             painter.setBrush(QColor(ac.red(), ac.green(), ac.blue(), 135))
             pen_col = ac
+            pen_w = 1.6
         else:
             painter.setBrush(QColor(18, 21, 28, 195) if self._symbol != "+" else Qt.NoBrush)
             pen_col = QColor(255, 255, 255, 210)
-        painter.setPen(QPen(pen_col, 1.6))
+            pen_w = 1.6
+        painter.setPen(QPen(pen_col, pen_w))
         painter.drawEllipse(r)
 
         cx = self.width() / 2.0
