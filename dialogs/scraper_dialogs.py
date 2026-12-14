@@ -157,7 +157,7 @@ _METADATA_FIELDS: list[tuple[str, str, list[str]]] = [
     ("description", "mf_description", ["screenscraper", "nintendo", "igdb", "launchbox", "adb", "thegamesdb", "steam", "wikipedia", "wikidata"]),
     ("rating", "mf_rating", ["igdb", "screenscraper"]),
     ("boxart", "mf_boxart", ["libretro", "nintendo", "launchbox", "steamgriddb", "adb", "screenscraper", "thegamesdb", "igdb", "steam", "gog", "wikipedia", "wikidata"]),
-    ("logo", "mf_logo", ["libretro", "launchbox", "steamgriddb", "adb", "screenscraper", "steam", "gog", "thegamesdb", "igdb", "wikipedia", "wikidata"]),
+    ("logo", "mf_logo", ["launchbox", "screenscraper", "steamgriddb", "adb", "steam", "thegamesdb", "igdb", "wikipedia", "wikidata"]),
     ("screenshot", "mf_screenshot", ["libretro", "launchbox", "adb", "screenscraper", "igdb", "thegamesdb", "steam", "gog"]),
     ("video", "mf_video", ["screenscraper", "adb", "steam"]),
 ]
