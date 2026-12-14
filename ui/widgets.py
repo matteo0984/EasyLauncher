@@ -84,31 +84,35 @@ class _ImageLoadTask(QRunnable):
         self.signals = signals
 
     def run(self) -> None:
-        img = QImage(self.path)
-        if img.isNull():
-            self.signals.loaded.emit(self.path, self.width, QImage())
-            return
-        # Sovracampionamento 2x per schermi HiDPI / scaling Windows nitido
-        scaled = img.scaled(self.width * 2, self.height * 2, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        scaled = QImage()
+        try:
+            img = QImage(self.path)
+            if not img.isNull() and self.width > 0 and self.height > 0:
+                # Sovracampionamento 2x per schermi HiDPI / scaling Windows nitido
+                scaled = img.scaled(self.width * 2, self.height * 2, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        except Exception:
+            scaled = QImage()
         self.signals.loaded.emit(self.path, self.width, scaled)
 
 
 class ThumbnailCache:
-    """Cache LRU in memoria + lazy loading asincrono tramite QThreadPool."""
+    """Cache LRU in memoria + lazy loading asincrono tramite QThreadPool dedicato."""
 
     def __init__(self, max_items: int = 600):
         self.max_items = max_items
         self._cache: OrderedDict[tuple[str, int], QPixmap] = OrderedDict()
         self._pending: set[tuple[str, int]] = set()
-        self.pool = QThreadPool.globalInstance()
+        self.pool = QThreadPool()
+        self.pool.setMaxThreadCount(4)
         self.signals = _ImageSignals()
 
     def clear(self) -> None:
+        self.pool.clear()
         self._cache.clear()
         self._pending.clear()
 
     def get_or_request(self, abs_path: str, width: int, height: int) -> Optional[QPixmap]:
-        if not abs_path or not os.path.isfile(abs_path):
+        if not abs_path or width <= 0 or height <= 0 or not os.path.isfile(abs_path):
             return None
         key = (abs_path, width)
         pix = self._cache.get(key)
