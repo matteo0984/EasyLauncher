@@ -2046,7 +2046,7 @@ class MainWindow(QMainWindow):
                     return cand
             return None
 
-        self._banner_source = _load_pix_path(g["logo_path"]) or _load_pix_path(g["boxart_path"])
+        self._banner_source = _load_pix_path(g["logo_path"])
         try:
             ox = float(g["logo_offset_x"]) if ("logo_offset_x" in g.keys() and g["logo_offset_x"] is not None) else 0.5
         except (TypeError, ValueError):
@@ -2381,11 +2381,14 @@ class MainWindow(QMainWindow):
         target = QSize(int(avail.width() * dpr), int(avail.height() * dpr))
         src_w, src_h = src.width(), src.height()
         mode = Qt.FastTransformation if (src_w <= 320 and src_h <= 240 and target.width() > src_w) else Qt.SmoothTransformation
+        oy = getattr(self, "_banner_offset", (0.5, 0.0))[1]
         scaled = src.scaledToWidth(target.width(), mode)
         if scaled.height() > target.height():
-            oy = getattr(self, "_banner_offset", (0.5, 0.0))[1]
-            crop_y = max(0, int(round((scaled.height() - target.height()) * oy)))
-            out = scaled.copy(0, crop_y, target.width(), target.height())
+            if oy == 0.0 and src_w / max(src_h, 1) < 1.35:
+                out = src.scaled(target, Qt.KeepAspectRatio, mode)
+            else:
+                crop_y = max(0, int(round((scaled.height() - target.height()) * oy)))
+                out = scaled.copy(0, crop_y, target.width(), target.height())
         else:
             out = scaled
         out.setDevicePixelRatio(dpr)
