@@ -485,12 +485,13 @@ class _BgSectionWidget(QWidget):
 
 
 class _CirclePlusButton(QPushButton):
-    """Pulsante circolare trasparente disegnato con QPainter: + perfettamente centrato e bordo liscio."""
+    """Pulsante circolare trasparente disegnato con QPainter: simbolo perfettamente centrato e bordo liscio."""
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: Optional[QWidget] = None, symbol: str = "+", size: int = 30):
         super().__init__("", parent)
         self.accent_color = "#f58a1f"
-        self.setFixedSize(30, 30)
+        self._symbol = symbol
+        self.setFixedSize(size, size)
         self.setFocusPolicy(Qt.NoFocus)
         self.setCursor(Qt.PointingHandCursor)
         self.setFlat(True)
@@ -510,18 +511,29 @@ class _CirclePlusButton(QPushButton):
             painter.setBrush(QColor(ac.red(), ac.green(), ac.blue(), 135))
             pen_col = ac
         else:
-            painter.setBrush(Qt.NoBrush)
+            painter.setBrush(QColor(18, 21, 28, 195) if self._symbol != "+" else Qt.NoBrush)
             pen_col = QColor(255, 255, 255, 210)
-        painter.setPen(QPen(pen_col, 1.8))
+        painter.setPen(QPen(pen_col, 1.6))
         painter.drawEllipse(r)
 
         cx = self.width() / 2.0
         cy = self.height() / 2.0
-        arm = 5.5
-        plus_pen = QPen(QColor("#ffffff"), 2.2, Qt.SolidLine, Qt.RoundCap)
-        painter.setPen(plus_pen)
-        painter.drawLine(QRectF(cx - arm, cy, arm * 2.0, 0).topLeft(), QRectF(cx + arm, cy, 0, 0).topLeft())
-        painter.drawLine(QRectF(cx, cy - arm, 0, arm * 2.0).topLeft(), QRectF(cx, cy + arm, 0, 0).topLeft())
+        if self._symbol in ("left", "right"):
+            dx = -1.0 if self._symbol == "left" else 1.0
+            tri = QPolygonF([
+                QPointF(cx + dx * 3.8, cy),
+                QPointF(cx - dx * 2.6, cy - 4.4),
+                QPointF(cx - dx * 2.6, cy + 4.4),
+            ])
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#ffffff"))
+            painter.drawPolygon(tri)
+        else:
+            arm = 5.5
+            plus_pen = QPen(QColor("#ffffff"), 2.2, Qt.SolidLine, Qt.RoundCap)
+            painter.setPen(plus_pen)
+            painter.drawLine(QRectF(cx - arm, cy, arm * 2.0, 0).topLeft(), QRectF(cx + arm, cy, 0, 0).topLeft())
+            painter.drawLine(QRectF(cx, cy - arm, 0, arm * 2.0).topLeft(), QRectF(cx, cy + arm, 0, 0).topLeft())
         painter.end()
 
 
