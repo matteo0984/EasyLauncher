@@ -46,7 +46,8 @@ class VideoPreviewWidget(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None, debounce_ms: int = 650, show_overlay_mute: bool = True):
         super().__init__(parent)
-        self.setAttribute(Qt.WA_StyledBackground, False)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet("VideoPreviewWidget { background-color: #0b0d12; }")
         self._muted = True
         self._show_overlay_mute = show_overlay_mute
         self._pending_url: Optional[QUrl] = None
@@ -66,6 +67,7 @@ class VideoPreviewWidget(QWidget):
 
             self._video_w = QVideoWidget(self)
             self._video_w.setAspectRatioMode(Qt.KeepAspectRatio)
+            self._video_w.setStyleSheet("background-color: #0b0d12;")
             lay.addWidget(self._video_w, 1)
 
             self._audio = QAudioOutput(self)
