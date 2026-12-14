@@ -1105,10 +1105,13 @@ class ScraperManager:
                     on_progress(idx, total, msg)
         else:
             workers = min(6, total)
-            with ThreadPoolExecutor(max_workers=workers) as ex:
+            ex = ThreadPoolExecutor(max_workers=workers)
+            stopped = False
+            try:
                 futs = []
                 for g in games:
                     if should_stop and should_stop():
+                        stopped = True
                         break
                     plat = plat_cache.get(g["platform_id"])
                     if plat is None:
@@ -1117,6 +1120,7 @@ class ScraperManager:
                 done_idx = 0
                 for fut in as_completed(futs):
                     if should_stop and should_stop():
+                        stopped = True
                         for rem_f in futs:
                             rem_f.cancel()
                         break
@@ -1140,6 +1144,8 @@ class ScraperManager:
                         missing_items.append(item)
                     if on_progress and msg:
                         on_progress(done_idx, total, msg)
+            finally:
+                ex.shutdown(wait=not stopped, cancel_futures=stopped)
 
         return {
             "total": total,
