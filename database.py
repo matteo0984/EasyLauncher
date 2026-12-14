@@ -256,7 +256,7 @@ class Config:
 # Database SQLite
 # --------------------------------------------------------------------------
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 16
 
 _SCHEMA_V1 = """
 CREATE TABLE emulators (
@@ -328,6 +328,7 @@ CREATE TABLE games (
     ra_achievements_unlocked INTEGER NOT NULL DEFAULT 0,
     ra_last_sync    TEXT NOT NULL DEFAULT '',
     hidden          INTEGER NOT NULL DEFAULT 0,
+    logo_crop       INTEGER NOT NULL DEFAULT 0,
     UNIQUE (platform_id, rom_path)
 );
 
@@ -352,7 +353,7 @@ CREATE TABLE IF NOT EXISTS favorite_items (
 GAME_FIELDS = (
     "title", "search_title", "description", "genre", "release_year", "developer", "publisher",
     "players", "rating", "boxart_path", "screenshot_path", "extra_screenshots", "logo_path",
-    "logo_offset_x", "logo_offset_y", "video_path", "video_url", "video_pref",
+    "logo_offset_x", "logo_offset_y", "logo_crop", "video_path", "video_url", "video_pref",
     "favorite", "scraped", "emulator_id", "rom_path", "rom_file", "subfolder", "platform_id",
     "completion_status", "extra_discs", "ra_game_id", "ra_achievements_total", "ra_achievements_unlocked", "ra_last_sync",
 )
@@ -557,6 +558,13 @@ class Database:
                 except sqlite3.OperationalError:
                     pass
                 conn.execute("PRAGMA user_version = 15")
+        if version < 16:
+            with conn:
+                try:
+                    conn.execute("ALTER TABLE games ADD COLUMN logo_crop INTEGER NOT NULL DEFAULT 0")
+                except sqlite3.OperationalError:
+                    pass
+                conn.execute("PRAGMA user_version = 16")
 
     # ----- percorsi -----
     def store(self, path: str) -> str:

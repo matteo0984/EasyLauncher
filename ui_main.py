@@ -170,6 +170,7 @@ class MainWindow(QMainWindow):
         self.current_platform_id: Optional[int] = None
         self.current_game_id: Optional[int] = None
         self._banner_source: Optional[QPixmap] = None
+        self._banner_crop: bool = False
         self._preview_source: Optional[QPixmap] = None
         self._preview_shots: list[QPixmap] = []
         self._preview_shot_idx: int = 0
@@ -1949,6 +1950,7 @@ class MainWindow(QMainWindow):
         self.current_game_id = game_id
         if game_id is None:
             self._banner_source = None
+            self._banner_crop = False
             self._preview_source = None
             self._preview_shots = []
             self._preview_shot_idx = 0
@@ -2076,6 +2078,7 @@ class MainWindow(QMainWindow):
         except (TypeError, ValueError):
             oy = 0.0
         self._banner_offset = (max(0.0, min(1.0, ox)), max(0.0, min(1.0, oy)))
+        self._banner_crop = bool(g["logo_crop"]) if ("logo_crop" in g.keys() and g["logo_crop"] is not None) else False
         shots: list[QPixmap] = []
         main_shot = _load_pix_path(g["screenshot_path"])
         if main_shot is not None:
@@ -2424,16 +2427,16 @@ class MainWindow(QMainWindow):
         target = QSize(int(avail.width() * dpr), int(avail.height() * dpr))
         src_w, src_h = src.width(), src.height()
         mode = Qt.FastTransformation if (src_w <= 320 and src_h <= 240 and target.width() > src_w) else Qt.SmoothTransformation
-        oy = getattr(self, "_banner_offset", (0.5, 0.0))[1]
-        scaled = src.scaledToWidth(target.width(), mode)
-        if scaled.height() > target.height():
-            if oy == 0.0 and src_w / max(src_h, 1) < 1.35:
-                out = src.scaled(target, Qt.KeepAspectRatio, mode)
-            else:
+        if getattr(self, "_banner_crop", False):
+            oy = getattr(self, "_banner_offset", (0.5, 0.0))[1]
+            scaled = src.scaledToWidth(target.width(), mode)
+            if scaled.height() > target.height():
                 crop_y = max(0, int(round((scaled.height() - target.height()) * oy)))
                 out = scaled.copy(0, crop_y, target.width(), target.height())
+            else:
+                out = scaled
         else:
-            out = scaled
+            out = src.scaled(target, Qt.KeepAspectRatio, mode)
         out.setDevicePixelRatio(dpr)
         logo_r = getattr(self, "logo_radius", int(self.config.get("logo_radius", 6)))
         out = self._clip_pixmap_rounded(out, logo_r, dpr)
