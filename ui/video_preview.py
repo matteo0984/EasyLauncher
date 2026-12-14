@@ -1,5 +1,5 @@
 """
-ui/video_preview.py - Widget leggero per anteprima video gameplay (Streaming URL o MP4 locale) con debounce e fallback.
+ui/video_preview.py - Widget leggero per anteprima video gameplay (Streaming URL o MP4 locale) con debounce, sfondo trasparente e fallback.
 """
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import threading
 from typing import Optional
 
 import requests
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from i18n import t
@@ -39,8 +40,55 @@ def _prune_stream_cache() -> None:
         pass
 
 
+class _VideoCanvas(QWidget):
+    """Canvas trasparente che disegna il frame video mantenendo le proporzioni senza barre nere."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_StyledBackground, False)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._frame_img: QImage = QImage()
+
+    def set_frame(self, frame) -> None:
+        if frame is not None and frame.isValid():
+            img = frame.toImage()
+            if not img.isNull():
+                self._frame_img = img
+                self.update()
+
+    def clear_frame(self) -> None:
+        if not self._frame_img.isNull():
+            self._frame_img = QImage()
+            self.update()
+
+    def paintEvent(self, _event) -> None:
+        if self._frame_img.isNull():
+            return
+        w, h = self.width(), self.height()
+        if w <= 2 or h <= 2:
+            return
+        iw, ih = self._frame_img.width(), self._frame_img.height()
+        if iw <= 0 or ih <= 0:
+            return
+        scale = min(w / iw, h / ih)
+        dw = iw * scale
+        dh = ih * scale
+        dx = (w - dw) * 0.5
+        dy = (h - dh) * 0.5
+        target = QRectF(dx, dy, dw, dh)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        path = QPainterPath()
+        path.addRoundedRect(target, 6.0, 6.0)
+        painter.setClipPath(path)
+        painter.drawImage(target, self._frame_img)
+        painter.end()
+
+
 class VideoPreviewWidget(QWidget):
-    """Overlay video con debounce 650ms, muto di default, loop infinito e fallback immediato allo screenshot."""
+    """Overlay video con debounce 650ms, sfondo trasparente senza barre nere, muto di default e loop infinito."""
 
     _stream_ready = Signal(int, str)
     playing_changed = Signal(bool)
@@ -48,8 +96,7 @@ class VideoPreviewWidget(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None, debounce_ms: int = 650, show_overlay_mute: bool = True):
         super().__init__(parent)
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet("VideoPreviewWidget { background-color: #0b0d12; }")
+        self.setAttribute(Qt.WA_StyledBackground, False)
         self._muted = True
         self._show_overlay_mute = show_overlay_mute
         self._pending_url: Optional[QUrl] = None
@@ -57,28 +104,29 @@ class VideoPreviewWidget(QWidget):
         self._req_id: int = 0
         self._player = None
         self._audio = None
-        self._video_w = None
+        self._sink = None
+        self._video_w: Optional[_VideoCanvas] = None
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
         try:
-            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-            from PySide6.QtMultimediaWidgets import QVideoWidget
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 
-            self._video_w = QVideoWidget(self)
-            self._video_w.setAspectRatioMode(Qt.KeepAspectRatio)
-            self._video_w.setStyleSheet("background-color: #0b0d12;")
+            self._video_w = _VideoCanvas(self)
             lay.addWidget(self._video_w, 1)
 
             self._audio = QAudioOutput(self)
             self._audio.setMuted(True)
             self._audio.setVolume(0.6)
 
+            self._sink = QVideoSink(self)
+            self._sink.videoFrameChanged.connect(self._video_w.set_frame)
+
             self._player = QMediaPlayer(self)
             self._player.setAudioOutput(self._audio)
-            self._player.setVideoOutput(self._video_w)
+            self._player.setVideoSink(self._sink)
             self._player.setLoops(QMediaPlayer.Infinite)
             self._player.playbackStateChanged.connect(self._on_state_changed)
             self._player.errorOccurred.connect(self._on_error)
@@ -105,7 +153,6 @@ class VideoPreviewWidget(QWidget):
 
         self._stream_ready.connect(self._on_stream_ready)
         self.setVisible(False)
-        self.playing_changed.emit(False)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -251,5 +298,7 @@ class VideoPreviewWidget(QWidget):
                 self._player.setSource(QUrl())
             except Exception:
                 pass
+        if self._video_w is not None:
+            self._video_w.clear_frame()
         self.setVisible(False)
         self.playing_changed.emit(False)
