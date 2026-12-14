@@ -19,7 +19,7 @@ import time
 from collections import OrderedDict
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QModelIndex, QRectF, QSize, Qt, QThread, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QModelIndex, QPointF, QRectF, QSize, Qt, QThread, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -851,12 +851,30 @@ class MainWindow(QMainWindow):
         self.shot_next_btn.setVisible(False)
 
         _media_tab_css = (
-            "QPushButton { background-color: #181b23; color: #eef1f7; "
-            "border: 1px solid #3c4354; border-radius: 9px; font-size: 11px; font-weight: 600; padding: 3px 10px; } "
+            "QPushButton { min-height: 26px; max-height: 26px; background-color: #181b23; color: #eef1f7; "
+            "border: 1px solid #3c4354; border-radius: 9px; font-size: 11px; font-weight: 600; padding: 0px 10px; } "
             "QPushButton:hover { border-color: #f58a1f; } "
             "QPushButton:checked { background-color: rgba(245, 138, 31, 0.22); color: #f58a1f; border: 1.5px solid #f58a1f; }"
         )
-        self.media_video_btn = QPushButton(f"▶ {t('mf_video')}")
+
+        def _make_play_icon(color_hex: str) -> QIcon:
+            pm = QPixmap(14, 14)
+            pm.fill(Qt.transparent)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(color_hex))
+            p.drawPolygon([QPointF(3.0, 1.8), QPointF(12.2, 7.0), QPointF(3.0, 12.2)])
+            p.end()
+            return QIcon(pm)
+
+        self._play_icon_idle = _make_play_icon("#eef1f7")
+        self._play_icon_active = _make_play_icon("#f58a1f")
+
+        self.media_video_btn = QPushButton(t("mf_video"))
+        self.media_video_btn.setFixedHeight(26)
+        self.media_video_btn.setIcon(self._play_icon_idle)
+        self.media_video_btn.setIconSize(QSize(13, 13))
         self.media_video_btn.setCheckable(True)
         self.media_video_btn.setFocusPolicy(Qt.NoFocus)
         self.media_video_btn.setCursor(Qt.PointingHandCursor)
@@ -865,6 +883,7 @@ class MainWindow(QMainWindow):
         self.media_video_btn.setVisible(False)
 
         self.media_images_btn = QPushButton(t("media_images_btn"))
+        self.media_images_btn.setFixedHeight(26)
         self.media_images_btn.setCheckable(True)
         self.media_images_btn.setFocusPolicy(Qt.NoFocus)
         self.media_images_btn.setCursor(Qt.PointingHandCursor)
@@ -872,12 +891,8 @@ class MainWindow(QMainWindow):
         self.media_images_btn.clicked.connect(lambda: self._select_media_tab(video=False))
         self.media_images_btn.setVisible(False)
 
-        self.video_mute_btn = QPushButton("🔇")
-        self.video_mute_btn.setFixedSize(26, 26)
-        self.video_mute_btn.setFocusPolicy(Qt.NoFocus)
-        self.video_mute_btn.setCursor(Qt.PointingHandCursor)
+        self.video_mute_btn = _CirclePlusButton(self.preview_box, symbol="mute", size=26)
         self.video_mute_btn.setToolTip(t("video_unmute_tip"))
-        self.video_mute_btn.setStyleSheet(_nav_css)
         self.video_mute_btn.clicked.connect(self._toggle_video_mute)
         self.video_mute_btn.setVisible(False)
 
@@ -2266,7 +2281,7 @@ class MainWindow(QMainWindow):
             return
         self.video_preview.toggle_mute()
         muted = self.video_preview.is_muted()
-        self.video_mute_btn.setText("🔇" if muted else "🔊")
+        self.video_mute_btn.setSymbol("mute" if muted else "unmute")
         self.video_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
 
     def _on_video_playing_changed(self, playing: bool) -> None:
@@ -2327,9 +2342,11 @@ class MainWindow(QMainWindow):
         n_shots = len(self._preview_shots) if has_game else 0
 
         if hasattr(self, "media_video_btn"):
-            self.media_video_btn.setText(f"▶ {t('mf_video')}")
+            vid_active = has_vid and self._showing_video_tab
+            self.media_video_btn.setText(t("mf_video"))
+            self.media_video_btn.setIcon(self._play_icon_active if vid_active else self._play_icon_idle)
             self.media_video_btn.setVisible(has_vid)
-            self.media_video_btn.setChecked(has_vid and self._showing_video_tab)
+            self.media_video_btn.setChecked(vid_active)
 
         if hasattr(self, "media_images_btn"):
             cur_img = (self._preview_shot_idx + 1) if n_shots > 0 else 0
@@ -2341,7 +2358,7 @@ class MainWindow(QMainWindow):
             self.video_mute_btn.setVisible(has_vid)
             if has_vid and hasattr(self, "video_preview"):
                 muted = self.video_preview.is_muted()
-                self.video_mute_btn.setText("🔇" if muted else "🔊")
+                self.video_mute_btn.setSymbol("mute" if muted else "unmute")
                 self.video_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
 
         can_scroll = has_game and n_shots > 1 and self.preview_lbl.isVisible()
