@@ -950,6 +950,7 @@ class ScraperManager:
                     or not g["publisher"]
                     or not g["players"]
                     or not g["boxart_path"]
+                    or not g["logo_path"]
                     or not g["screenshot_path"]
                     or _needs_extra(g)
                     or not _has_video_for_mode(g)
