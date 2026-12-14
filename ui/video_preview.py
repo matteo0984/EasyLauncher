@@ -44,6 +44,7 @@ class VideoPreviewWidget(QWidget):
 
     _stream_ready = Signal(int, str)
     playing_changed = Signal(bool)
+    failed = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None, debounce_ms: int = 650, show_overlay_mute: bool = True):
         super().__init__(parent)
@@ -165,6 +166,7 @@ class VideoPreviewWidget(QWidget):
 
         def _fetch() -> None:
             tmp_part = cached_path + f".{req_id}.part"
+            emitted_ok = False
             try:
                 with requests.get(
                     url,
@@ -193,6 +195,7 @@ class VideoPreviewWidget(QWidget):
                 with _STREAM_CACHE_LOCK:
                     os.replace(tmp_part, cached_path)
                     _prune_stream_cache()
+                emitted_ok = True
                 self._stream_ready.emit(req_id, cached_path)
             except Exception:
                 pass
@@ -202,18 +205,23 @@ class VideoPreviewWidget(QWidget):
                         os.remove(tmp_part)
                     except OSError:
                         pass
+                if not emitted_ok and req_id == self._req_id:
+                    self._stream_ready.emit(req_id, "")
 
         threading.Thread(target=_fetch, daemon=True).start()
 
     def _on_stream_ready(self, req_id: int, local_path: str) -> None:
         if req_id != self._req_id or self._player is None:
             return
-        if not os.path.isfile(local_path):
+        if not local_path or not os.path.isfile(local_path):
+            self.failed.emit()
             return
         qurl = QUrl.fromLocalFile(local_path)
         if qurl.isValid():
             self._player.setSource(qurl)
             self._player.play()
+        else:
+            self.failed.emit()
 
     def _on_state_changed(self, state) -> None:
         try:
@@ -230,6 +238,7 @@ class VideoPreviewWidget(QWidget):
 
     def _on_error(self, *_args) -> None:
         self.stop_and_hide()
+        self.failed.emit()
 
     def stop_and_hide(self) -> None:
         self._req_id += 1
