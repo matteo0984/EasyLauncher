@@ -837,8 +837,9 @@ class MainWindow(QMainWindow):
         self.preview_splitter.addWidget(self.preview_lbl)
 
         _nav_css = (
-            "QPushButton { background-color: rgba(18, 21, 28, 185); color: #eef1f7; "
-            "border: 1px solid #3c4354; border-radius: 14px; font-weight: bold; padding: 0px; } "
+            "QPushButton { min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; "
+            "background-color: rgba(18, 21, 28, 210); color: #eef1f7; "
+            "border: 1px solid #3c4354; border-radius: 13px; font-weight: bold; padding: 0px; } "
             "QPushButton:hover { background-color: rgba(245, 138, 31, 220); color: #111318; border-color: #f58a1f; }"
         )
         self.shot_prev_btn = QPushButton("◀")
@@ -880,7 +881,7 @@ class MainWindow(QMainWindow):
         self.media_images_btn.setVisible(False)
 
         self.video_mute_btn = QPushButton("🔇")
-        self.video_mute_btn.setFixedSize(28, 28)
+        self.video_mute_btn.setFixedSize(26, 26)
         self.video_mute_btn.setFocusPolicy(Qt.NoFocus)
         self.video_mute_btn.setCursor(Qt.PointingHandCursor)
         self.video_mute_btn.setToolTip(t("video_unmute_tip"))
