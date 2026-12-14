@@ -693,6 +693,8 @@ class _ScaledPreviewLabel(QLabel):
 class _BannerPositionPreview(QLabel):
     """Anteprima Logo / Locandina che riempie il riquadro e permette di trascinare l'immagine per scegliere la porzione."""
 
+    offsets_changed = Signal()
+
     def __init__(self, placeholder: str = "Trascina qui l'immagine\n(da Chrome o dal PC)", parent: Optional[QWidget] = None):
         super().__init__(placeholder, parent)
         self._placeholder = placeholder
@@ -753,6 +755,7 @@ class _BannerPositionPreview(QLabel):
                 max_y = max(0, scaled.height() - r.height())
                 if max_y > 0:
                     self.offset_y = max(0.0, min(1.0, self.offset_y - dy / max_y))
+                    self.offsets_changed.emit()
                 self.update()
                 event.accept()
                 return
@@ -763,6 +766,7 @@ class _BannerPositionPreview(QLabel):
             self._dragging = False
             self._last_pos = None
             self._update_cursor()
+            self.offsets_changed.emit()
             event.accept()
             return
         super().mouseReleaseEvent(event)
