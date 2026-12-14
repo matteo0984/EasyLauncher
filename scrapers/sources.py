@@ -238,6 +238,7 @@ class ScreenScraper(BaseScraper):
     name = "screenscraper"
     URL = "https://api.screenscraper.fr/api2/jeuInfos.php"
     SEARCH_URL = "https://api.screenscraper.fr/api2/jeuRecherche.php"
+    _api_lock = threading.Lock()
 
     def __init__(self, user: str, password: str, session: Optional[requests.Session] = None, lang: str = "it"):
         super().__init__(session, lang=lang)
@@ -377,8 +378,9 @@ class ScreenScraper(BaseScraper):
         if rom_size > 0:
             params["romtaille"] = str(rom_size)
 
-        r = self.session.get(self.URL, params=params, timeout=TIMEOUT)
-        if r.status_code in (401, 403, 429):
+        with self._api_lock:
+            r = self.session.get(self.URL, params=params, timeout=TIMEOUT)
+        if r.status_code in (401, 403, 423, 429):
             return None
         jeu = None
         if r.status_code == 200:
@@ -394,7 +396,8 @@ class ScreenScraper(BaseScraper):
             sparams["recherche"] = q_clean
             if sys_id is not None:
                 sparams["systemeid"] = str(sys_id)
-            sr = self.session.get(self.SEARCH_URL, params=sparams, timeout=TIMEOUT)
+            with self._api_lock:
+                sr = self.session.get(self.SEARCH_URL, params=sparams, timeout=TIMEOUT)
             if sr.status_code == 200:
                 try:
                     jeux = sr.json().get("response", {}).get("jeux") or []
