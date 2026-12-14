@@ -842,19 +842,11 @@ class MainWindow(QMainWindow):
             "border: 1px solid #3c4354; border-radius: 13px; font-weight: bold; padding: 0px; } "
             "QPushButton:hover { background-color: rgba(245, 138, 31, 220); color: #111318; border-color: #f58a1f; }"
         )
-        self.shot_prev_btn = QPushButton("◀")
-        self.shot_prev_btn.setFixedSize(26, 26)
-        self.shot_prev_btn.setFocusPolicy(Qt.NoFocus)
-        self.shot_prev_btn.setCursor(Qt.PointingHandCursor)
-        self.shot_prev_btn.setStyleSheet(_nav_css)
+        self.shot_prev_btn = _CirclePlusButton(self.preview_box, symbol="left", size=26)
         self.shot_prev_btn.clicked.connect(lambda: self._step_preview_shot(-1))
         self.shot_prev_btn.setVisible(False)
 
-        self.shot_next_btn = QPushButton("▶")
-        self.shot_next_btn.setFixedSize(26, 26)
-        self.shot_next_btn.setFocusPolicy(Qt.NoFocus)
-        self.shot_next_btn.setCursor(Qt.PointingHandCursor)
-        self.shot_next_btn.setStyleSheet(_nav_css)
+        self.shot_next_btn = _CirclePlusButton(self.preview_box, symbol="right", size=26)
         self.shot_next_btn.clicked.connect(lambda: self._step_preview_shot(1))
         self.shot_next_btn.setVisible(False)
 
