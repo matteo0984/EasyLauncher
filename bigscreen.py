@@ -2433,8 +2433,9 @@ class BigScreenWindow(QWidget):
             if len(row) > 1:
                 nc = (c_idx + (-1 if direction == "left" else 1)) % len(row)
                 self._set_detail_nav_btn(row[nc])
-            else:
-                self._step_detail_photo(-1 if direction == "left" else 1)
+            elif direction == "right" and r_idx < len(rows) - 1:
+                # Da GIOCA / Traduci (colonna sinistra) salta alla barra media (colonna destra)
+                self._set_detail_nav_btn(rows[-1][0])
             return
 
         if direction == "up":
