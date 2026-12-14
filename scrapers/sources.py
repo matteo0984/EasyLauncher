@@ -244,16 +244,32 @@ class ScreenScraper(BaseScraper):
         self.user = user.strip()
         self.password = password.strip()
 
+    @staticmethod
+    def _dev_creds() -> tuple[str, str]:
+        try:
+            from .ss_dev_creds import SS_DEV_ID, SS_DEV_PASSWORD  # type: ignore[import-not-found]
+            if SS_DEV_ID and SS_DEV_PASSWORD:
+                return SS_DEV_ID.strip(), SS_DEV_PASSWORD.strip()
+        except ImportError:
+            pass
+        return os.environ.get("SS_DEV_ID", "").strip(), os.environ.get("SS_DEV_PASSWORD", "").strip()
+
     def is_configured(self) -> bool:
-        return bool(self.user and self.password)
+        dev_id, dev_pw = self._dev_creds()
+        return bool(self.user and self.password and dev_id and dev_pw)
 
     def _base_params(self) -> dict[str, str]:
-        return {
+        dev_id, dev_pw = self._dev_creds()
+        params = {
             "ssid": self.user,
             "sspassword": self.password,
             "softname": "EasyLauncher",
             "output": "json",
         }
+        if dev_id and dev_pw:
+            params["devid"] = dev_id
+            params["devpassword"] = dev_pw
+        return params
 
     def _parse_jeu(self, jeu: dict) -> ScrapeResult:
         # Priorita': lingua scelta, poi inglese/USA/Europa, poi resto
