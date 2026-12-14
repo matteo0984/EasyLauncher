@@ -749,7 +749,7 @@ class ScraperManager:
                 return False, t("scr_no_result", title=game["title"])
 
         updates: dict[str, object] = {"scraped": 1}
-        if merged.title and overwrite_manual:
+        if merged.title and (overwrite_manual or game["scraped"] == 0):
             updates["title"] = merged.title
         if merged.description and (not game["description"] or overwrite_manual):
             updates["description"] = merged.description
@@ -943,12 +943,14 @@ class ScraperManager:
                 for g in games
                 if g["scraped"] != 2
                 and (
-                    not g["description"]
+                    g["scraped"] == 0
+                    or not g["description"]
                     or not g["genre"]
                     or not g["release_year"]
                     or not g["developer"]
                     or not g["publisher"]
                     or not g["players"]
+                    or g["rating"] is None
                     or not g["boxart_path"]
                     or not g["logo_path"]
                     or not g["screenshot_path"]
