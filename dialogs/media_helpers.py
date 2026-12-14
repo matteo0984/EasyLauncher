@@ -701,6 +701,7 @@ class _BannerPositionPreview(QLabel):
         self._orig_pixmap: Optional[QPixmap] = None
         self.offset_x: float = 0.5
         self.offset_y: float = 0.0
+        self._crop_mode: bool = False
         self._dragging: bool = False
         self._last_pos = None
         self.setAlignment(Qt.AlignCenter)
@@ -710,6 +711,11 @@ class _BannerPositionPreview(QLabel):
     def setOffsets(self, ox: float, oy: float) -> None:
         self.offset_x = max(0.0, min(1.0, float(ox)))
         self.offset_y = max(0.0, min(1.0, float(oy)))
+        self.update()
+
+    def setCropMode(self, crop: bool) -> None:
+        self._crop_mode = bool(crop)
+        self._update_cursor()
         self.update()
 
     def setPreviewPixmap(self, pm: Optional[QPixmap]) -> None:
@@ -722,12 +728,15 @@ class _BannerPositionPreview(QLabel):
         r = self.contentsRect().adjusted(3, 3, -3, -3)
         if self._orig_pixmap is None or r.width() <= 4 or r.height() <= 4:
             return None, r
-        scaled = self._orig_pixmap.scaledToWidth(r.width(), Qt.SmoothTransformation)
+        if self._crop_mode:
+            scaled = self._orig_pixmap.scaledToWidth(r.width(), Qt.SmoothTransformation)
+        else:
+            scaled = self._orig_pixmap.scaled(r.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
         return scaled, r
 
     def _update_cursor(self) -> None:
         scaled, r = self._scaled_and_frame()
-        can_pan = scaled is not None and scaled.height() > r.height() + 1
+        can_pan = self._crop_mode and scaled is not None and scaled.height() > r.height() + 1
         self.setCursor(Qt.OpenHandCursor if can_pan else Qt.ArrowCursor)
 
     def resizeEvent(self, event) -> None:
@@ -735,7 +744,7 @@ class _BannerPositionPreview(QLabel):
         self._update_cursor()
 
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and self._orig_pixmap is not None:
+        if self._crop_mode and event.button() == Qt.LeftButton and self._orig_pixmap is not None:
             scaled, r = self._scaled_and_frame()
             if scaled is not None and scaled.height() > r.height() + 1:
                 self._dragging = True
@@ -777,15 +786,16 @@ class _BannerPositionPreview(QLabel):
         if scaled is None:
             return
         painter = QPainter(self)
-        if scaled.height() > r.height() + 1:
+        if self._crop_mode and scaled.height() > r.height() + 1:
             crop_y = max(0, int(round((scaled.height() - r.height()) * self.offset_y)))
             painter.drawPixmap(r.x(), r.y(), scaled, 0, crop_y, r.width(), r.height())
             painter.setPen(QColor(255, 255, 255, 190))
             painter.fillRect(r.x(), r.bottom() - 18, r.width(), 19, QColor(12, 14, 20, 155))
-            painter.drawText(r.adjusted(4, r.height() - 18, -4, 0), Qt.AlignCenter, "✥ Trascina per scegliere la porzione")
+            painter.drawText(r.adjusted(4, r.height() - 18, -4, 0), Qt.AlignCenter, t("ge_logo_drag_hint"))
         else:
+            x = r.x() + (r.width() - scaled.width()) // 2
             y = r.y() + (r.height() - scaled.height()) // 2
-            painter.drawPixmap(r.x(), y, scaled)
+            painter.drawPixmap(x, y, scaled)
         painter.end()
 
 

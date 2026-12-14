@@ -448,6 +448,15 @@ class GameEditDialog(QDialog):
         logo_card, self.logo_ed = _make_media_card(
             t("mf_logo"), "logos", "logo_path", QSize(260, 120)
         )
+        self.logo_crop_chk = QCheckBox(t("ge_logo_crop_chk"))
+        self.logo_crop_chk.setCursor(Qt.PointingHandCursor)
+        self.logo_crop_chk.setStyleSheet("QCheckBox { font-size: 11.5px; color: #c8cfd8; }")
+        def _on_logo_crop_toggled(checked: bool) -> None:
+            if hasattr(self, "logo_prev") and hasattr(self.logo_prev, "setCropMode"):
+                self.logo_prev.setCropMode(checked)
+            self._update_dirty_state()
+        self.logo_crop_chk.toggled.connect(_on_logo_crop_toggled)
+        logo_card.layout().addWidget(self.logo_crop_chk)
         shot_card, self.shot_ed = _make_media_card(
             t("mf_screenshot"), "screenshots", "screenshot_path", QSize(260, 150)
         )
@@ -686,6 +695,13 @@ class GameEditDialog(QDialog):
                 ox = float(g["logo_offset_x"]) if ("logo_offset_x" in g.keys() and g["logo_offset_x"] is not None) else 0.5
                 oy = float(g["logo_offset_y"]) if ("logo_offset_y" in g.keys() and g["logo_offset_y"] is not None) else 0.0
                 self.logo_prev.setOffsets(ox, oy)
+            crop_on = bool(g["logo_crop"]) if ("logo_crop" in g.keys() and g["logo_crop"] is not None) else False
+            if hasattr(self, "logo_crop_chk"):
+                self.logo_crop_chk.blockSignals(True)
+                self.logo_crop_chk.setChecked(crop_on)
+                self.logo_crop_chk.blockSignals(False)
+            if hasattr(self, "logo_prev") and hasattr(self.logo_prev, "setCropMode"):
+                self.logo_prev.setCropMode(crop_on)
             self.logo_ed.setText(logo_resolved)
             self.shot_ed.setText(self.db.resolve(g["screenshot_path"]) if g["screenshot_path"] else "")
         finally:
@@ -727,6 +743,7 @@ class GameEditDialog(QDialog):
             tuple(self._extra_shots),
             round(float(self.logo_prev.offset_x), 4) if hasattr(self, "logo_prev") else 0.5,
             round(float(self.logo_prev.offset_y), 4) if hasattr(self, "logo_prev") else 0.0,
+            bool(self.logo_crop_chk.isChecked()) if hasattr(self, "logo_crop_chk") else False,
             self.vid_url_ed.text(),
             self.vid_path_ed.text(),
             bool(self._delete_local_video),
@@ -1031,6 +1048,7 @@ class GameEditDialog(QDialog):
             logo_path=logo_stored,
             logo_offset_x=self.logo_prev.offset_x if (logo_stored and hasattr(self, "logo_prev")) else 0.5,
             logo_offset_y=self.logo_prev.offset_y if (logo_stored and hasattr(self, "logo_prev")) else 0.0,
+            logo_crop=(1 if (logo_stored and hasattr(self, "logo_crop_chk") and self.logo_crop_chk.isChecked()) else 0),
             screenshot_path=shot_stored,
             extra_screenshots=json.dumps(extra_stored),
             video_path=vid_stored,
