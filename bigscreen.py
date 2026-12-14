@@ -1247,6 +1247,10 @@ class _BigFavoriteFolderDialog(QDialog):
             self._create_new_folder()
 
     def eventFilter(self, obj, event) -> bool:
+        if obj is getattr(self, "detail_photo_lbl", None) and event.type() == QEvent.Resize:
+            if hasattr(self, "detail_video"):
+                self.detail_video.setGeometry(self.detail_photo_lbl.rect())
+            return False
         if obj is self.list_w and event.type() == QEvent.KeyPress:
             k = event.key()
             if k == Qt.Key_Up:
@@ -1770,20 +1774,24 @@ class BigScreenWindow(QWidget):
         self.detail_photo_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.detail_photo_lbl.setMinimumHeight(180)
         self.detail_photo_lbl.setStyleSheet("background: transparent; border: none; color: #8f99ad; font-size: 14px;")
+        self.detail_photo_lbl.installEventFilter(self)
         self.detail_video = VideoPreviewWidget(self.detail_photo_lbl, debounce_ms=3000, show_overlay_mute=False)
         self.detail_video.playing_changed.connect(self._on_detail_video_playing_changed)
         self.detail_video.failed.connect(self._on_detail_video_failed)
         self._detail_showing_video = False
         dpf_lay.addWidget(self.detail_photo_lbl, 1)
 
-        nav_row = QHBoxLayout()
-        nav_row.setContentsMargins(4, 6, 4, 0)
+        nav_wrap = QWidget()
+        nav_wrap.setFixedHeight(36)
+        nav_wrap.setStyleSheet("background: transparent; border: none;")
+        nav_row = QHBoxLayout(nav_wrap)
+        nav_row.setContentsMargins(4, 6, 4, 2)
         nav_row.setSpacing(8)
         _media_tab_css = (
             "QPushButton { min-height: 28px; max-height: 28px; background-color: #181b23; color: #eef1f7; "
-            "border: 1px solid #3c4354; border-radius: 10px; font-size: 12px; font-weight: 600; padding: 0px 12px; } "
-            f"QPushButton:hover {{ border-color: {self._accent}; }} "
-            f"QPushButton:checked {{ background-color: rgba(245, 138, 31, 0.22); color: {self._accent}; border: 1.5px solid {self._accent}; }} "
+            "border: 2px solid #3c4354; border-radius: 10px; font-size: 12px; font-weight: 600; padding: 0px 12px; } "
+            f"QPushButton:hover {{ border: 2px solid {self._accent}; }} "
+            f"QPushButton:checked {{ background-color: rgba(245, 138, 31, 0.22); color: {self._accent}; border: 2px solid {self._accent}; }} "
             f'QPushButton[navActive="true"] {{ background-color: {self._accent}; color: #111318; border: 2px solid #ffffff; }}'
         )
 
@@ -1800,6 +1808,7 @@ class BigScreenWindow(QWidget):
 
         self._detail_play_icon_idle = _make_detail_play_icon("#eef1f7")
         self._detail_play_icon_active = _make_detail_play_icon(self._accent)
+        self._detail_play_icon_dark = _make_detail_play_icon("#111318")
 
         self.detail_video_btn = QPushButton(t("mf_video"))
         self.detail_video_btn.setFixedHeight(28)
@@ -1844,7 +1853,7 @@ class BigScreenWindow(QWidget):
         nav_row.addWidget(self.detail_images_btn, 0, Qt.AlignVCenter)
         nav_row.addWidget(self.detail_next_btn, 0, Qt.AlignVCenter)
         nav_row.addStretch(1)
-        dpf_lay.addLayout(nav_row)
+        dpf_lay.addWidget(nav_wrap)
         dr_lay.addWidget(self.detail_photo_frame, 62)
 
         det_lay.addWidget(det_right, 46)
@@ -2394,6 +2403,11 @@ class BigScreenWindow(QWidget):
             b.style().unpolish(b)
             b.style().polish(b)
             b.update()
+        vid_active = bool(self._detail_has_video) and self._detail_showing_video
+        if btn is self.detail_video_btn:
+            self.detail_video_btn.setIcon(self._detail_play_icon_dark)
+        else:
+            self.detail_video_btn.setIcon(self._detail_play_icon_active if vid_active else self._detail_play_icon_idle)
 
     def _move_detail_nav(self, direction: str) -> None:
         rows = self._detail_nav_rows()
@@ -2647,7 +2661,10 @@ class BigScreenWindow(QWidget):
         vid_active = has_vid and self._detail_showing_video
 
         self.detail_video_btn.setText(t("mf_video"))
-        self.detail_video_btn.setIcon(self._detail_play_icon_active if vid_active else self._detail_play_icon_idle)
+        if self._detail_nav_btn is self.detail_video_btn:
+            self.detail_video_btn.setIcon(self._detail_play_icon_dark)
+        else:
+            self.detail_video_btn.setIcon(self._detail_play_icon_active if vid_active else self._detail_play_icon_idle)
         self.detail_video_btn.setVisible(has_vid)
         self.detail_video_btn.setChecked(vid_active)
 
