@@ -2430,7 +2430,22 @@ class BigScreenWindow(QWidget):
 
         if direction in ("left", "right"):
             row = rows[r_idx]
-            if len(row) > 1:
+            is_media_row = bool(row) and row[0] in (
+                self.detail_video_btn,
+                self.detail_mute_btn,
+                self.detail_prev_btn,
+                self.detail_images_btn,
+                self.detail_next_btn,
+            )
+            if is_media_row:
+                if direction == "left":
+                    if c_idx > 0:
+                        self._set_detail_nav_btn(row[c_idx - 1])
+                    else:
+                        self._set_detail_nav_btn(self.detail_play_btn)
+                elif c_idx < len(row) - 1:
+                    self._set_detail_nav_btn(row[c_idx + 1])
+            elif len(row) > 1:
                 nc = (c_idx + (-1 if direction == "left" else 1)) % len(row)
                 self._set_detail_nav_btn(row[nc])
             elif direction == "right" and r_idx < len(rows) - 1:
