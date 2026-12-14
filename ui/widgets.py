@@ -497,6 +497,11 @@ class _CirclePlusButton(QPushButton):
         self.setFlat(True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
 
+    def setSymbol(self, symbol: str) -> None:
+        if self._symbol != symbol:
+            self._symbol = symbol
+            self.update()
+
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
@@ -528,6 +533,28 @@ class _CirclePlusButton(QPushButton):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor("#ffffff"))
             painter.drawPolygon(tri)
+        elif self._symbol in ("mute", "unmute"):
+            # Altoparlante vettoriale nitido centrato
+            speaker = QPolygonF([
+                QPointF(cx - 5.2, cy - 2.0),
+                QPointF(cx - 2.6, cy - 2.0),
+                QPointF(cx + 0.6, cy - 4.8),
+                QPointF(cx + 0.6, cy + 4.8),
+                QPointF(cx - 2.6, cy + 2.0),
+                QPointF(cx - 5.2, cy + 2.0),
+            ])
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#ffffff"))
+            painter.drawPolygon(speaker)
+            wave_pen = QPen(QColor("#ffffff"), 1.6, Qt.SolidLine, Qt.RoundCap)
+            painter.setPen(wave_pen)
+            painter.setBrush(Qt.NoBrush)
+            if self._symbol == "mute":
+                painter.drawLine(QPointF(cx + 2.4, cy - 2.6), QPointF(cx + 6.0, cy + 2.6))
+                painter.drawLine(QPointF(cx + 6.0, cy - 2.6), QPointF(cx + 2.4, cy + 2.6))
+            else:
+                painter.drawArc(QRectF(cx + 0.4, cy - 3.0, 3.8, 6.0), -55 * 16, 110 * 16)
+                painter.drawArc(QRectF(cx + 0.2, cy - 5.2, 6.4, 10.4), -55 * 16, 110 * 16)
         else:
             arm = 5.5
             plus_pen = QPen(QColor("#ffffff"), 2.2, Qt.SolidLine, Qt.RoundCap)
