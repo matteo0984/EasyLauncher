@@ -1782,13 +1782,13 @@ class BigScreenWindow(QWidget):
         dpf_lay.addWidget(self.detail_photo_lbl, 1)
 
         nav_wrap = QWidget()
-        nav_wrap.setFixedHeight(36)
+        nav_wrap.setFixedHeight(38)
         nav_wrap.setStyleSheet("background: transparent; border: none;")
         nav_row = QHBoxLayout(nav_wrap)
-        nav_row.setContentsMargins(4, 6, 4, 2)
+        nav_row.setContentsMargins(4, 5, 4, 5)
         nav_row.setSpacing(8)
         _media_tab_css = (
-            "QPushButton { min-height: 28px; max-height: 28px; background-color: #181b23; color: #eef1f7; "
+            "QPushButton { background-color: #181b23; color: #eef1f7; "
             "border: 2px solid #3c4354; border-radius: 10px; font-size: 12px; font-weight: 600; padding: 0px 12px; } "
             f"QPushButton:hover {{ border: 2px solid {self._accent}; }} "
             f"QPushButton:checked {{ background-color: rgba(245, 138, 31, 0.22); color: {self._accent}; border: 2px solid {self._accent}; }} "
