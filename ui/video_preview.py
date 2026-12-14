@@ -43,6 +43,7 @@ class VideoPreviewWidget(QWidget):
     """Overlay video con debounce 650ms, muto di default, loop infinito e fallback immediato allo screenshot."""
 
     _stream_ready = Signal(int, str)
+    playing_changed = Signal(bool)
 
     def __init__(self, parent: Optional[QWidget] = None, debounce_ms: int = 650, show_overlay_mute: bool = True):
         super().__init__(parent)
@@ -103,6 +104,7 @@ class VideoPreviewWidget(QWidget):
 
         self._stream_ready.connect(self._on_stream_ready)
         self.setVisible(False)
+        self.playing_changed.emit(False)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -222,6 +224,7 @@ class VideoPreviewWidget(QWidget):
                 self.raise_()
                 if self._show_overlay_mute:
                     self._mute_btn.raise_()
+                self.playing_changed.emit(True)
         except Exception:
             pass
 
@@ -240,3 +243,4 @@ class VideoPreviewWidget(QWidget):
             except Exception:
                 pass
         self.setVisible(False)
+        self.playing_changed.emit(False)
