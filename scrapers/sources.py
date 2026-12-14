@@ -1004,11 +1004,7 @@ class LibretroScraper(BaseScraper):
                 u = f"{self.BASE}/{repo_q}/Named_Snaps/{name_q}.png"
                 if self._exists(u):
                     shot_url = u
-            if not logo_url:
-                u = f"{self.BASE}/{repo_q}/Named_Titles/{name_q}.png"
-                if self._exists(u):
-                    logo_url = u
-            if box_url and shot_url and logo_url:
+            if box_url and shot_url:
                 break
 
         # Fallback con scrematura per similarità e priorità regione sull'indice Libretro (stile Beacon)
@@ -1018,9 +1014,7 @@ class LibretroScraper(BaseScraper):
                 box_url = self._find_best_in_index(repo, "Named_Boxarts", fq, regions)
             if not shot_url:
                 shot_url = self._find_best_in_index(repo, "Named_Snaps", fq, regions)
-            if not logo_url:
-                logo_url = self._find_best_in_index(repo, "Named_Titles", fq, regions)
-            if box_url and shot_url and logo_url:
+            if box_url and shot_url:
                 break
 
         meta_map = self._load_metadat(repo)
@@ -1123,6 +1117,13 @@ class SteamScraper(BaseScraper):
             mp4 = movies[0].get("mp4") or {}
             vid_url = (mp4.get("480") or mp4.get("max") or "").strip()
 
+        logo_url = f"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appid}/logo.png"
+        try:
+            if self.session.head(logo_url, timeout=4).status_code != 200:
+                logo_url = ""
+        except requests.RequestException:
+            logo_url = ""
+
         return ScrapeResult(
             source=self.name,
             title=data.get("name") or "",
@@ -1133,7 +1134,7 @@ class SteamScraper(BaseScraper):
             publisher=pubs,
             boxart_url=box_url,
             screenshot_url=shot_url,
-            logo_url=data.get("header_image") or "",
+            logo_url=logo_url,
             video_url=vid_url,
         )
 
@@ -1184,7 +1185,7 @@ class GOGScraper(BaseScraper):
             publisher=pubs,
             boxart_url=box_url,
             screenshot_url=shot_url,
-            logo_url=p.get("coverHorizontal") or "",
+            logo_url="",
         )
 
 
@@ -1766,7 +1767,7 @@ class ArcadeDBScraper(BaseScraper):
             publisher=manuf,
             players=str(it.get("players") or "").strip(),
             boxart_url=(it.get("url_image_flyer") or it.get("url_image_cabinet") or "").strip(),
-            logo_url=(it.get("url_image_marquee") or it.get("url_image_title") or "").strip(),
+            logo_url=(it.get("url_image_marquee") or "").strip(),
             screenshot_url=(it.get("url_image_ingame") or "").strip(),
             video_url=(it.get("url_video_shortplay") or it.get("url_video_shortplay_hd") or "").strip(),
         )
