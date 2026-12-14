@@ -101,6 +101,8 @@ class VideoPreviewWidget(QWidget):
         self._show_overlay_mute = show_overlay_mute
         self._pending_url: Optional[QUrl] = None
         self._pending_stream_url: str = ""
+        self._ready_to_play: bool = False
+        self._prefetched_path: str = ""
         self._req_id: int = 0
         self._player = None
         self._audio = None
@@ -189,17 +191,15 @@ class VideoPreviewWidget(QWidget):
         if self._pending_url is None and not self._pending_stream_url:
             return
         if immediate:
+            self._ready_to_play = True
             self._start_pending()
         else:
+            self._ready_to_play = False
+            if self._pending_stream_url:
+                self._prefetch_stream()
             self._debounce.start()
 
-    def _start_pending(self) -> None:
-        if self._player is None:
-            return
-        if self._pending_url is not None:
-            self._player.setSource(self._pending_url)
-            self._player.play()
-            return
+    def _prefetch_stream(self) -> None:
         url = self._pending_stream_url
         if not url:
             return
@@ -208,7 +208,7 @@ class VideoPreviewWidget(QWidget):
         os.makedirs(_STREAM_CACHE_DIR, exist_ok=True)
         cached_path = os.path.join(_STREAM_CACHE_DIR, f"{key}.mp4")
         if os.path.isfile(cached_path) and os.path.getsize(cached_path) > 1024:
-            self._on_stream_ready(req_id, cached_path)
+            self._prefetched_path = cached_path
             return
 
         def _fetch() -> None:
@@ -257,10 +257,29 @@ class VideoPreviewWidget(QWidget):
 
         threading.Thread(target=_fetch, daemon=True).start()
 
-    def _on_stream_ready(self, req_id: int, local_path: str) -> None:
-        if req_id != self._req_id or self._player is None:
+    def _start_pending(self) -> None:
+        self._ready_to_play = True
+        if self._player is None:
             return
-        if not local_path or not os.path.isfile(local_path):
+        if self._pending_url is not None:
+            self._player.setSource(self._pending_url)
+            self._player.play()
+            return
+        if self._prefetched_path and os.path.isfile(self._prefetched_path):
+            self._play_local_file(self._prefetched_path)
+            return
+        url = self._pending_stream_url
+        if not url:
+            return
+        key = hashlib.sha1(url.encode("utf-8")).hexdigest()
+        cached_path = os.path.join(_STREAM_CACHE_DIR, f"{key}.mp4")
+        if os.path.isfile(cached_path) and os.path.getsize(cached_path) > 1024:
+            self._play_local_file(cached_path)
+            return
+        self._prefetch_stream()
+
+    def _play_local_file(self, local_path: str) -> None:
+        if self._player is None or not local_path or not os.path.isfile(local_path):
             self.failed.emit()
             return
         qurl = QUrl.fromLocalFile(local_path)
@@ -269,6 +288,17 @@ class VideoPreviewWidget(QWidget):
             self._player.play()
         else:
             self.failed.emit()
+
+    def _on_stream_ready(self, req_id: int, local_path: str) -> None:
+        if req_id != self._req_id or self._player is None:
+            return
+        if not local_path or not os.path.isfile(local_path):
+            if self._ready_to_play:
+                self.failed.emit()
+            return
+        self._prefetched_path = local_path
+        if self._ready_to_play:
+            self._play_local_file(local_path)
 
     def _on_state_changed(self, state) -> None:
         try:
@@ -290,6 +320,8 @@ class VideoPreviewWidget(QWidget):
     def stop_and_hide(self) -> None:
         self._req_id += 1
         self._debounce.stop()
+        self._ready_to_play = False
+        self._prefetched_path = ""
         self._pending_url = None
         self._pending_stream_url = ""
         if self._player is not None:
