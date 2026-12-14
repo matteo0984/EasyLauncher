@@ -3,17 +3,46 @@ ui/video_preview.py - Widget leggero per anteprima video gameplay (Streaming URL
 """
 from __future__ import annotations
 
+import hashlib
 import os
+import tempfile
+import threading
 from typing import Optional
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+import requests
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from i18n import t
 
+_STREAM_CACHE_DIR = os.path.join(tempfile.gettempdir(), "easylauncher_stream_cache")
+_STREAM_CACHE_MAX_FILES = 15
+_STREAM_CACHE_LOCK = threading.Lock()
+
+
+def _prune_stream_cache() -> None:
+    try:
+        files = [
+            os.path.join(_STREAM_CACHE_DIR, fn)
+            for fn in os.listdir(_STREAM_CACHE_DIR)
+            if fn.endswith(".mp4")
+        ]
+        if len(files) <= _STREAM_CACHE_MAX_FILES:
+            return
+        files.sort(key=lambda p: os.path.getmtime(p))
+        for old in files[: len(files) - _STREAM_CACHE_MAX_FILES]:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
 
 class VideoPreviewWidget(QWidget):
     """Overlay video con debounce 650ms, muto di default, loop infinito e fallback immediato allo screenshot."""
+
+    _stream_ready = Signal(int, str)
 
     def __init__(self, parent: Optional[QWidget] = None, debounce_ms: int = 650, show_overlay_mute: bool = True):
         super().__init__(parent)
@@ -21,6 +50,8 @@ class VideoPreviewWidget(QWidget):
         self._muted = True
         self._show_overlay_mute = show_overlay_mute
         self._pending_url: Optional[QUrl] = None
+        self._pending_stream_url: str = ""
+        self._req_id: int = 0
         self._player = None
         self._audio = None
         self._video_w = None
@@ -68,6 +99,7 @@ class VideoPreviewWidget(QWidget):
         self._debounce.setInterval(max(150, debounce_ms))
         self._debounce.timeout.connect(self._start_pending)
 
+        self._stream_ready.connect(self._on_stream_ready)
         self.setVisible(False)
 
     def resizeEvent(self, event) -> None:
@@ -90,24 +122,94 @@ class VideoPreviewWidget(QWidget):
         self.stop_and_hide()
         if self._player is None or (mode or "stream").lower() == "off":
             return
-        qurl: Optional[QUrl] = None
+        self._req_id += 1
         if local_path and os.path.isfile(local_path):
             qurl = QUrl.fromLocalFile(local_path)
+            if qurl.isValid():
+                self._pending_url = qurl
         elif stream_url:
-            qurl = QUrl(stream_url)
-        if qurl is None or not qurl.isValid():
+            if stream_url.startswith(("http://", "https://")):
+                self._pending_stream_url = stream_url
+            else:
+                qurl = QUrl(stream_url)
+                if qurl.isValid():
+                    self._pending_url = qurl
+        if self._pending_url is None and not self._pending_stream_url:
             return
-        self._pending_url = qurl
         if immediate:
             self._start_pending()
         else:
             self._debounce.start()
 
     def _start_pending(self) -> None:
-        if self._player is None or self._pending_url is None:
+        if self._player is None:
             return
-        self._player.setSource(self._pending_url)
-        self._player.play()
+        if self._pending_url is not None:
+            self._player.setSource(self._pending_url)
+            self._player.play()
+            return
+        url = self._pending_stream_url
+        if not url:
+            return
+        req_id = self._req_id
+        key = hashlib.sha1(url.encode("utf-8")).hexdigest()
+        os.makedirs(_STREAM_CACHE_DIR, exist_ok=True)
+        cached_path = os.path.join(_STREAM_CACHE_DIR, f"{key}.mp4")
+        if os.path.isfile(cached_path) and os.path.getsize(cached_path) > 1024:
+            self._on_stream_ready(req_id, cached_path)
+            return
+
+        def _fetch() -> None:
+            tmp_part = cached_path + f".{req_id}.part"
+            try:
+                with requests.get(
+                    url,
+                    stream=True,
+                    timeout=15,
+                    headers={"User-Agent": "EasyLauncher/1.0"},
+                ) as resp:
+                    if resp.status_code != 200:
+                        return
+                    ctype = (resp.headers.get("Content-Type") or "").lower()
+                    if "text/html" in ctype or "application/json" in ctype:
+                        return
+                    total = 0
+                    with open(tmp_part, "wb") as f:
+                        for chunk in resp.iter_content(chunk_size=65536):
+                            if req_id != self._req_id:
+                                return
+                            if not chunk:
+                                continue
+                            total += len(chunk)
+                            if total > 30 * 1024 * 1024:
+                                return
+                            f.write(chunk)
+                if total < 1024 or req_id != self._req_id:
+                    return
+                with _STREAM_CACHE_LOCK:
+                    os.replace(tmp_part, cached_path)
+                    _prune_stream_cache()
+                self._stream_ready.emit(req_id, cached_path)
+            except Exception:
+                pass
+            finally:
+                if os.path.isfile(tmp_part):
+                    try:
+                        os.remove(tmp_part)
+                    except OSError:
+                        pass
+
+        threading.Thread(target=_fetch, daemon=True).start()
+
+    def _on_stream_ready(self, req_id: int, local_path: str) -> None:
+        if req_id != self._req_id or self._player is None:
+            return
+        if not os.path.isfile(local_path):
+            return
+        qurl = QUrl.fromLocalFile(local_path)
+        if qurl.isValid():
+            self._player.setSource(qurl)
+            self._player.play()
 
     def _on_state_changed(self, state) -> None:
         try:
@@ -125,8 +227,10 @@ class VideoPreviewWidget(QWidget):
         self.stop_and_hide()
 
     def stop_and_hide(self) -> None:
+        self._req_id += 1
         self._debounce.stop()
         self._pending_url = None
+        self._pending_stream_url = ""
         if self._player is not None:
             try:
                 self._player.stop()
