@@ -841,15 +841,17 @@ class MainWindow(QMainWindow):
             "border: 1px solid #3c4354; border-radius: 14px; font-weight: bold; padding: 0px; } "
             "QPushButton:hover { background-color: rgba(245, 138, 31, 220); color: #111318; border-color: #f58a1f; }"
         )
-        self.shot_prev_btn = QPushButton("◀", self.preview_lbl)
-        self.shot_prev_btn.setFixedSize(28, 28)
+        self.shot_prev_btn = QPushButton("◀")
+        self.shot_prev_btn.setFixedSize(26, 26)
+        self.shot_prev_btn.setFocusPolicy(Qt.NoFocus)
         self.shot_prev_btn.setCursor(Qt.PointingHandCursor)
         self.shot_prev_btn.setStyleSheet(_nav_css)
         self.shot_prev_btn.clicked.connect(lambda: self._step_preview_shot(-1))
         self.shot_prev_btn.setVisible(False)
 
-        self.shot_next_btn = QPushButton("▶", self.preview_lbl)
-        self.shot_next_btn.setFixedSize(28, 28)
+        self.shot_next_btn = QPushButton("▶")
+        self.shot_next_btn.setFixedSize(26, 26)
+        self.shot_next_btn.setFocusPolicy(Qt.NoFocus)
         self.shot_next_btn.setCursor(Qt.PointingHandCursor)
         self.shot_next_btn.setStyleSheet(_nav_css)
         self.shot_next_btn.clicked.connect(lambda: self._step_preview_shot(1))
@@ -890,7 +892,7 @@ class MainWindow(QMainWindow):
         self.shot_add_btn.setToolTip(t("shot_add_tip"))
         self.shot_add_btn.clicked.connect(self._open_extra_screenshots_direct)
         self.shot_add_btn.setVisible(False)
-        self.video_preview = VideoPreviewWidget(self.preview_lbl, show_overlay_mute=False)
+        self.video_preview = VideoPreviewWidget(self.preview_lbl, debounce_ms=3000, show_overlay_mute=False)
         self.video_preview.playing_changed.connect(self._on_video_playing_changed)
         self.video_preview.failed.connect(self._on_video_failed)
         self._has_game_video = False
@@ -909,9 +911,11 @@ class MainWindow(QMainWindow):
         media_bar.setContentsMargins(2, 6, 2, 0)
         media_bar.setSpacing(6)
         media_bar.addWidget(self.media_video_btn, 0, Qt.AlignVCenter)
-        media_bar.addWidget(self.media_images_btn, 0, Qt.AlignVCenter)
-        media_bar.addStretch(1)
         media_bar.addWidget(self.video_mute_btn, 0, Qt.AlignVCenter)
+        media_bar.addWidget(self.shot_prev_btn, 0, Qt.AlignVCenter)
+        media_bar.addWidget(self.media_images_btn, 0, Qt.AlignVCenter)
+        media_bar.addWidget(self.shot_next_btn, 0, Qt.AlignVCenter)
+        media_bar.addStretch(1)
         media_bar.addWidget(self.shot_add_btn, 0, Qt.AlignVCenter)
         pv_lay.addLayout(media_bar)
 
@@ -2105,13 +2109,13 @@ class MainWindow(QMainWindow):
         else:
             eff_local, eff_url, eff_mode = "", vid_url, "stream"
         self._has_game_video = eff_mode != "off" and bool((eff_local and os.path.isfile(eff_local)) or eff_url)
-        self._showing_video_tab = self._has_game_video
+        self._showing_video_tab = self._has_game_video and not bool(shots)
         self._video_eff_local = eff_local
         self._video_eff_url = eff_url
         self._video_eff_mode = eff_mode
         self._update_preview_pixmap()
-        if hasattr(self, "video_preview") and self._showing_video_tab:
-            self.video_preview.schedule_play(eff_local, eff_url, eff_mode)
+        if hasattr(self, "video_preview") and self._has_game_video:
+            self.video_preview.schedule_play(eff_local, eff_url, eff_mode, immediate=not bool(shots))
 
         # Sfondo sfocato dinamico: preferisce screenshot/fanart, altrimenti copertina
         bg_cand = ""
@@ -2274,13 +2278,12 @@ class MainWindow(QMainWindow):
 
     def _on_video_playing_changed(self, playing: bool) -> None:
         if playing:
+            self._showing_video_tab = True
             self.preview_lbl.setPixmap(QPixmap())
-            self.shot_prev_btn.raise_()
-            self.shot_next_btn.raise_()
+            self._update_shot_nav()
         elif not self._showing_video_tab and self.preview_lbl.isVisible() and self._preview_source is not None and not self._preview_source.isNull():
             self._apply_scaled_pixmap(self.preview_lbl, self._preview_source)
-            self.shot_prev_btn.raise_()
-            self.shot_next_btn.raise_()
+            self._update_shot_nav()
 
     def _on_video_failed(self) -> None:
         if self._showing_video_tab and self._preview_shots:
@@ -2348,15 +2351,9 @@ class MainWindow(QMainWindow):
                 self.video_mute_btn.setText("🔇" if muted else "🔊")
                 self.video_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
 
-        can_scroll = has_game and (not self._showing_video_tab) and n_shots > 1 and self.preview_lbl.isVisible()
+        can_scroll = has_game and n_shots > 1 and self.preview_lbl.isVisible()
         self.shot_prev_btn.setVisible(can_scroll)
         self.shot_next_btn.setVisible(can_scroll)
-        if can_scroll:
-            cy = max(6, (h - self.shot_prev_btn.height()) // 2)
-            self.shot_prev_btn.move(6, cy)
-            self.shot_next_btn.move(max(6, w - self.shot_next_btn.width() - 6), cy)
-            self.shot_prev_btn.raise_()
-            self.shot_next_btn.raise_()
         self._layout_video_preview()
 
     def _open_extra_screenshots_direct(self) -> None:
