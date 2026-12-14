@@ -876,6 +876,7 @@ class MainWindow(QMainWindow):
         self.shot_add_btn.clicked.connect(self._open_extra_screenshots_direct)
         self.shot_add_btn.setVisible(False)
         self.video_preview = VideoPreviewWidget(self.preview_lbl, show_overlay_mute=False)
+        self.video_preview.playing_changed.connect(self._on_video_playing_changed)
         self._has_game_video = False
         self._video_eff_local = ""
         self._video_eff_url = ""
@@ -2247,6 +2248,16 @@ class MainWindow(QMainWindow):
         muted = self.video_preview.is_muted()
         self.video_mute_btn.setText("🔇" if muted else "🔊")
         self.video_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
+
+    def _on_video_playing_changed(self, playing: bool) -> None:
+        if playing:
+            self.preview_lbl.setPixmap(QPixmap())
+            self.shot_prev_btn.raise_()
+            self.shot_next_btn.raise_()
+        elif self.preview_lbl.isVisible() and self._preview_source is not None and not self._preview_source.isNull():
+            self._apply_scaled_pixmap(self.preview_lbl, self._preview_source)
+            self.shot_prev_btn.raise_()
+            self.shot_next_btn.raise_()
 
     def _carousel_total(self) -> int:
         return (1 if getattr(self, "_has_game_video", False) else 0) + len(self._preview_shots)
