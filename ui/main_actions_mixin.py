@@ -1,0 +1,647 @@
+"""
+ui/main_actions_mixin.py - Azioni utente, avvio giochi, RetroAchievements, scraping e drag-and-drop.
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import random
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from collections import OrderedDict
+from typing import Optional
+
+from PySide6.QtCore import QEvent, QModelIndex, QPointF, QRectF, QSize, Qt, QThread, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListView,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMenuBar,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSlider,
+    QSplitter,
+    QStackedWidget,
+    QStatusBar,
+    QStyle,
+    QTabWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+    QWidgetAction,
+)
+
+from database import Config, Database, app_root
+from dialogs import (
+    AppearanceDialog,
+    BackupRestoreDialog,
+    ChooseFavoriteFolderDialog,
+    EmulatorManagerDialog,
+    ExtraScreenshotsDialog,
+    GameEditDialog,
+    HiddenGamesDialog,
+    LayoutLockDialog,
+    PlatformDialog,
+    PlatformManagerDialog,
+    RandomGameDialog,
+    RetroAchievementsDialog,
+    ScrapeBatchDialog,
+)
+from i18n import LANGUAGES, get_lang, set_lang, t
+from launcher import launch_game
+from scrapers import RetroAchievementsClient
+from ui.theme import _contrast_on_accent, apply_app_theme, apply_window_titlebar, build_qss
+from ui.video_preview import VideoPreviewWidget
+from ui.widgets import (
+    BoxArtDelegate,
+    GameListModel,
+    PlatformTreeDelegate,
+    ROLE_BOXART,
+    ROLE_FAVORITE,
+    ROLE_GAME_ID,
+    ROLE_META,
+    ROLE_SECTION,
+    ThumbnailCache,
+    _BgSectionWidget,
+    _CirclePlusButton,
+    _FramelessResizeFilter,
+    _GripSplitter,
+    _PlatformTree,
+    _RomDropGrid,
+    _TranslateSignals,
+    _TranslateTask,
+    _UnifiedTitleBar,
+    _is_text_in_lang,
+    _make_blurred_backdrop,
+    _title_section_letter,
+    make_star_icon,
+    make_white_gamepad_icon,
+)
+
+
+
+class _RASyncWorker(QThread):
+    finished_ra = Signal(int, object, str)
+
+    def __init__(
+        self,
+        game_id: int,
+        username: str,
+        api_key: str,
+        cache_dir: str,
+        platform_name: str,
+        title: str,
+        rom_abs_path: str,
+        known_ra_id: Optional[int],
+    ):
+        super().__init__()
+        self.game_id = game_id
+        self.username = username
+        self.api_key = api_key
+        self.cache_dir = cache_dir
+        self.platform_name = platform_name
+        self.title = title
+        self.rom_abs_path = rom_abs_path
+        self.known_ra_id = known_ra_id
+
+    def run(self) -> None:
+        try:
+            client = RetroAchievementsClient(self.username, self.api_key, cache_dir=self.cache_dir)
+            res = client.fetch_game_progress(
+                self.platform_name,
+                self.title,
+                self.rom_abs_path,
+                known_ra_id=self.known_ra_id,
+            )
+            self.finished_ra.emit(self.game_id, res, "")
+        except Exception as exc:
+            self.finished_ra.emit(self.game_id, None, str(exc))
+
+
+class MainActionsMixin:
+    @staticmethod
+    def _format_play_time(seconds: int) -> str:
+        if seconds <= 0:
+            return "—"
+        if seconds < 60:
+            return f"{seconds}s"
+        if seconds < 3600:
+            return f"{seconds // 60}m {seconds % 60:02d}s"
+        return f"{seconds // 3600}h {(seconds % 3600) // 60:02d}m"
+
+    def _poll_active_sessions(self) -> None:
+        still_running: list[tuple[int, subprocess.Popen, float]] = []
+        now = time.monotonic()
+        for gid, proc, started in self._active_sessions:
+            if proc.poll() is None:
+                still_running.append((gid, proc, started))
+            else:
+                elapsed = max(1, int(now - started))
+                self.db.add_play_time(gid, elapsed)
+                if gid == self.current_game_id:
+                    g = self.db.get_game(gid)
+                    pt_sec = int(g["play_time"]) if g and g["play_time"] else elapsed
+                    self._meta_labels["play_time"].setText(self._format_play_time(pt_sec))
+                self.statusBar().showMessage(t("session_ended_status", time=self._format_play_time(elapsed)), 5000)
+                self._start_ra_sync(gid, silent=True)
+        self._active_sessions = still_running
+        if not self._active_sessions:
+            self._session_timer.stop()
+
+    def _on_detail_status_changed(self) -> None:
+        if self.current_game_id is None:
+            return
+        val = self.status_detail_cb.currentData() or ""
+        self.db.update_game(self.current_game_id, completion_status=val)
+
+    def _sync_selected_ra(self) -> None:
+        if self.current_game_id is None:
+            return
+        self._start_ra_sync(self.current_game_id, silent=False)
+
+    def _start_ra_sync(self, gid: int, silent: bool = False) -> None:
+        keys = self.config.get("api_keys", {}) or {}
+        ra_user = (keys.get("ra_username") or "").strip()
+        ra_key = (keys.get("ra_api_key") or "").strip()
+        if not ra_user or not ra_key:
+            if not silent:
+                QMessageBox.information(self, t("ra_title"), t("ra_not_configured"))
+            return
+        g = self.db.get_game(gid)
+        if g is None:
+            return
+        plat = self.db.get_platform(g["platform_id"])
+        plat_name = plat["name"] if plat else ""
+        if self._ra_worker is not None and self._ra_worker.isRunning():
+            return
+        self._ra_silent = silent
+        self.ra_sync_btn.setEnabled(False)
+        known_id = g["ra_game_id"] if "ra_game_id" in g.keys() else None
+        self._ra_worker = _RASyncWorker(
+            gid,
+            ra_user,
+            ra_key,
+            os.path.join(self.db.root, "data"),
+            plat_name,
+            g["title"],
+            self.db.resolve(g["rom_path"]),
+            known_id,
+        )
+        self._ra_worker.finished_ra.connect(self._on_ra_synced)
+        self._ra_worker.start()
+
+    def _on_ra_synced(self, gid: int, res: object, err: str) -> None:
+        if hasattr(self, "ra_sync_btn"):
+            self.ra_sync_btn.setEnabled(self.current_game_id is not None)
+        if err:
+            if not self._ra_silent:
+                QMessageBox.warning(self, t("ra_title"), err)
+            return
+        if not isinstance(res, dict):
+            if not self._ra_silent:
+                self.statusBar().showMessage(t("ra_not_found"), 4000)
+            return
+        self._ra_cache[gid] = res
+        self.db.update_game(
+            gid,
+            ra_game_id=res["ra_game_id"],
+            ra_achievements_total=res["total"],
+            ra_achievements_unlocked=res["unlocked"],
+            ra_last_sync=time.strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        if self.current_game_id == gid:
+            self._show_game(gid)
+
+    def _view_selected_ra(self) -> None:
+        if self.current_game_id is None:
+            return
+        gid = self.current_game_id
+        cached = self._ra_cache.get(gid)
+        if cached is None:
+            self._sync_selected_ra()
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"{t('ra_title')} - {cached.get('title', '')}")
+        dlg.resize(560, 440)
+        lay = QVBoxLayout(dlg)
+        tot = cached.get("total", 0)
+        unl = cached.get("unlocked", 0)
+        pct = int(round(100 * unl / tot)) if tot else 0
+        lay.addWidget(QLabel(f"<b>{t('ra_progress', unlocked=unl, total=tot, pct=pct)}</b>"))
+        lw = QListWidget(dlg)
+        for a in cached.get("achievements", []):
+            mark = "✅" if a.get("unlocked") else "🔒"
+            pts = a.get("points", 0)
+            lw.addItem(QListWidgetItem(f"{mark} {a.get('title', '')} ({pts} pt) — {a.get('description', '')}"))
+        lay.addWidget(lw, 1)
+        btns = QDialogButtonBox(QDialogButtonBox.Close)
+        btns.rejected.connect(dlg.reject)
+        btns.accepted.connect(dlg.accept)
+        lay.addWidget(btns)
+        dlg.exec()
+
+    def _launch_selected(self, emulator_override_id: Optional[int] = None, rom_override_path: Optional[str] = None) -> None:
+        if isinstance(emulator_override_id, bool):
+            emulator_override_id = None
+        if self.current_game_id is None:
+            return
+        gid = self.current_game_id
+        if rom_override_path is None and hasattr(self, "disc_row_w") and self.disc_row_w.isVisible():
+            rom_override_path = self.disc_cb.currentData() or None
+        res = launch_game(self.db, gid, emulator_override_id, rom_override_path=rom_override_path)
+        if not res.ok:
+            QMessageBox.warning(self, t("launch_failed_title"), res.message)
+            return
+        if res.process is not None:
+            self._active_sessions.append((gid, res.process, time.monotonic()))
+            if not self._session_timer.isActive():
+                self._session_timer.start()
+        self.statusBar().showMessage(res.message, 5000)
+        self._show_game(gid)
+        if hasattr(self, "video_preview"):
+            self.video_preview.stop_and_hide()
+
+    def _toggle_favorite(self) -> None:
+        if self.current_game_id is None:
+            return
+        gid = self.current_game_id
+        g = self.db.get_game(gid)
+        if g is None:
+            return
+        folders = self.db.list_favorite_folders()
+        if not folders:
+            if g["favorite"]:
+                self.db.remove_game_from_all_favorites(gid)
+            else:
+                name, ok = QInputDialog.getText(self, t("fav_new_folder"), t("fav_no_folders_msg"))
+                if not ok or not name.strip():
+                    return
+                fid = self.db.create_favorite_folder(name.strip())
+                self.db.set_game_favorite_folders(gid, [fid])
+        else:
+            dlg = ChooseFavoriteFolderDialog(self, self.db, gid, g["title"])
+            if dlg.exec() != ChooseFavoriteFolderDialog.Accepted:
+                return
+            self.db.set_game_favorite_folders(gid, dlg.selected_folder_ids)
+        if hasattr(self, "fav_tree"):
+            self.reload_favorites()
+        self.reload_games()
+
+    def _edit_selected(self) -> None:
+        if self.current_game_id is None:
+            return
+        dlg = GameEditDialog(self, self.db, self.current_game_id)
+        if dlg.exec() == GameEditDialog.Accepted or getattr(dlg, "metadata_cleared", False):
+            self._translated_cache.pop(self.current_game_id, None)
+            self.thumb_cache.clear()
+            self.reload_games()
+
+    def _hide_selected_game(self) -> None:
+        if self.current_game_id is None:
+            return
+        g = self.db.get_game(self.current_game_id)
+        if g:
+            self.db.set_game_hidden(self.current_game_id, True)
+            self.current_game_id = None
+            self.reload_platforms()
+            if hasattr(self, "fav_tree"):
+                self.reload_favorites()
+            self.reload_games()
+            QTimer.singleShot(0, self.reload_games)
+            self.statusBar().showMessage(t("hidden_game_status", title=g["title"]), 5000)
+
+    def _open_hidden_games(self) -> None:
+        dlg = HiddenGamesDialog(self, self.db)
+        dlg.exec()
+        if dlg.restored_count > 0:
+            self.reload_platforms()
+            if hasattr(self, "fav_tree"):
+                self.reload_favorites()
+            self.reload_games()
+            QTimer.singleShot(0, self.reload_games)
+            self.statusBar().showMessage(t("hidden_restored_status", n=dlg.restored_count), 5000)
+
+    def _remove_selected_game(self) -> None:
+        if self.current_game_id is None:
+            return
+        g = self.db.get_game(self.current_game_id)
+        if g and QMessageBox.question(
+            self, t("del_game_title"), t("del_game_confirm", title=g["title"])
+        ) == QMessageBox.Yes:
+            self.db.delete_games([self.current_game_id])
+            self.current_game_id = None
+            self.reload_platforms()
+            self.reload_games()
+            QTimer.singleShot(0, self.reload_games)
+
+    def _open_selected_rom_folder(self) -> None:
+        if self.current_game_id is None:
+            return
+        g = self.db.get_game(self.current_game_id)
+        if g:
+            self._open_rom_folder(g)
+
+    def _open_rom_folder(self, game: sqlite3.Row) -> None:
+        folder = os.path.dirname(self.db.resolve(game["rom_path"]))
+        if os.path.isdir(folder):
+            os.startfile(folder)
+
+    # ----- Azioni Menu & Piattaforme -----
+    def _quick_new_platform(self, parent_id: Optional[int] = None) -> None:
+        # I segnali Qt clicked/triggered passano bool (checked=False) come primo argomento
+        if isinstance(parent_id, bool):
+            parent_id = None
+        dlg = PlatformDialog(self, self.db, parent_id=parent_id)
+        if dlg.exec() == PlatformDialog.Accepted and dlg.saved_id is not None:
+            self.current_platform_id = dlg.saved_id
+            plat = self.db.get_platform(dlg.saved_id)
+            if plat and plat["rom_dir"]:
+                if QMessageBox.question(
+                    self, t("scan_plat_title"), t("scan_plat_confirm", name=plat["name"])
+                ) == QMessageBox.Yes:
+                    self.db.scan_platform(dlg.saved_id)
+            self.reload_platforms()
+            self.reload_games()
+            QTimer.singleShot(0, self.reload_games)
+
+    def _edit_platform(self, plat_id: int) -> None:
+        plat = self.db.get_platform(plat_id)
+        if plat and PlatformDialog(self, self.db, plat).exec() == PlatformDialog.Accepted:
+            new_plat = self.db.get_platform(plat_id)
+            if new_plat and new_plat["rom_dir"]:
+                changed_scan_cfg = (
+                    new_plat["rom_dir"] != plat["rom_dir"]
+                    or new_plat["extensions"] != plat["extensions"]
+                    or new_plat["scan_subdirs"] != plat["scan_subdirs"]
+                    or new_plat["keep_structure"] != plat["keep_structure"]
+                    or not self.db.list_games(plat_id, include_subplatforms=False)
+                )
+                if changed_scan_cfg:
+                    res = self.db.scan_platform(plat_id)
+                    self.statusBar().showMessage(
+                        t("plat_scan_delta", name=new_plat["name"], added=res["added"], removed=res["removed"]),
+                        5000,
+                    )
+            self.reload_platforms()
+            self.reload_games()
+            QTimer.singleShot(0, self.reload_games)
+
+    def _delete_platform(self, plat_id: int) -> None:
+        plat = self.db.get_platform(plat_id)
+        if plat and QMessageBox.question(
+            self,
+            t("del_plat_title"),
+            t("del_plat_confirm", name=plat["name"]),
+        ) == QMessageBox.Yes:
+            self.db.delete_platform(plat_id)
+            if self.current_platform_id == plat_id:
+                self.current_platform_id = None
+            self.reload_platforms()
+            self.reload_games()
+            QTimer.singleShot(0, self.reload_games)
+
+    def _open_platforms(self) -> None:
+        dlg = PlatformManagerDialog(self, self.db)
+        dlg.platforms_changed.connect(lambda: (self.reload_platforms(), self.reload_games()))
+        dlg.exec()
+        if dlg.changed:
+            self.reload_platforms()
+            self.reload_games()
+            QTimer.singleShot(0, self.reload_games)
+
+    def _open_emulators(self) -> None:
+        EmulatorManagerDialog(self, self.db).exec()
+
+    def _open_retroachievements(self) -> None:
+        self.config.load()
+        dlg = RetroAchievementsDialog(self, self.db, self.config)
+        dlg.exec()
+
+    def _open_backup_restore(self) -> None:
+        dlg = BackupRestoreDialog(self, self.db, self.config)
+        dlg.exec()
+        if dlg.restored:
+            self.thumb_cache.clear()
+            self.current_platform_id = self.config.get("last_platform_id")
+            lang = self.config.get("ui_language", self.config.get("metadata_language", "en"))
+            set_lang(lang)
+            for c, act in self._lang_actions.items():
+                act.setChecked(c == get_lang())
+            self._retranslate_ui()
+            self._apply_appearance()
+            self._restore_window_state()
+            self.reload_platforms()
+            self.reload_games()
+            QTimer.singleShot(0, self.reload_games)
+            self.statusBar().showMessage(t("backup_restored_status"), 5000)
+
+
+    def _open_batch_scrape(self, plat_id: Optional[int] = None) -> None:
+        if isinstance(plat_id, bool):
+            plat_id = None
+        target = plat_id if isinstance(plat_id, int) else self.current_platform_id
+        self.config.load()
+        dlg = ScrapeBatchDialog(self, self.db, target, config=self.config, initial_tab=0)
+
+        if self._bg_scrape_worker and self._bg_scrape_worker.isRunning():
+            worker = self._bg_scrape_worker
+            self._bg_scrape_worker = None
+            try:
+                worker.progress.disconnect(self._on_bg_scrape_progress)
+            except (TypeError, RuntimeError):
+                pass
+            try:
+                worker.completed.disconnect(self._on_bg_scrape_completed)
+            except (TypeError, RuntimeError):
+                pass
+            self.bg_bar_w.setVisible(False)
+            self.statusBar().setVisible(False)
+            idx, total, msg = self._bg_scrape_last
+            dlg.attach_running_worker(worker, idx, total, msg, logs=self._bg_scrape_logs, start_ts=self._bg_scrape_start_ts)
+
+        dlg.exec()
+        if getattr(dlg, "continued_in_background", False) and dlg.worker is not None:
+            self._bg_scrape_logs = dlg.get_log_lines()
+            self._bg_scrape_start_ts = getattr(dlg, "_start_ts", 0.0) or time.monotonic()
+            self._attach_bg_scrape(dlg.worker)
+        elif dlg.updated_any or (self._bg_scrape_last[0] > 0):
+            self._bg_scrape_logs = []
+            self.thumb_cache.clear()
+            self.reload_games()
+
+    def _attach_bg_scrape(self, worker) -> None:
+        self._bg_scrape_worker = worker
+        worker.setParent(self)
+        worker.progress.connect(self._on_bg_scrape_progress)
+        worker.completed.connect(self._on_bg_scrape_completed)
+        idx, total, _ = self._bg_scrape_last
+        if total > 0:
+            self.bg_scrape_pbar.setMaximum(total)
+            self.bg_scrape_pbar.setValue(idx)
+            self.bg_scrape_lbl.setText(t("bg_scrape_progress", idx=idx, total=total))
+        else:
+            self.bg_scrape_lbl.setText(t("bg_scrape_starting"))
+            self.bg_scrape_pbar.setValue(0)
+        self.bg_scrape_stop_btn.setEnabled(True)
+        self.bg_bar_w.setVisible(True)
+        self.statusBar().setVisible(True)
+
+    def _on_bg_scrape_progress(self, idx: int, total: int, msg: str) -> None:
+        self._bg_scrape_last = (idx, total, msg)
+        self._bg_scrape_logs.append(ScrapeBatchDialog.format_log_html(idx, total, msg))
+        self.bg_scrape_pbar.setMaximum(max(total, 1))
+        self.bg_scrape_pbar.setValue(idx)
+        eta = ScrapeBatchDialog._format_eta(time.monotonic() - self._bg_scrape_start_ts, idx, total) if self._bg_scrape_start_ts else ""
+        self.bg_scrape_lbl.setText(f"{t('bg_scrape_progress', idx=idx, total=total)} ({eta})" if eta else t("bg_scrape_progress", idx=idx, total=total))
+
+    def _stop_bg_scrape(self) -> None:
+        if self._bg_scrape_worker and self._bg_scrape_worker.isRunning():
+            self._bg_scrape_worker.stop()
+            self.bg_scrape_stop_btn.setEnabled(False)
+            self.bg_scrape_lbl.setText(t("bg_scrape_stopping"))
+
+    def _on_bg_scrape_completed(self, stats: dict) -> None:
+        self.bg_bar_w.setVisible(False)
+        self.statusBar().setVisible(False)
+        self._bg_scrape_worker = None
+        self.thumb_cache.clear()
+        self.reload_games()
+        self.statusBar().showMessage(
+            t("scrape_new_metadata_found", count=int(stats.get("new_metadata", 0) or 0)),
+            8000,
+        )
+
+    def _open_settings(self) -> None:
+        self.config.load()
+        dlg = ScrapeBatchDialog(self, self.db, self.current_platform_id, config=self.config, initial_tab=1)
+        dlg.exec()
+        if dlg.updated_any:
+            self.thumb_cache.clear()
+            self.reload_games()
+
+    def _scan_platform(self, plat_id: int) -> None:
+        res = self.db.scan_platform(plat_id)
+        self.reload_platforms()
+        self.reload_games()
+        self.statusBar().showMessage(
+            t("scan_done_status", added=res["added"], removed=res["removed"]), 5000
+        )
+
+    def _scan_current_or_all(self) -> None:
+        if self.current_platform_id is not None:
+            self._scan_platform(self.current_platform_id)
+        else:
+            self._scan_all_platforms()
+
+    def _scan_all_platforms(self) -> None:
+        added, removed = 0, 0
+        for p in self.db.list_platforms():
+            res = self.db.scan_platform(p["id"])
+            added += res["added"]
+            removed += res["removed"]
+        self.reload_platforms()
+        self.reload_games()
+        QMessageBox.information(
+            self, t("scan_plat_title"), t("scan_all_done", added=added, removed=removed)
+        )
+
+    def _add_roms_manually(self) -> None:
+        if self.current_platform_id is None:
+            QMessageBox.information(
+                self, t("select_plat_title"), t("select_plat_first")
+            )
+            return
+        files, _ = QFileDialog.getOpenFileNames(self, t("select_rom_files"), self.db.root)
+        if not files:
+            return
+        added = self.db.add_games(self.current_platform_id, files)
+        self.db.link_existing_media(self.current_platform_id)
+        self.reload_platforms()
+        self.reload_games()
+        self.statusBar().showMessage(t("added_games_status", added=added), 4000)
+
+    def _valid_dropped_roms(self, mime_data) -> list[str]:
+        if self.current_platform_id is None or mime_data is None or not mime_data.hasUrls():
+            return []
+        plat = self.db.get_platform(self.current_platform_id)
+        if plat is None:
+            return []
+        exts: set[str] = set()
+        for raw_ext in (plat["extensions"] or "").split(","):
+            e = raw_ext.strip().lower()
+            if e:
+                exts.add(e if e.startswith(".") else "." + e)
+        valid: list[str] = []
+        for url in mime_data.urls():
+            if not url.isLocalFile():
+                continue
+            path = os.path.normpath(url.toLocalFile())
+            if not path or not os.path.isfile(path):
+                continue
+            ext = os.path.splitext(path)[1].lower()
+            if not exts or ext in exts:
+                valid.append(path)
+        return valid
+
+    def _on_roms_dropped(self, files: list[str]) -> None:
+        if self.current_platform_id is None or not files:
+            return
+        plat = self.db.get_platform(self.current_platform_id)
+        added = self.db.add_games(self.current_platform_id, files)
+        self.db.link_existing_media(self.current_platform_id)
+        self.reload_platforms()
+        self.reload_games()
+        pname = plat["name"] if plat else ""
+        self.statusBar().showMessage(t("added_games_to_status", added=added, name=pname), 4000)
+
+    def dragEnterEvent(self, event) -> None:
+        if self._valid_dropped_roms(event.mimeData()):
+            event.acceptProposedAction()
+            self.grid._set_hover(True)
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if self._valid_dropped_roms(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self.grid._set_hover(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        self.grid._set_hover(False)
+        files = self._valid_dropped_roms(event.mimeData())
+        if files:
+            self._on_roms_dropped(files)
+            event.acceptProposedAction()
+        else:
+            event.ignore()
