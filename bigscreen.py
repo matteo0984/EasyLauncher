@@ -446,6 +446,22 @@ class BigScreenWindow(QWidget):
             sl.addWidget(sv)
             stats_row.addWidget(s_box, 1)
             self._detail_meta_vals[s_key] = sv
+        pill_btn_ss = (
+            "QPushButton { background-color: #181d2a; color: #eef1f7; "
+            "border: 1px solid #475569; border-radius: 7px; "
+            "padding: 3px 11px; font-size: 12px; font-weight: bold; outline: none; } "
+            f"QPushButton:hover:enabled {{ border: 1px solid {self._accent}; color: #ffffff; }} "
+            'QPushButton[navActive="true"]:enabled { border: 2px solid #ffffff; } '
+            "QPushButton:disabled { background-color: #131722; color: #566074; "
+            "border: 1px solid #2b3344; }"
+        )
+        self.detail_reset_stats_btn = QPushButton(t("btn_reset"))
+        self.detail_reset_stats_btn.setFocusPolicy(Qt.NoFocus)
+        self.detail_reset_stats_btn.setFixedHeight(26)
+        self.detail_reset_stats_btn.setStyleSheet(pill_btn_ss)
+        self.detail_reset_stats_btn.setEnabled(False)
+        self.detail_reset_stats_btn.clicked.connect(self._reset_detail_play_stats)
+        stats_row.addWidget(self.detail_reset_stats_btn, 0, Qt.AlignVCenter)
         mc_lay.addLayout(stats_row)
 
         ra_box = QFrame()
@@ -463,15 +479,6 @@ class BigScreenWindow(QWidget):
         ra_sv.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {self._accent}; border: none; background: transparent;")
         self._detail_meta_vals["ra"] = ra_sv
 
-        pill_btn_ss = (
-            "QPushButton { background-color: #181d2a; color: #eef1f7; "
-            "border: 1px solid #475569; border-radius: 7px; "
-            "padding: 3px 11px; font-size: 12px; font-weight: bold; outline: none; } "
-            f"QPushButton:hover:enabled {{ border: 1px solid {self._accent}; color: #ffffff; }} "
-            'QPushButton[navActive="true"]:enabled { border: 2px solid #ffffff; } '
-            "QPushButton:disabled { background-color: #131722; color: #566074; "
-            "border: 1px solid #2b3344; }"
-        )
         self.detail_ra_sync_btn = QPushButton(t("ra_sync"))
         self.detail_ra_sync_btn.setFocusPolicy(Qt.NoFocus)
         self.detail_ra_sync_btn.setCursor(Qt.PointingHandCursor)
@@ -1091,8 +1098,12 @@ class BigScreenWindow(QWidget):
         self._detail_meta_vals["publisher"].setText(g["publisher"] or "—")
         self._detail_meta_vals["rating"].setText(rating_txt)
         self._detail_meta_vals["status"].setText(st_txt)
-        self._detail_meta_vals["plays"].setText(str(g["play_count"] or 0))
+        plays_n = int(g["play_count"] or 0)
+        self._detail_meta_vals["plays"].setText(str(plays_n))
         self._detail_meta_vals["play_time"].setText(self._format_play_time(pt_sec))
+        has_stats = plays_n > 0 or pt_sec > 0
+        self.detail_reset_stats_btn.setEnabled(has_stats)
+        self.detail_reset_stats_btn.setCursor(Qt.PointingHandCursor if has_stats else Qt.ArrowCursor)
         self._detail_meta_vals["ra"].setText(ra_txt)
         desc = (g["description"] or "").strip()
         self._showing_translated = False
@@ -1161,6 +1172,8 @@ class BigScreenWindow(QWidget):
 
     def _detail_nav_rows(self) -> list[list[QPushButton]]:
         rows: list[list[QPushButton]] = []
+        if self.detail_reset_stats_btn.isEnabled():
+            rows.append([self.detail_reset_stats_btn])
         ra_row = [b for b in (self.detail_ra_sync_btn, self.detail_ra_view_btn) if b.isEnabled()]
         if ra_row:
             rows.append(ra_row)
@@ -1184,6 +1197,7 @@ class BigScreenWindow(QWidget):
     def _set_detail_nav_btn(self, btn: Optional[QPushButton]) -> None:
         self._detail_nav_btn = btn
         all_btns = (
+            self.detail_reset_stats_btn,
             self.detail_ra_sync_btn,
             self.detail_ra_view_btn,
             self.detail_translate_btn,
@@ -1265,6 +1279,29 @@ class BigScreenWindow(QWidget):
             else:
                 sb = self.detail_desc_scroll.verticalScrollBar()
                 sb.setValue(sb.value() + 64)
+
+    def _reset_detail_play_stats(self) -> None:
+        gid = self._detail_game_id
+        if gid is None:
+            return
+        g = self.db.get_game(gid)
+        if g is None:
+            return
+        dlg = _BigConfirmDialog(
+            t("reset_stats_title"),
+            t("reset_stats_msg", title=g["title"]),
+            accent=self._accent,
+            poller=self._poller,
+            parent=self,
+        )
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self.db.reset_play_stats(gid)
+        self._detail_meta_vals["plays"].setText("0")
+        self._detail_meta_vals["play_time"].setText("—")
+        self.detail_reset_stats_btn.setEnabled(False)
+        self.detail_reset_stats_btn.setCursor(Qt.ArrowCursor)
+        self._set_detail_nav_btn(self.detail_play_btn)
 
     def _toggle_or_translate_desc(self) -> None:
         gid = self._detail_game_id
