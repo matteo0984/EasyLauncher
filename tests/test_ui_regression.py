@@ -63,7 +63,7 @@ class TestUiRegression(unittest.TestCase):
             (self.pid,),
         )
         self.db._conn().execute(
-            "UPDATE games SET screenshot_path=?, extra_screenshots=?, video_path=? WHERE id=?",
+            "UPDATE games SET screenshot_path=?, extra_screenshots=?, video_path=?, play_count=2, play_time=95 WHERE id=?",
             (self.db.store(shot1), json.dumps([self.db.store(shot2)]), self.db.store(vid), self.gid),
         )
         self.db._conn().commit()
@@ -112,6 +112,9 @@ class TestUiRegression(unittest.TestCase):
             self.assertTrue(win.detail_prev_btn.isVisible())
             self.assertTrue(win.detail_images_btn.isVisible())
             self.assertTrue(win.detail_next_btn.isVisible())
+
+            self.assertTrue(win.detail_reset_stats_btn.isEnabled())
+            self.assertIn([win.detail_reset_stats_btn], win._detail_nav_rows())
 
             # Pad navigation: GIOCA -> Left does NOT scroll photos; Right jumps to media_row[0]
             self.assertIs(win._detail_nav_btn, win.detail_play_btn)
