@@ -132,6 +132,8 @@ class MainMediaMixin:
             self.fav_btn.setEnabled(False)
             self.edit_btn.setEnabled(False)
             self.folder_btn.setEnabled(False)
+            if hasattr(self, "reset_stats_btn"):
+                self.reset_stats_btn.setEnabled(False)
             for lbl in self._meta_labels.values():
                 lbl.setText("—")
             if hasattr(self, "status_detail_cb"):
@@ -182,9 +184,12 @@ class MainMediaMixin:
         self._meta_labels["publisher"].setText(g["publisher"] or "—")
         self._meta_labels["players"].setText(g["players"] or "—")
         self._meta_labels["rating"].setText(rating_txt)
-        self._meta_labels["plays"].setText(str(g["play_count"] or 0))
+        plays_n = int(g["play_count"] or 0)
+        self._meta_labels["plays"].setText(str(plays_n))
         pt_sec = int(g["play_time"]) if "play_time" in g.keys() and g["play_time"] else 0
         self._meta_labels["play_time"].setText(self._format_play_time(pt_sec))
+        if hasattr(self, "reset_stats_btn"):
+            self.reset_stats_btn.setEnabled(plays_n > 0 or pt_sec > 0)
         if hasattr(self, "status_detail_cb"):
             st_val = (g["completion_status"] if "completion_status" in g.keys() else "") or ""
             self.status_detail_cb.blockSignals(True)

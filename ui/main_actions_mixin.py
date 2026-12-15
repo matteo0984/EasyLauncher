@@ -168,11 +168,33 @@ class MainActionsMixin:
                     g = self.db.get_game(gid)
                     pt_sec = int(g["play_time"]) if g and g["play_time"] else elapsed
                     self._meta_labels["play_time"].setText(self._format_play_time(pt_sec))
+                    if hasattr(self, "reset_stats_btn"):
+                        self.reset_stats_btn.setEnabled(True)
                 self.statusBar().showMessage(t("session_ended_status", time=self._format_play_time(elapsed)), 5000)
                 self._start_ra_sync(gid, silent=True)
         self._active_sessions = still_running
         if not self._active_sessions:
             self._session_timer.stop()
+
+    def _reset_selected_play_stats(self) -> None:
+        gid = self.current_game_id
+        if gid is None:
+            return
+        g = self.db.get_game(gid)
+        if g is None:
+            return
+        res = QMessageBox.question(
+            self,
+            t("reset_stats_title"),
+            t("reset_stats_msg", title=g["title"]),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if res != QMessageBox.Yes:
+            return
+        self.db.reset_play_stats(gid)
+        self._show_game(gid)
+        self.statusBar().showMessage(t("reset_stats_done"), 3000)
 
     def _on_detail_status_changed(self) -> None:
         if self.current_game_id is None:
