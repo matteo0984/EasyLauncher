@@ -90,6 +90,28 @@ class TestDatabaseCore(unittest.TestCase):
         self.assertEqual(g2["genre"], "Action")
         self.assertEqual(g2["release_year"], 1988)
 
+    def test_play_stats_increment_and_reset(self):
+        rom_dir = os.path.join(self.root, "roms", "gb")
+        os.makedirs(rom_dir, exist_ok=True)
+        rom1 = os.path.join(rom_dir, "Tetris.gb")
+        with open(rom1, "wb") as f:
+            f.write(b"GB")
+        pid = self.db.add_platform("GB", "", rom_dir, ".gb")
+        self.db.add_games(pid, [rom1])
+        gid = self.db.list_games(pid)[0]["id"]
+
+        self.db.record_play(gid)
+        self.db.add_play_time(gid, 125)
+        g1 = self.db.get_game(gid)
+        self.assertEqual(g1["play_count"], 1)
+        self.assertEqual(g1["play_time"], 125)
+
+        self.db.reset_play_stats(gid)
+        g2 = self.db.get_game(gid)
+        self.assertEqual(g2["play_count"], 0)
+        self.assertEqual(g2["play_time"], 0)
+        self.assertIsNone(g2["last_played"])
+
 
 class TestScraperHelpers(unittest.TestCase):
     def test_title_candidates_and_matching(self):
