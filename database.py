@@ -1014,6 +1014,10 @@ class Database:
         with self._conn() as c:
             c.execute("UPDATE games SET play_time = COALESCE(play_time, 0) + ? WHERE id=?", (int(seconds), game_id))
 
+    def reset_play_stats(self, game_id: int) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE games SET play_count = 0, play_time = 0, last_played = NULL WHERE id=?", (game_id,))
+
     def total_games(self) -> int:
         return self._conn().execute("SELECT COUNT(*) FROM games").fetchone()[0]
 

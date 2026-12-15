@@ -444,6 +444,9 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
                 if k in key_map:
                     txt = t(key_map[k])
                     lbl.setText(txt.rstrip(":：") if k in ("plays", "play_time") else txt)
+        if hasattr(self, "reset_stats_btn"):
+            self.reset_stats_btn.setText(t("btn_reset"))
+            self.reset_stats_btn.setToolTip(t("reset_stats_title"))
         if hasattr(self, "left_tab_plat_btn"):
             self.left_tab_plat_btn.setText(t("tab_platforms"))
         if hasattr(self, "left_tab_fav_btn"):
@@ -1037,6 +1040,14 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
             stats_cols.addWidget(box, 1)
             self._meta_key_labels[s_key] = k_lbl
             self._meta_labels[s_key] = v_lbl
+        self.reset_stats_btn = QPushButton(t("btn_reset"))
+        self.reset_stats_btn.setFixedHeight(22)
+        self.reset_stats_btn.setEnabled(False)
+        self.reset_stats_btn.setCursor(Qt.PointingHandCursor)
+        self.reset_stats_btn.setToolTip(t("reset_stats_title"))
+        self.reset_stats_btn.setStyleSheet("QPushButton { font-size: 11px; padding: 0px 8px; min-height: 22px; max-height: 22px; }")
+        self.reset_stats_btn.clicked.connect(self._reset_selected_play_stats)
+        stats_cols.addWidget(self.reset_stats_btn, 0, Qt.AlignVCenter)
         extra_lay.addLayout(stats_cols)
 
         st_row = QHBoxLayout()
