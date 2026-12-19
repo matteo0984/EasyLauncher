@@ -22,6 +22,7 @@ from .settings import (
     LayoutLockDialog,
     RetroAchievementsDialog,
     SettingsDialog,
+    SettingsMenuDialog,
 )
 
 __all__ = [
@@ -42,6 +43,7 @@ __all__ = [
     "RetroAchievementsDialog",
     "ScrapeBatchDialog",
     "SettingsDialog",
+    "SettingsMenuDialog",
     "SingleScrapeWorker",
     "WebImagePickerDialog",
 ]

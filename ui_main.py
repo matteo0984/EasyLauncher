@@ -76,6 +76,7 @@ from dialogs import (
     RandomGameDialog,
     RetroAchievementsDialog,
     ScrapeBatchDialog,
+    SettingsMenuDialog,
 )
 from i18n import LANGUAGES, get_lang, set_lang, t
 from launcher import launch_game
@@ -201,6 +202,8 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
     # ----- Menu superiore -----
     def _build_menu(self) -> None:
         self._title_bar = _UnifiedTitleBar(self, self.db.root)
+        self._title_bar.settings_btn.setToolTip(t("settings_menu_tip"))
+        self._title_bar.settings_btn.clicked.connect(self._open_settings_menu)
         mb = self._title_bar.menu_bar
 
         self.file_m = mb.addMenu(t("menu_file"))
@@ -304,6 +307,10 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.act_github.setToolTip("https://github.com/matteo0984/EasyLauncher")
         self.act_github.triggered.connect(self._open_github)
         self.info_m.addAction(self.act_github)
+        self.addActions([self.act_bigscreen, self.act_quit])
+
+    def _open_settings_menu(self) -> None:
+        SettingsMenuDialog(self).exec()
 
     def _set_ui_language(self, lang: str) -> None:
         code = set_lang(lang)
@@ -352,6 +359,8 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
             self._bs_menu_btn.setText(t("act_bigscreen_menu"))
         if hasattr(self, "start_fullscreen_cb"):
             self.start_fullscreen_cb.setText(t("act_start_fullscreen"))
+        if hasattr(self, "_title_bar") and hasattr(self._title_bar, "settings_btn"):
+            self._title_bar.settings_btn.setToolTip(t("settings_menu_tip"))
         if hasattr(self, "bigscreen_btn"):
             self.bigscreen_btn.setText(t("bigscreen_btn_text"))
             self.bigscreen_btn.setToolTip(t("bigscreen_btn_tip"))

@@ -184,10 +184,74 @@ class PlatformDialog(QDialog):
         else:
             title = t("plat_new_sub_title", name=parent_plat["name"]) if parent_plat else t("plat_new_title")
         self.setWindowTitle(title)
-        self.resize(640, 620)
+        self.resize(1060, 650)
+        self.setMinimumSize(940, 580)
 
         lay = QVBoxLayout(self)
-        form = QFormLayout()
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(10)
+
+        # Toggle in alto: Preconfigurata / Personalizzata (Custom) solo per Nuova Piattaforma
+        self._mode_preset_btn: Optional[QPushButton] = None
+        self._mode_custom_btn: Optional[QPushButton] = None
+        if plat is None and parent_plat is None:
+            mode_row = QHBoxLayout()
+            mode_row.setContentsMargins(0, 0, 0, 2)
+            mode_row.setSpacing(8)
+            _mode_css = (
+                "QPushButton { background-color: #191d26; color: #9ba2b2; border: 1px solid #2b313e; "
+                "border-radius: 16px; padding: 6px 16px; font-size: 12.5px; font-weight: 600; }"
+                "QPushButton:hover { border-color: #4a5368; color: #e2e8f0; }"
+                "QPushButton:checked { background-color: #29221a; color: #f58a1f; border: 1px solid #f58a1f; }"
+            )
+            self._mode_preset_btn = QPushButton(t("plat_mode_preset"))
+            self._mode_preset_btn.setCheckable(True)
+            self._mode_preset_btn.setChecked(True)
+            self._mode_preset_btn.setCursor(Qt.PointingHandCursor)
+            self._mode_preset_btn.setStyleSheet(_mode_css)
+
+            self._mode_custom_btn = QPushButton(t("plat_mode_custom"))
+            self._mode_custom_btn.setCheckable(True)
+            self._mode_custom_btn.setChecked(False)
+            self._mode_custom_btn.setCursor(Qt.PointingHandCursor)
+            self._mode_custom_btn.setStyleSheet(_mode_css)
+
+            self._mode_preset_btn.clicked.connect(lambda: self._set_creation_mode(True))
+            self._mode_custom_btn.clicked.connect(lambda: self._set_creation_mode(False))
+            mode_row.addWidget(self._mode_preset_btn)
+            mode_row.addWidget(self._mode_custom_btn)
+            mode_row.addStretch(1)
+            lay.addLayout(mode_row)
+
+        cols_lay = QHBoxLayout()
+        cols_lay.setContentsMargins(0, 0, 0, 0)
+        cols_lay.setSpacing(12)
+        left_col = QVBoxLayout()
+        left_col.setContentsMargins(0, 0, 0, 0)
+        left_col.setSpacing(10)
+        right_col = QVBoxLayout()
+        right_col.setContentsMargins(0, 0, 0, 0)
+        right_col.setSpacing(10)
+        cols_lay.addLayout(left_col, 1)
+        cols_lay.addLayout(right_col, 1)
+        lay.addLayout(cols_lay, 1)
+
+        _sec_css = (
+            "QFrame#PlatSectionCard { background-color: #191d26; border: 1px solid #2b313e; border-radius: 10px; }"
+        )
+
+        def _make_section(sec_title: str, target_col: QVBoxLayout, stretch: int = 0) -> tuple[QFrame, QVBoxLayout, QLabel]:
+            card = QFrame()
+            card.setObjectName("PlatSectionCard")
+            card.setStyleSheet(_sec_css)
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(12, 8, 12, 10)
+            c_lay.setSpacing(6)
+            ttl = QLabel(sec_title)
+            ttl.setStyleSheet("font-size: 13px; font-weight: 700; color: #f58a1f; background: transparent;")
+            c_lay.addWidget(ttl)
+            target_col.addWidget(card, stretch)
+            return card, c_lay, ttl
 
         name_label = t("plat_sub_name_lbl") if parent_plat else t("plat_name_lbl")
         self.name_ed = QLineEdit(plat["name"] if plat else "")
@@ -272,21 +336,53 @@ class PlatformDialog(QDialog):
 
         self.ext_ed = QLineEdit(plat["extensions"] if plat else ".zip, .7z")
 
+        self._preset_lbl: Optional[QLabel] = None
         self.preset_cb: Optional[QComboBox] = None
         if plat is None and parent_plat is None:
+            self._preset_lbl = QLabel(t("plat_device_lbl"))
             self.preset_cb = QComboBox()
-            self.preset_cb.addItem(t("plat_custom_preset"), None)
+            self.preset_cb.addItem(t("plat_choose_preset"), None)
             icons_root = os.path.join(db.root, "icons")
             for p_name, p_icon, p_exts, p_prof in sorted(_PLATFORM_PRESETS, key=lambda x: x[0].lower()):
                 icon_file = os.path.join(icons_root, p_icon)
                 ic = QIcon(icon_file) if os.path.isfile(icon_file) else QIcon()
                 self.preset_cb.addItem(ic, p_name, (p_name, p_icon, p_exts, p_prof))
             self.preset_cb.currentIndexChanged.connect(self._on_preset_selected)
-            form.addRow(t("plat_device_lbl"), self.preset_cb)
 
-        form.addRow(name_label, self.name_ed)
-        form.addRow(t("plat_logo_lbl"), logo_row)
-        form.addRow("", logo_btns_w)
+        # --- Colonna Sinistra 1: Piattaforma ---
+        _, sec_plat_lay, _ = _make_section(t("plat_sec_platform"), left_col)
+        plat_form = QFormLayout()
+        plat_form.setContentsMargins(0, 0, 0, 0)
+        plat_form.setSpacing(6)
+        if self.preset_cb is not None and self._preset_lbl is not None:
+            plat_form.addRow(self._preset_lbl, self.preset_cb)
+
+        plat_form.addRow(name_label, self.name_ed)
+        plat_form.addRow(t("plat_icon_lbl"), icon_row)
+        icon_credit = QLabel(t("plat_icon_credit"))
+        icon_credit.setObjectName("MutedHint")
+        icon_credit.setStyleSheet("font-size: 10.5px; color: #7e8699;")
+        icon_credit.setOpenExternalLinks(True)
+        plat_form.addRow("", icon_credit)
+        plat_form.addRow(t("plat_exts_lbl"), self.ext_ed)
+        sec_plat_lay.addLayout(plat_form)
+
+        # --- Colonna Sinistra 2: Cartella ROM ---
+        _, sec_rom_lay, _ = _make_section(t("plat_sec_rom_dir"), left_col)
+        rom_form = QFormLayout()
+        rom_form.setContentsMargins(0, 0, 0, 0)
+        rom_form.setSpacing(6)
+        rom_form.addRow(t("plat_rom_dir_lbl"), rom_row)
+        rom_form.addRow("", scan_opts_w)
+        sec_rom_lay.addLayout(rom_form)
+
+        # --- Colonna Sinistra 3: Logo (opzionale) ---
+        _, sec_logo_lay, _ = _make_section(t("plat_sec_logo"), left_col)
+        logo_form = QFormLayout()
+        logo_form.setContentsMargins(0, 0, 0, 0)
+        logo_form.setSpacing(6)
+        logo_form.addRow(t("plat_logo_lbl"), logo_row)
+        logo_form.addRow("", logo_btns_w)
 
         _logo_norm_css = (
             "QFrame#LogoDropCard { background: transparent; border: 1px solid transparent; border-radius: 8px; }"
@@ -298,16 +394,16 @@ class PlatformDialog(QDialog):
         logo_prev_wrap.setObjectName("LogoDropCard")
         logo_prev_wrap.setToolTip(t("plat_logo_drop_tip"))
         logo_prev_wrap.image_dropped.connect(self.logo_ed.setText)
-        logo_prev_wrap.setFixedHeight(114)
+        logo_prev_wrap.setFixedHeight(96)
         lp_lay = QVBoxLayout(logo_prev_wrap)
         lp_lay.setContentsMargins(6, 4, 6, 4)
-        lp_lay.setSpacing(3)
+        lp_lay.setSpacing(2)
         self.logo_dim_lbl = QLabel(t("plat_no_logo"))
         self.logo_dim_lbl.setObjectName("MutedHint")
         self.logo_dim_lbl.setStyleSheet("font-size: 11px;")
         self.logo_preview = _ScaledPreviewLabel(t("plat_no_logo_preview"))
         self.logo_preview.setMinimumWidth(180)
-        self.logo_preview.setFixedHeight(84)
+        self.logo_preview.setFixedHeight(68)
         self.logo_preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.logo_preview.setStyleSheet(
             "background: #12151c; border: 1px dashed #2b313e; border-radius: 6px; color: #6c7486;"
@@ -325,17 +421,15 @@ class PlatformDialog(QDialog):
         lp_lay.addLayout(preview_row)
         self.logo_ed.textChanged.connect(self._on_logo_text_changed)
         self._refresh_logo_preview()
-        form.addRow(t("plat_logo_preview_lbl"), logo_prev_wrap)
+        logo_form.addRow(t("plat_logo_preview_lbl"), logo_prev_wrap)
+        sec_logo_lay.addLayout(logo_form)
+        left_col.addStretch(1)
 
-        form.addRow(t("plat_icon_lbl"), icon_row)
-        icon_credit = QLabel(t("plat_icon_credit"))
-        icon_credit.setObjectName("MutedHint")
-        icon_credit.setStyleSheet("font-size: 10.5px; color: #7e8699;")
-        icon_credit.setOpenExternalLinks(True)
-        form.addRow("", icon_credit)
-        form.addRow(t("plat_rom_dir_lbl"), rom_row)
-        form.addRow("", scan_opts_w)
-        form.addRow(t("plat_exts_lbl"), self.ext_ed)
+        # --- Colonna Destra 1: Video ---
+        _, sec_vid_lay, _ = _make_section(t("plat_sec_video"), right_col)
+        vid_form = QFormLayout()
+        vid_form.setContentsMargins(0, 0, 0, 0)
+        vid_form.setSpacing(6)
 
         self.video_mode_cb = QComboBox()
         for lbl, code in (
@@ -355,33 +449,41 @@ class PlatformDialog(QDialog):
         if self.parent_id is not None:
             self.video_mode_cb.setEnabled(False)
             self.video_mode_cb.setToolTip(t("plat_video_inherited"))
-        form.addRow(t("plat_video_lbl"), self.video_mode_cb)
+        vid_form.addRow(t("plat_video_lbl"), self.video_mode_cb)
+        sec_vid_lay.addLayout(vid_form)
 
-        lay.addLayout(form)
-
-        # Sezione abbinamento emulatori
+        # --- Colonna Destra 2: Emulatore ---
+        _, sec_emu_lay, sec_emu_ttl = _make_section(t("plat_sec_emulator"), right_col, stretch=1)
+        sec_emu_ttl.setVisible(False)
         hdr = QHBoxLayout()
-        hdr.addWidget(QLabel(t("plat_emus_lbl")))
+        emu_hdr_lbl = QLabel(t("plat_sec_emulator"))
+        emu_hdr_lbl.setStyleSheet("font-size: 13px; font-weight: 700; color: #f58a1f; background: transparent;")
+        hdr.addWidget(emu_hdr_lbl)
         add_emu_btn = QPushButton(t("plat_new_emu_btn"))
         add_emu_btn.clicked.connect(self._quick_new_emulator)
         hdr.addStretch(1)
         hdr.addWidget(add_emu_btn)
-        lay.addLayout(hdr)
+        sec_emu_lay.addLayout(hdr)
+
+        emu_sub_lbl = QLabel(t("plat_emus_lbl"))
+        emu_sub_lbl.setStyleSheet("font-size: 11.5px; color: #c7cdd9; background: transparent;")
+        sec_emu_lay.addWidget(emu_sub_lbl)
 
         emu_hint = QLabel(t("plat_emu_priority_hint"))
         emu_hint.setWordWrap(True)
-        emu_hint.setStyleSheet("font-size: 11px; color: #9ba2b2;")
-        lay.addWidget(emu_hint)
+        emu_hint.setStyleSheet("font-size: 11px; color: #9ba2b2; background: transparent;")
+        sec_emu_lay.addWidget(emu_hint)
 
         self.emu_table = QTableWidget(0, 4)
         self.emu_table.setHorizontalHeaderLabels([t("plat_tbl_link"), t("plat_tbl_default"), t("plat_tbl_emu"), t("plat_tbl_args")])
         self.emu_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.emu_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.emu_table.verticalHeader().setVisible(False)
+        self.emu_table.setMinimumHeight(140)
         self.emu_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.emu_table.customContextMenuRequested.connect(self._on_emu_table_context)
         self.emu_table.cellClicked.connect(self._on_table_cell_clicked)
-        lay.addWidget(self.emu_table, 1)
+        sec_emu_lay.addWidget(self.emu_table, 1)
 
         self._populate_emulators()
 
@@ -639,6 +741,19 @@ class PlatformDialog(QDialog):
             finally:
                 self._applying_white_bg = False
 
+    def _set_creation_mode(self, is_preset: bool) -> None:
+        if self._mode_preset_btn is not None:
+            self._mode_preset_btn.setChecked(is_preset)
+        if self._mode_custom_btn is not None:
+            self._mode_custom_btn.setChecked(not is_preset)
+        if self._preset_lbl is not None:
+            self._preset_lbl.setVisible(is_preset)
+        if self.preset_cb is not None:
+            self.preset_cb.setVisible(is_preset)
+            if not is_preset:
+                self.preset_cb.setCurrentIndex(0)
+                self.name_ed.setFocus()
+
     def _on_preset_selected(self) -> None:
         if self.preset_cb is None:
             return
@@ -748,7 +863,7 @@ class PlatformDialog(QDialog):
                 if self.parent_id is None:
                     from scraper import get_platform_default_fields
                     prof_name = name
-                    if self.preset_cb is not None and self.preset_cb.currentData():
+                    if self.preset_cb is not None and self.preset_cb.isVisible() and self.preset_cb.currentData():
                         prof_name = self.preset_cb.currentData()[0]
                     prof = get_platform_default_fields(prof_name)
                     prof["video"] = {

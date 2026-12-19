@@ -318,6 +318,7 @@ class MainAppearanceMixin:
                 light,
                 border_col="transparent" if div_transp else (bar_border if (divider and QColor(divider).isValid()) else ""),
                 bg_col=menubar_col,
+                accent_col=acc,
             )
 
         def _sync_scroll_bg(w: QWidget, transparent: bool) -> None:
@@ -618,7 +619,7 @@ class MainAppearanceMixin:
         lay.addWidget(title_lbl)
 
         acc = self.config.get("accent_color", "#f58a1f") or "#f58a1f"
-        ver_lbl = QLabel(t("about_version", ver="1.0"))
+        ver_lbl = QLabel(t("about_version", ver="1.1"))
         ver_lbl.setAlignment(Qt.AlignCenter)
         ver_lbl.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {acc};")
         lay.addWidget(ver_lbl)

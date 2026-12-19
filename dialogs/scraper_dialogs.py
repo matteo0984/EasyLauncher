@@ -1202,9 +1202,6 @@ class ScrapeBatchDialog(QDialog):
         self._missing_report: Optional[dict] = None
         self._start_ts: float = 0.0
         self.setWindowTitle(t("sc_dlg_title"))
-        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setMouseTracking(True)
         self.setMinimumSize(720, 520)
         scr = self.screen()
         if scr is not None:
@@ -1212,32 +1209,10 @@ class ScrapeBatchDialog(QDialog):
             self.resize(min(1260, max(760, ag.width() - 80)), min(820, max(540, ag.height() - 80)))
         else:
             self.resize(1260, 820)
-        self._drag_pos = None
 
-        outer_lay = QVBoxLayout(self)
-        outer_lay.setContentsMargins(5, 5, 5, 5)
-        self._card = QFrame(self)
-        self._card.setObjectName("FramelessCard")
-        self._card.setMouseTracking(True)
-        self._card.installEventFilter(self)
-        self._card.setStyleSheet(
-            "QFrame#FramelessCard { background-color: #16181e; border: 1px solid #353b4a; border-radius: 9px; }"
-        )
-        outer_lay.addWidget(self._card)
-
-        root_lay = QVBoxLayout(self._card)
+        root_lay = QVBoxLayout(self)
         root_lay.setContentsMargins(12, 12, 12, 12)
         self.tabs = QTabWidget()
-        self._max_btn = QPushButton("□")
-        self._max_btn.setFixedSize(26, 22)
-        self._max_btn.setCursor(Qt.PointingHandCursor)
-        self._max_btn.setToolTip(t("sc_maximize_tip"))
-        self._max_btn.setStyleSheet(
-            "QPushButton { background: transparent; border: 1px solid #353b4a; border-radius: 4px; color: #c7cdd9; font-size: 12px; padding: 0; }"
-            "QPushButton:hover { background: #262b38; color: #ffffff; }"
-        )
-        self._max_btn.clicked.connect(self._toggle_maximize)
-        self.tabs.setCornerWidget(self._max_btn, Qt.TopRightCorner)
         root_lay.addWidget(self.tabs, 1)
 
         # --- Tab 1: Scarica Metadati ---
@@ -1465,85 +1440,6 @@ class ScrapeBatchDialog(QDialog):
             self.log.appendHtml(line_html)
         worker.progress.connect(self._on_progress)
         worker.completed.connect(self._on_completed)
-
-    def _toggle_maximize(self) -> None:
-        if self.isMaximized():
-            self.showNormal()
-            self._max_btn.setText("□")
-        else:
-            self.showMaximized()
-            self._max_btn.setText("❐")
-
-    def eventFilter(self, obj, event) -> bool:
-        if obj is getattr(self, "_card", None):
-            et = event.type()
-            if et == event.Type.MouseMove:
-                gpos = event.globalPosition().toPoint()
-                lpos = self.mapFromGlobal(gpos)
-                edges = self._hit_edges(lpos)
-                self._apply_edge_cursor(edges)
-            elif et == event.Type.MouseButtonPress and event.button() == Qt.LeftButton:
-                gpos = event.globalPosition().toPoint()
-                lpos = self.mapFromGlobal(gpos)
-                edges = self._hit_edges(lpos)
-                wh = self.windowHandle()
-                if edges and wh and wh.startSystemResize(edges):
-                    return True
-        return super().eventFilter(obj, event)
-
-    def _apply_edge_cursor(self, edges: Qt.Edges) -> None:
-        if edges in (Qt.LeftEdge | Qt.TopEdge, Qt.RightEdge | Qt.BottomEdge):
-            self.setCursor(Qt.SizeFDiagCursor)
-        elif edges in (Qt.RightEdge | Qt.TopEdge, Qt.LeftEdge | Qt.BottomEdge):
-            self.setCursor(Qt.SizeBDiagCursor)
-        elif edges & (Qt.LeftEdge | Qt.RightEdge):
-            self.setCursor(Qt.SizeHorCursor)
-        elif edges & (Qt.TopEdge | Qt.BottomEdge):
-            self.setCursor(Qt.SizeVerCursor)
-        else:
-            self.unsetCursor()
-
-    def _hit_edges(self, pos) -> Qt.Edges:
-        m = 10
-        edges = Qt.Edges()
-        if pos.x() <= m:
-            edges |= Qt.LeftEdge
-        elif pos.x() >= self.width() - m:
-            edges |= Qt.RightEdge
-        if pos.y() <= m:
-            edges |= Qt.TopEdge
-        elif pos.y() >= self.height() - m:
-            edges |= Qt.BottomEdge
-        return edges
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            pos = event.position().toPoint()
-            edges = self._hit_edges(pos)
-            wh = self.windowHandle()
-            if edges and wh and wh.startSystemResize(edges):
-                event.accept()
-                return
-            if wh and wh.startSystemMove():
-                event.accept()
-                return
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event) -> None:
-        if self._drag_pos is not None and (event.buttons() & Qt.LeftButton):
-            self.move(event.globalPosition().toPoint() - self._drag_pos)
-            event.accept()
-            return
-        edges = self._hit_edges(event.position().toPoint())
-        self._apply_edge_cursor(edges)
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event) -> None:
-        self._drag_pos = None
-        super().mouseReleaseEvent(event)
 
     def reject(self) -> None:
         # Impedisce chiusura accidentale con Esc mentre il download è in corso

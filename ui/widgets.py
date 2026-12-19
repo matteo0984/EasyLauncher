@@ -313,6 +313,44 @@ def make_white_gamepad_icon(size: int = 24) -> QIcon:
     return icon
 
 
+def make_gear_icon(color: str = "#f58a1f", size: int = 22) -> QIcon:
+    """Genera un'icona ingranaggio vettoriale nitida e HiDPI."""
+    icon = QIcon()
+    col = QColor(color)
+    if not col.isValid():
+        col = QColor("#f58a1f")
+    for scale in (1, 2, 3, 4):
+        px = size * scale
+        pm = QPixmap(px, px)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        cx, cy = px * 0.5, px * 0.5
+        r_outer = px * 0.43
+        r_inner = px * 0.30
+        pts = []
+        teeth = 8
+        for i in range(teeth * 2):
+            ang_c = math.radians(i * (360.0 / (teeth * 2)))
+            half_w = math.radians(8.5)
+            r = r_outer if i % 2 == 0 else r_inner
+            pts.append(QPointF(cx + r * math.cos(ang_c - half_w), cy + r * math.sin(ang_c - half_w)))
+            pts.append(QPointF(cx + r * math.cos(ang_c + half_w), cy + r * math.sin(ang_c + half_w)))
+        gear_path = QPainterPath()
+        gear_path.addPolygon(QPolygonF(pts))
+        gear_path.closeSubpath()
+        hole = QPainterPath()
+        r_hole = px * 0.145
+        hole.addEllipse(QPointF(cx, cy), r_hole, r_hole)
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawPath(gear_path.subtracted(hole))
+        p.end()
+        pm.setDevicePixelRatio(float(scale))
+        icon.addPixmap(pm)
+    return icon
+
+
 class _GripSplitterHandle(QSplitterHandle):
     """Maniglia splitter pulita senza puntini."""
 
@@ -1175,11 +1213,20 @@ class _UnifiedTitleBar(QFrame):
         lay.addWidget(self.icon_lbl, 0, Qt.AlignVCenter)
 
         self.menu_bar = QMenuBar(self)
+        self.menu_bar.setVisible(False)
         self.menu_bar.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
         self.menu_bar.setStyleSheet(
             "QMenuBar { background: transparent; border: none; border-bottom: none; padding: 0px; }"
         )
         lay.addWidget(self.menu_bar, 0, Qt.AlignVCenter)
+
+        self.settings_btn = QPushButton()
+        self.settings_btn.setFixedSize(34, 34)
+        self.settings_btn.setIcon(make_gear_icon("#f58a1f", 20))
+        self.settings_btn.setIconSize(QSize(20, 20))
+        self.settings_btn.setCursor(Qt.PointingHandCursor)
+        self.settings_btn.setFocusPolicy(Qt.NoFocus)
+        lay.addWidget(self.settings_btn, 0, Qt.AlignVCenter)
 
         self._tools_slot = QHBoxLayout()
         self._tools_slot.setContentsMargins(4, 0, 0, 0)
@@ -1225,7 +1272,7 @@ class _UnifiedTitleBar(QFrame):
     def sync_max_icon(self) -> None:
         self.max_btn.setText("❐" if self._win.isMaximized() else "□")
 
-    def apply_theme(self, light: bool, border_col: str = "", bg_col: str = "") -> None:
+    def apply_theme(self, light: bool, border_col: str = "", bg_col: str = "", accent_col: str = "#f58a1f") -> None:
         bg = bg_col if (bg_col and QColor(bg_col).isValid()) else ("#e9edf3" if light else "#1b1e25")
         if bg_col and QColor(bg_col).isValid():
             lum = 0.299 * QColor(bg).red() + 0.587 * QColor(bg).green() + 0.114 * QColor(bg).blue()
@@ -1252,6 +1299,13 @@ class _UnifiedTitleBar(QFrame):
             f"QPushButton {{ background: transparent; border: none; border-radius: 0px; color: {fg}; font-size: 11pt; padding: 0px; }} "
             "QPushButton:hover { background-color: #e81123; color: #ffffff; }"
         )
+        if hasattr(self, "settings_btn"):
+            ac = accent_col if (accent_col and QColor(accent_col).isValid()) else "#f58a1f"
+            self.settings_btn.setIcon(make_gear_icon(ac, 20))
+            self.settings_btn.setStyleSheet(
+                "QPushButton { background: transparent; border: none; border-radius: 8px; padding: 0px; } "
+                f"QPushButton:hover {{ background-color: {hov}; }}"
+            )
 
     def set_right_align_width(self, right_col_width: int) -> None:
         # 3 pulsanti finestra da 44px = 132px

@@ -14,8 +14,8 @@ import time
 from typing import Optional
 
 import requests
-from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QObject, QPointF, QRect, QRectF, QRunnable, QSize, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -1437,3 +1437,451 @@ class HiddenGamesDialog(QDialog):
             return
         self.restored_count += self.db.restore_hidden_games(ids)
         self._reload()
+
+
+def _make_settings_icon(kind: str, color: str, size: int = 24) -> QPixmap:
+    """Disegna icone vettoriali uniformate in stile EasyLauncher Android."""
+    scale = 2
+    px_size = size * scale
+    pm = QPixmap(px_size, px_size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.scale(px_size / 24.0, px_size / 24.0)
+
+    col = QColor(color)
+    pen = QPen(col, 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+
+    if kind == "new_platform":
+        path = QPainterPath()
+        path.moveTo(3, 6)
+        path.lineTo(9.5, 6)
+        path.lineTo(11.5, 8)
+        path.lineTo(21, 8)
+        path.lineTo(21, 19)
+        path.lineTo(3, 19)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(QPointF(12, 11), QPointF(12, 16))
+        p.drawLine(QPointF(9.5, 13.5), QPointF(14.5, 13.5))
+    elif kind == "refresh":
+        p.drawArc(QRectF(4.5, 4.5, 15, 15), 40 * 16, 285 * 16)
+        arr = QPainterPath()
+        arr.moveTo(19.5, 4.5)
+        arr.lineTo(19.5, 9.5)
+        arr.lineTo(14.5, 9.5)
+        p.drawPath(arr)
+    elif kind == "gamepad":
+        p.drawRoundedRect(QRectF(2.5, 6.5, 19, 11), 4.5, 4.5)
+        p.drawLine(QPointF(6.5, 12), QPointF(10.5, 12))
+        p.drawLine(QPointF(8.5, 10), QPointF(8.5, 14))
+        p.setBrush(col)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(15.2, 10.7), 1.15, 1.15)
+        p.drawEllipse(QPointF(17.5, 13.0), 1.15, 1.15)
+    elif kind == "photo_library":
+        p.drawRoundedRect(QRectF(3, 4.5, 18, 15), 2.5, 2.5)
+        p.setBrush(col)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(8.2, 9.2), 1.5, 1.5)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        mt = QPainterPath()
+        mt.moveTo(4.5, 17.5)
+        mt.lineTo(9.5, 12.5)
+        mt.lineTo(13, 15.8)
+        mt.lineTo(16, 12.2)
+        mt.lineTo(19.5, 17.5)
+        p.drawPath(mt)
+    elif kind == "trophy":
+        cup = QPainterPath()
+        cup.moveTo(7, 4.5)
+        cup.lineTo(17, 4.5)
+        cup.lineTo(16.2, 11.5)
+        cup.quadTo(12, 15.5, 7.8, 11.5)
+        cup.closeSubpath()
+        p.drawPath(cup)
+        p.drawArc(QRectF(3.5, 5.5, 3.5, 5), 90 * 16, 180 * 16)
+        p.drawArc(QRectF(17, 5.5, 3.5, 5), -90 * 16, 180 * 16)
+        p.drawLine(QPointF(12, 14), QPointF(12, 18.5))
+        p.drawLine(QPointF(8, 19), QPointF(16, 19))
+    elif kind == "visibility":
+        eye = QPainterPath()
+        eye.moveTo(2.5, 12)
+        eye.quadTo(12, 4.5, 21.5, 12)
+        eye.quadTo(12, 19.5, 2.5, 12)
+        p.drawPath(eye)
+        p.drawEllipse(QPointF(12, 12), 2.8, 2.8)
+    elif kind == "backup":
+        p.drawRoundedRect(QRectF(4, 4, 16, 16), 2.2, 2.2)
+        p.drawRect(QRectF(7.5, 4, 9, 5.5))
+        p.drawRect(QRectF(7, 13, 10, 7))
+    elif kind == "tv_console":
+        p.drawRoundedRect(QRectF(3, 4.5, 18, 12.5), 2.2, 2.2)
+        p.drawLine(QPointF(12, 17), QPointF(12, 19.5))
+        p.drawLine(QPointF(8, 19.5), QPointF(16, 19.5))
+    elif kind == "interface":
+        p.drawRoundedRect(QRectF(3.5, 4, 17, 16), 2.5, 2.5)
+        p.drawLine(QPointF(3.5, 9), QPointF(20.5, 9))
+        p.drawLine(QPointF(9.5, 9), QPointF(9.5, 20))
+    elif kind == "palette":
+        p.drawArc(QRectF(3.5, 3.5, 17, 17), -15 * 16, 285 * 16)
+        pal = QPainterPath()
+        pal.moveTo(19.8, 14)
+        pal.quadTo(16, 14, 15.5, 16.5)
+        pal.quadTo(15, 19.5, 12, 20.3)
+        p.drawPath(pal)
+        p.setBrush(col)
+        p.setPen(Qt.NoPen)
+        for dx, dy in ((8.5, 8.5), (12.5, 7.5), (16, 9.5), (7.5, 13)):
+            p.drawEllipse(QPointF(dx, dy), 1.25, 1.25)
+    elif kind == "rounded_corner":
+        p.drawRoundedRect(QRectF(4.5, 4.5, 15, 15), 5.0, 5.0)
+        p.drawRoundedRect(QRectF(8.5, 8.5, 7, 7), 2.0, 2.0)
+    elif kind == "lock":
+        p.drawRoundedRect(QRectF(5, 10.5, 14, 9.5), 2.2, 2.2)
+        p.drawArc(QRectF(8, 4.5, 8, 10), 0, 180 * 16)
+        p.setBrush(col)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(12, 15), 1.3, 1.3)
+    elif kind == "language":
+        p.drawEllipse(QPointF(12, 12), 8.5, 8.5)
+        p.drawEllipse(QPointF(12, 12), 3.8, 8.5)
+        p.drawLine(QPointF(3.8, 12), QPointF(20.2, 12))
+        p.drawLine(QPointF(5.3, 7.5), QPointF(18.7, 7.5))
+        p.drawLine(QPointF(5.3, 16.5), QPointF(18.7, 16.5))
+    elif kind == "guide":
+        bk = QPainterPath()
+        bk.moveTo(12, 6.5)
+        bk.quadTo(7.5, 5, 3.5, 6.5)
+        bk.lineTo(3.5, 18.5)
+        bk.quadTo(7.5, 17, 12, 18.5)
+        bk.quadTo(16.5, 17, 20.5, 18.5)
+        bk.lineTo(20.5, 6.5)
+        bk.quadTo(16.5, 5, 12, 6.5)
+        bk.lineTo(12, 18.5)
+        p.drawPath(bk)
+    elif kind == "link":
+        p.drawRoundedRect(QRectF(3.5, 9, 8.5, 6), 3, 3)
+        p.drawRoundedRect(QRectF(12, 9, 8.5, 6), 3, 3)
+        p.drawLine(QPointF(9.5, 12), QPointF(14.5, 12))
+    else:  # "info"
+        p.drawEllipse(QPointF(12, 12), 8.5, 8.5)
+        p.drawLine(QPointF(12, 11), QPointF(12, 16))
+        p.setBrush(col)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(12, 8), 1.15, 1.15)
+
+    p.end()
+    pm.setDevicePixelRatio(scale)
+    return pm
+
+
+class SettingsMenuDialog(QDialog):
+    """Menu impostazioni a griglia in stile EasyLauncher Android (raccoglie File, Strumenti, Interfaccia e Info)."""
+
+    def __init__(self, main_win):
+        super().__init__(main_win)
+        self._mw = main_win
+        from i18n import LANGUAGES, get_lang
+
+        self._LANGUAGES = LANGUAGES
+        self._get_lang = get_lang
+
+        is_light = main_win.config.get("theme", "dark") == "light"
+        acc = main_win.config.get("accent_color", "#f58a1f") or "#f58a1f"
+        bg_surface = "#f4f6fa" if is_light else "#181c24"
+        bg_card = "#ffffff" if is_light else "#222834"
+        bg_card_hov = "#eef2f8" if is_light else "#2a3140"
+        fg_primary = "#1a1d24" if is_light else "#eef1f7"
+        fg_secondary = "#5a6475" if is_light else "#9aa4b8"
+        border_col = "rgba(0,0,0,0.08)" if is_light else "rgba(255,255,255,0.08)"
+
+        self.setWindowTitle(t("settings_menu_title"))
+        self.setMinimumSize(720, 520)
+        self.resize(780, 565)
+        self.setStyleSheet(f"QDialog {{ background-color: {bg_surface}; color: {fg_primary}; }}")
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 14)
+        root.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(10)
+        from ui.widgets import make_gear_icon
+        gear_lbl = QLabel()
+        gear_lbl.setPixmap(make_gear_icon(acc, 24).pixmap(24, 24))
+        hdr.addWidget(gear_lbl)
+        title_lbl = QLabel(t("settings_menu_title"))
+        title_lbl.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {fg_primary};")
+        hdr.addWidget(title_lbl, 1)
+        root.addLayout(hdr)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        body = QWidget()
+        body.setStyleSheet("background: transparent;")
+        grid = QGridLayout(body)
+        grid.setContentsMargins(0, 0, 4, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
+        card_css = (
+            f"QPushButton {{ background-color: {bg_card}; border: 1px solid {border_col}; "
+            f"border-radius: 12px; text-align: left; padding: 0px; }} "
+            f"QPushButton:hover {{ background-color: {bg_card_hov}; border: 1px solid {acc}; }}"
+        )
+
+        def add_card(row: int, col: int, icon_kind: str, title: str, subtitle: str, callback) -> QLabel:
+            btn = QPushButton()
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setStyleSheet(card_css)
+            btn.setMinimumHeight(62)
+            blay = QHBoxLayout(btn)
+            blay.setContentsMargins(10, 8, 10, 8)
+            blay.setSpacing(12)
+
+            ico = QLabel()
+            ico.setFixedSize(28, 28)
+            ico.setAlignment(Qt.AlignCenter)
+            ico.setPixmap(_make_settings_icon(icon_kind, acc, 22))
+            ico.setStyleSheet("background: transparent; border: none;")
+            ico.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            blay.addWidget(ico)
+
+            tcol = QVBoxLayout()
+            tcol.setContentsMargins(0, 0, 0, 0)
+            tcol.setSpacing(2)
+            t_lbl = QLabel(title.replace("&", ""))
+            t_lbl.setStyleSheet(f"font-size: 13.5px; font-weight: bold; color: {fg_primary}; background: transparent; border: none;")
+            t_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            s_lbl = QLabel(subtitle)
+            s_lbl.setStyleSheet(f"font-size: 11px; color: {fg_secondary}; background: transparent; border: none;")
+            s_lbl.setWordWrap(True)
+            s_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            tcol.addWidget(t_lbl)
+            tcol.addWidget(s_lbl)
+            blay.addLayout(tcol, 1)
+
+            btn.clicked.connect(callback)
+            grid.addWidget(btn, row, col)
+            return s_lbl
+
+        def run_and_close(fn):
+            self.accept()
+            QTimer.singleShot(0, fn)
+
+        def toggle_fullscreen():
+            new_val = not bool(main_win.config.get("start_fullscreen", False))
+            if hasattr(main_win, "start_fullscreen_cb"):
+                main_win.start_fullscreen_cb.setChecked(new_val)
+            else:
+                main_win._toggle_start_fullscreen(new_val)
+            fs_sub_lbl.setText(t("set_fullscreen_on") if new_val else t("set_fullscreen_off"))
+
+        def pick_language():
+            dlg = QDialog(self)
+            dlg.setWindowTitle(t("menu_select_language"))
+            dlg.setMinimumWidth(300)
+            dlg.setStyleSheet(f"QDialog {{ background-color: {bg_surface}; color: {fg_primary}; }}")
+            dl = QVBoxLayout(dlg)
+            dl.setSpacing(8)
+            cur = self._get_lang()
+            for code, label in self._LANGUAGES:
+                b = QPushButton(f"{'✓ ' if code == cur else ''}{label}")
+                b.setCursor(Qt.PointingHandCursor)
+                b.setStyleSheet(
+                    f"QPushButton {{ background-color: {bg_card}; color: {acc if code == cur else fg_primary}; "
+                    f"border: 1px solid {acc if code == cur else border_col}; border-radius: 10px; padding: 9px 12px; font-weight: {'bold' if code == cur else 'normal'}; text-align: left; }} "
+                    f"QPushButton:hover {{ border-color: {acc}; background-color: {bg_card_hov}; }}"
+                )
+                b.clicked.connect(lambda _=False, c=code: (dlg.accept(), self.accept(), main_win._set_ui_language(c)))
+                dl.addWidget(b)
+            dlg.exec()
+
+        def open_sub_menu(header_icon: str, header_title: str, items: list[tuple[str, str, str, object]]) -> None:
+            dlg = QDialog(self)
+            dlg.setWindowTitle(header_title.replace("&", ""))
+            dlg.setMinimumWidth(440)
+            dlg.setStyleSheet(f"QDialog {{ background-color: {bg_surface}; color: {fg_primary}; }}")
+            dl = QVBoxLayout(dlg)
+            dl.setContentsMargins(18, 16, 18, 14)
+            dl.setSpacing(8)
+
+            ihdr = QHBoxLayout()
+            ihdr.setSpacing(8)
+            i_ico = QLabel()
+            i_ico.setFixedSize(24, 24)
+            i_ico.setAlignment(Qt.AlignCenter)
+            i_ico.setPixmap(_make_settings_icon(header_icon, acc, 22))
+            i_ico.setStyleSheet("background: transparent;")
+            i_lbl = QLabel(header_title.replace("&", ""))
+            i_lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+            i_lbl.setStyleSheet(f"font-size: 17px; font-weight: bold; color: {fg_primary}; background: transparent;")
+            ihdr.addWidget(i_ico)
+            ihdr.addWidget(i_lbl, 1)
+            dl.addLayout(ihdr)
+
+            for icon_kind, title, subtitle, fn in items:
+                b = QPushButton()
+                b.setCursor(Qt.PointingHandCursor)
+                b.setStyleSheet(card_css)
+                b.setMinimumHeight(58)
+                bl = QHBoxLayout(b)
+                bl.setContentsMargins(10, 8, 10, 8)
+                bl.setSpacing(12)
+                ico = QLabel()
+                ico.setFixedSize(28, 28)
+                ico.setAlignment(Qt.AlignCenter)
+                ico.setPixmap(_make_settings_icon(icon_kind, acc, 22))
+                ico.setStyleSheet("background: transparent; border: none;")
+                ico.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+                bl.addWidget(ico)
+                tc = QVBoxLayout()
+                tc.setContentsMargins(0, 0, 0, 0)
+                tc.setSpacing(2)
+                tl = QLabel(title.replace("&", ""))
+                tl.setStyleSheet(f"font-size: 13.5px; font-weight: bold; color: {fg_primary}; background: transparent; border: none;")
+                tl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+                sl = QLabel(subtitle)
+                sl.setStyleSheet(f"font-size: 11px; color: {fg_secondary}; background: transparent; border: none;")
+                sl.setWordWrap(True)
+                sl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+                tc.addWidget(tl)
+                tc.addWidget(sl)
+                bl.addLayout(tc, 1)
+                b.clicked.connect(lambda _=False, f=fn: (dlg.accept(), f()))
+                dl.addWidget(b)
+
+            dl.addStretch(1)
+            ifoot = QHBoxLayout()
+            ifoot.addStretch(1)
+            iclose = QPushButton(t("btn_close"))
+            iclose.setCursor(Qt.PointingHandCursor)
+            iclose.setStyleSheet(
+                f"QPushButton {{ background-color: {acc}; color: #10131a; border: none; "
+                f"border-radius: 8px; padding: 7px 18px; font-weight: bold; }} "
+                f"QPushButton:hover {{ background-color: {QColor(acc).lighter(112).name()}; }}"
+            )
+            iclose.clicked.connect(dlg.accept)
+            ifoot.addWidget(iclose)
+            dl.addLayout(ifoot)
+            dlg.adjustSize()
+            dlg.exec()
+
+        def open_info_menu():
+            open_sub_menu(
+                "info",
+                t("menu_info"),
+                [
+                    ("guide", t("act_guide"), t("set_guide_sub"), lambda: run_and_close(main_win._open_user_guide)),
+                    ("info", t("act_version"), t("set_version_sub"), lambda: run_and_close(main_win._open_about_dialog)),
+                    ("link", "GitHub", t("set_github_sub"), lambda: run_and_close(main_win._open_github)),
+                ],
+            )
+
+        def open_interface_menu():
+            open_sub_menu(
+                "interface",
+                t("menu_interface"),
+                [
+                    ("palette", t("act_appearance"), t("set_appearance_sub"), lambda: run_and_close(main_win._open_appearance)),
+                    ("rounded_corner", t("act_corner_radius"), t("set_corner_sub"), lambda: run_and_close(main_win._open_corner_radius_dialog)),
+                    ("lock", t("act_lock_layout"), t("set_lock_sub"), lambda: run_and_close(main_win._open_lock_layout)),
+                ],
+            )
+
+        cur_lang_name = dict(self._LANGUAGES).get(self._get_lang(), self._get_lang().upper())
+        is_fs = bool(main_win.config.get("start_fullscreen", False))
+
+        add_card(0, 0, "new_platform", t("act_new_plat"), t("set_new_plat_sub"), lambda: run_and_close(main_win._quick_new_platform))
+        add_card(0, 1, "refresh", t("act_scan_all"), t("set_scan_all_sub"), lambda: run_and_close(main_win._scan_all_platforms))
+        add_card(1, 0, "gamepad", t("act_plats"), t("set_plats_sub"), lambda: run_and_close(main_win._open_platforms))
+        add_card(1, 1, "photo_library", t("act_scrape"), t("set_scrape_sub"), lambda: run_and_close(main_win._open_batch_scrape))
+        add_card(2, 0, "trophy", t("act_trophies"), t("set_trophies_sub"), lambda: run_and_close(main_win._open_retroachievements))
+        add_card(2, 1, "visibility", t("act_hidden_games"), t("set_hidden_sub"), lambda: run_and_close(main_win._open_hidden_games))
+        add_card(3, 0, "backup", t("act_backup"), t("set_backup_sub"), lambda: run_and_close(main_win._open_backup_restore))
+
+        # Card Modalità Console (F11) con spunta integrata "Avvia in Modalità Console"
+        bs_card = QPushButton()
+        bs_card.setCursor(Qt.PointingHandCursor)
+        bs_card.setStyleSheet(card_css)
+        bs_card.setMinimumHeight(80)
+        bs_lay = QHBoxLayout(bs_card)
+        bs_lay.setContentsMargins(12, 8, 12, 8)
+        bs_lay.setSpacing(12)
+        bs_ico = QLabel()
+        bs_ico.setFixedSize(28, 28)
+        bs_ico.setAlignment(Qt.AlignCenter)
+        bs_ico.setPixmap(_make_settings_icon("tv_console", acc, 22))
+        bs_ico.setStyleSheet("background: transparent; border: none;")
+        bs_ico.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        bs_lay.addWidget(bs_ico)
+        bs_col = QVBoxLayout()
+        bs_col.setContentsMargins(0, 0, 0, 0)
+        bs_col.setSpacing(3)
+        bs_title = QLabel(t("act_bigscreen_menu").replace("&", ""))
+        bs_title.setStyleSheet(f"font-size: 13.5px; font-weight: bold; color: {fg_primary}; background: transparent; border: none;")
+        bs_title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        bs_sub = QLabel(t("set_bigscreen_sub"))
+        bs_sub.setStyleSheet(f"font-size: 11px; color: {fg_secondary}; background: transparent; border: none;")
+        bs_sub.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        fs_cb = QCheckBox(t("act_start_fullscreen"))
+        fs_cb.setCursor(Qt.PointingHandCursor)
+        fs_cb.setChecked(is_fs)
+        fs_cb.setStyleSheet(
+            f"QCheckBox {{ color: {fg_primary}; font-size: 11.5px; spacing: 6px; background: transparent; border: none; padding-top: 2px; }} "
+            f"QCheckBox::indicator {{ width: 14px; height: 14px; border-radius: 3px; border: 1.5px solid #94a3b8; background-color: {'#ffffff' if is_light else '#141822'}; }} "
+            f"QCheckBox::indicator:hover {{ border-color: {acc}; }} "
+            f"QCheckBox::indicator:checked {{ background-color: {acc}; border-color: {acc}; }}"
+        )
+        fs_cb.toggled.connect(
+            lambda checked: (
+                main_win.start_fullscreen_cb.setChecked(checked)
+                if hasattr(main_win, "start_fullscreen_cb")
+                else main_win._toggle_start_fullscreen(checked)
+            )
+        )
+        bs_col.addWidget(bs_title)
+        bs_col.addWidget(bs_sub)
+        bs_col.addWidget(fs_cb)
+        bs_lay.addLayout(bs_col, 1)
+        bs_card.clicked.connect(lambda: run_and_close(main_win._open_bigscreen))
+        grid.addWidget(bs_card, 3, 1)
+
+        add_card(4, 0, "interface", t("menu_interface"), t("set_interface_sub"), open_interface_menu)
+        add_card(4, 1, "language", t("menu_select_language"), f"{cur_lang_name} — {t('set_lang_sub')}", pick_language)
+        add_card(5, 0, "info", t("menu_info"), t("set_info_sub"), open_info_menu)
+        grid.setRowStretch(6, 1)
+
+        scroll.setWidget(body)
+        root.addWidget(scroll, 1)
+
+        footer = QHBoxLayout()
+        quit_btn = QPushButton(t("act_quit").replace("&", ""))
+        quit_btn.setCursor(Qt.PointingHandCursor)
+        quit_btn.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: #ef5350; border: 1px solid rgba(239,83,80,0.45); "
+            f"border-radius: 8px; padding: 6px 14px; font-weight: bold; }} "
+            f"QPushButton:hover {{ background-color: rgba(239,83,80,0.15); }}"
+        )
+        quit_btn.clicked.connect(lambda: (self.accept(), main_win.close()))
+        footer.addWidget(quit_btn)
+        footer.addStretch(1)
+
+        close_btn = QPushButton(t("btn_close"))
+        close_btn.setCursor(Qt.PointingHandCursor)
+        close_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {acc}; color: #10131a; border: none; "
+            f"border-radius: 8px; padding: 7px 18px; font-weight: bold; }} "
+            f"QPushButton:hover {{ background-color: {QColor(acc).lighter(112).name()}; }}"
+        )
+        close_btn.clicked.connect(self.accept)
+        footer.addWidget(close_btn)
+        root.addLayout(footer)
