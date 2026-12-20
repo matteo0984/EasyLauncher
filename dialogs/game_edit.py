@@ -281,7 +281,8 @@ class GameEditDialog(QDialog):
         self.worker: Optional[SingleScrapeWorker] = None
         self.metadata_cleared = False
         self.setWindowTitle(t("ge_title"))
-        self.resize(760, 740)
+        self.setMinimumSize(940, 700)
+        self.resize(1020, 780)
 
         lay = QVBoxLayout(self)
 
@@ -343,15 +344,19 @@ class GameEditDialog(QDialog):
         form.addRow(t("ge_lbl_desc"), self.desc_ed)
         tabs.addTab(gen_tab, t("tab_general"))
 
-        # --- Tab Media (anteprima stile Playnite) ---
+        # --- Tab Media (3 pulsanti dedicati: Cover, Logo, Screenshot) ---
         media_tab = QWidget()
-        media_grid = QGridLayout(media_tab)
-        media_grid.setSpacing(14)
-        media_grid.setColumnStretch(0, 1)
-        media_grid.setColumnStretch(1, 1)
-        media_grid.setRowStretch(0, 0)
-        media_grid.setRowStretch(1, 1)
-        media_grid.setRowStretch(2, 1)
+        media_tab_lay = QVBoxLayout(media_tab)
+        media_tab_lay.setContentsMargins(6, 10, 6, 10)
+        media_tab_lay.setSpacing(12)
+
+        self._media_cards_bin = QWidget(self)
+        self._media_cards_bin.setVisible(False)
+        _bin_lay = QVBoxLayout(self._media_cards_bin)
+
+        self._close_browser_btns: list[QPushButton] = []
+        self._drop_hints: list[QLabel] = []
+        self._active_media_subdlg: QDialog | None = None
 
         img_filter = f"Immagini ({' '.join('*' + e for e in IMAGE_EXTS)});;Tutti (*.*)"
         self._media_slots: list[tuple[QLineEdit, QLabel, QLabel, QSize]] = []
@@ -423,8 +428,9 @@ class GameEditDialog(QDialog):
 
             def _browse() -> None:
                 start_dir = os.path.dirname(ed.text()) if ed.text() and os.path.isfile(ed.text()) else ""
+                parent_w = self._active_media_subdlg or self
                 path, _ = QFileDialog.getOpenFileName(
-                    self, t("ge_select_slot_title", slot=title_txt), start_dir, img_filter
+                    parent_w, t("ge_select_slot_title", slot=title_txt), start_dir, img_filter
                 )
                 if path:
                     ed.setText(path)
@@ -432,80 +438,138 @@ class GameEditDialog(QDialog):
             browse_btn.clicked.connect(_browse)
             web_btn.clicked.connect(lambda: self._pick_from_google(kind, ed))
             del_btn.clicked.connect(lambda: self._clear_single_image(col, title_txt, ed))
+
             def _on_ed_changed() -> None:
                 if kind == "logos" and not getattr(self, "_loading_fields", False):
                     prev_lbl.setOffsets(0.5, 0.5)
                 self._refresh_media_preview(ed, dim_lbl, prev_lbl, preview_size)
+                self._sync_photo_summaries()
 
             ed.textChanged.connect(_on_ed_changed)
 
             self._media_slots.append((ed, dim_lbl, prev_lbl, preview_size))
             return card, ed
 
-        box_card, self.box_ed = _make_media_card(
-            t("mf_boxart"), "boxart", "boxart_path", QSize(240, 290)
+        self._box_card, self.box_ed = _make_media_card(
+            t("mf_boxart"), "boxart", "boxart_path", QSize(360, 380)
         )
-        logo_card, self.logo_ed = _make_media_card(
-            t("mf_logo"), "logos", "logo_path", QSize(260, 120)
+        self._logo_card, self.logo_ed = _make_media_card(
+            t("mf_logo"), "logos", "logo_path", QSize(380, 180)
         )
         self.logo_crop_chk = QCheckBox(t("ge_logo_crop_chk"))
         self.logo_crop_chk.setCursor(Qt.PointingHandCursor)
         self.logo_crop_chk.setStyleSheet("QCheckBox { font-size: 11.5px; color: #c8cfd8; }")
+
         def _on_logo_crop_toggled(checked: bool) -> None:
             if hasattr(self, "logo_prev") and hasattr(self.logo_prev, "setCropMode"):
                 self.logo_prev.setCropMode(checked)
             self._update_dirty_state()
-        self.logo_crop_chk.toggled.connect(_on_logo_crop_toggled)
-        logo_card.layout().addWidget(self.logo_crop_chk)
-        shot_card, self.shot_ed = _make_media_card(
-            t("mf_screenshot"), "screenshots", "screenshot_path", QSize(260, 150)
-        )
-        self._extra_shots: list[str] = []
-        extra_row = QHBoxLayout()
-        extra_row.setContentsMargins(0, 2, 0, 0)
-        extra_row.setSpacing(6)
-        self.add_extra_shot_btn = QPushButton(t("ge_btn_extra_photos"))
-        self.add_extra_shot_btn.setToolTip(t("ge_btn_extra_photos_tip"))
-        self.clear_extra_shot_btn = QPushButton(t("ge_btn_clear_extra"))
-        self.clear_extra_shot_btn.setToolTip(t("ge_btn_clear_extra_tip"))
-        self.clear_extra_shot_btn.setEnabled(False)
-        self.extra_shots_lbl = QLabel(t("ge_no_extra_photos"))
-        self.extra_shots_lbl.setObjectName("MutedHint")
-        self.extra_shots_lbl.setStyleSheet("border: none; background: transparent; font-size: 11px;")
-        self.add_extra_shot_btn.clicked.connect(self._add_extra_screenshots)
-        self.clear_extra_shot_btn.clicked.connect(self._clear_extra_screenshots)
-        extra_row.addWidget(self.add_extra_shot_btn)
-        extra_row.addWidget(self.extra_shots_lbl, 1)
-        extra_row.addWidget(self.clear_extra_shot_btn)
-        shot_card.layout().addLayout(extra_row)
 
-        media_top_w = QWidget()
-        media_top_lay = QHBoxLayout(media_top_w)
-        media_top_lay.setContentsMargins(0, 0, 0, 0)
-        media_top_lay.setSpacing(10)
-        self.media_close_browser_btn = QPushButton(t("btn_close_browser"))
-        self.media_close_browser_btn.setStyleSheet(_btn_dis_css)
-        self.media_close_browser_btn.setEnabled(False)
-        self.media_close_browser_btn.setToolTip(t("ge_close_browser_photos_tip"))
-        self.media_close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(self))
+        self.logo_crop_chk.toggled.connect(_on_logo_crop_toggled)
+        self._logo_card.layout().addWidget(self.logo_crop_chk)
+
+        _bin_lay.addWidget(self._box_card)
+        _bin_lay.addWidget(self._logo_card)
+
+        self.shot_ed = QLineEdit(self._media_cards_bin)
+        self.shot_ed.setVisible(False)
+        self.shot_ed.textChanged.connect(lambda _: self._sync_photo_summaries())
+        self._extra_shots: list[str] = []
 
         def _on_browser_state(is_open: bool) -> None:
             for b in self._google_btns:
-                b.setEnabled(not is_open)
-            self.media_close_browser_btn.setEnabled(is_open)
+                try:
+                    b.setEnabled(not is_open)
+                except RuntimeError:
+                    pass
+            for b in self._close_browser_btns:
+                try:
+                    b.setEnabled(is_open)
+                except RuntimeError:
+                    pass
 
         self._browser_state_cb = _on_browser_state
-        self.media_drop_hint = QLabel(t("ge_drop_hint_extra"))
-        self.media_drop_hint.setStyleSheet("color: #f58a1f; font-size: 11.5px; padding: 2px 4px;")
-        self.media_drop_hint.setWordWrap(True)
-        media_top_lay.addWidget(self.media_close_browser_btn)
-        media_top_lay.addWidget(self.media_drop_hint, 1)
-        media_grid.addWidget(media_top_w, 0, 0, 1, 2)
-        media_grid.addWidget(box_card, 1, 0, 2, 1)
-        media_grid.addWidget(logo_card, 1, 1)
-        media_grid.addWidget(shot_card, 2, 1)
-        media_grid.setRowStretch(1, 3)
-        media_grid.setRowStretch(2, 2)
+
+        def _make_photo_section_btn(
+            title_txt: str,
+            btn_txt: str,
+            on_click,
+            min_prev_size: QSize,
+            thumb_count: int = 1,
+        ) -> tuple[QFrame, list[_ScaledPreviewLabel], QLabel]:
+            card = QFrame()
+            card.setObjectName("MediaSectionRow")
+            card.setStyleSheet(
+                "QFrame#MediaSectionRow { background: #191d26; border: 1px solid #2b313e; border-radius: 10px; }"
+                "QFrame#MediaSectionRow:hover { border-color: #f58a1f; background: #1e232e; }"
+            )
+            col = QVBoxLayout(card)
+            col.setContentsMargins(12, 10, 12, 12)
+            col.setSpacing(8)
+
+            hdr_row = QHBoxLayout()
+            hdr_row.setSpacing(8)
+            info_col = QVBoxLayout()
+            info_col.setSpacing(2)
+            lbl_title = QLabel(title_txt)
+            lbl_title.setStyleSheet("font-size: 13.5px; font-weight: bold; color: #e8ecf4; border: none; background: transparent;")
+            lbl_status = QLabel(t("ge_no_img"))
+            lbl_status.setObjectName("MutedHint")
+            lbl_status.setStyleSheet("font-size: 11.5px; color: #8c95a6; border: none; background: transparent;")
+            info_col.addWidget(lbl_title)
+            info_col.addWidget(lbl_status)
+            hdr_row.addLayout(info_col, 1)
+
+            open_btn = QPushButton(btn_txt)
+            open_btn.setCursor(Qt.PointingHandCursor)
+            open_btn.setStyleSheet(
+                "QPushButton { background: #262c3a; border: 1px solid #3a4254; border-radius: 8px; "
+                "padding: 6px 12px; font-weight: bold; color: #e8ecf4; }"
+                "QPushButton:hover { border-color: #f58a1f; background: #2f3748; }"
+            )
+            open_btn.clicked.connect(on_click)
+            hdr_row.addWidget(open_btn)
+            col.addLayout(hdr_row)
+
+            thumbs: list[_ScaledPreviewLabel] = []
+            thumbs_row = QHBoxLayout()
+            thumbs_row.setContentsMargins(0, 0, 0, 0)
+            thumbs_row.setSpacing(8)
+            for _ in range(thumb_count):
+                thumb = _ScaledPreviewLabel("🖼")
+                thumb.setMinimumSize(min_prev_size)
+                thumb.setAlignment(Qt.AlignCenter)
+                thumb.setStyleSheet(
+                    "background: #12151c; border: 1px dashed #2b313e; border-radius: 8px; color: #6c7486; font-size: 18px;"
+                )
+                thumbs.append(thumb)
+                thumbs_row.addWidget(thumb, 1)
+            col.addLayout(thumbs_row, 1)
+            return card, thumbs, lbl_status
+
+        box_sec, _box_thumbs, self._box_status_lbl = _make_photo_section_btn(
+            t("mf_boxart"), t("ge_manage_cover"), lambda: self._open_single_media_dialog(t("mf_boxart"), self._box_card), QSize(230, 260)
+        )
+        self._box_thumb_lbl = _box_thumbs[0]
+        logo_sec, _logo_thumbs, self._logo_status_lbl = _make_photo_section_btn(
+            t("mf_logo"), t("ge_manage_logo"), lambda: self._open_single_media_dialog(t("mf_logo"), self._logo_card), QSize(320, 220)
+        )
+        self._logo_thumb_lbl = _logo_thumbs[0]
+        shot_sec, self._shot_thumb_lbls, self._shot_status_lbl = _make_photo_section_btn(
+            t("mf_screenshot"), t("ge_manage_shots"), self._open_screenshots_dialog, QSize(260, 240), thumb_count=3
+        )
+
+        media_grid = QGridLayout()
+        media_grid.setContentsMargins(0, 0, 0, 0)
+        media_grid.setSpacing(12)
+        media_grid.setColumnStretch(0, 1)
+        media_grid.setColumnStretch(1, 1)
+        media_grid.setRowStretch(0, 1)
+        media_grid.setRowStretch(1, 1)
+        media_grid.addWidget(box_sec, 0, 0)
+        media_grid.addWidget(logo_sec, 0, 1)
+        media_grid.addWidget(shot_sec, 1, 0, 1, 2)
+        media_tab_lay.addLayout(media_grid, 1)
         tabs.addTab(media_tab, t("tab_photos"))
 
         # --- Tab Video ---
@@ -629,6 +693,12 @@ class GameEditDialog(QDialog):
         btn_bar.addWidget(self.save_btn)
         btn_bar.addWidget(self.close_btn)
         lay.addLayout(btn_bar)
+
+        def _on_tab_changed(idx: int) -> None:
+            self.save_btn.setVisible(tabs.widget(idx) is not media_tab)
+
+        tabs.currentChanged.connect(_on_tab_changed)
+        _on_tab_changed(tabs.currentIndex())
         self.title_ed.setFocus()
 
         self._load_fields()
@@ -713,8 +783,8 @@ class GameEditDialog(QDialog):
             extra_list = []
         self._extra_shots = [
             self.db.resolve(p) for p in extra_list if p and os.path.isfile(self.db.resolve(p))
-        ]
-        self._refresh_extra_shots_label()
+        ][:2]
+        self._sync_photo_summaries()
         self._update_dirty_state()
         self.desc_ed.setPlainText(g["description"])
 
@@ -854,44 +924,310 @@ class GameEditDialog(QDialog):
         self.vid_path_ed.clear()
         self._sync_video_tab_state()
 
-    def _refresh_extra_shots_label(self) -> None:
-        n = len(self._extra_shots)
-        self.extra_shots_lbl.setText(f"+{n} foto extra" if n else "Nessuna foto extra")
-        self.clear_extra_shot_btn.setEnabled(n > 0)
+    def _sync_photo_summaries(self) -> None:
+        def _upd(ed: QLineEdit, thumb: _ScaledPreviewLabel, status: QLabel) -> None:
+            p = ed.text().strip()
+            if p and os.path.isfile(p):
+                pix = QPixmap(p)
+                if not pix.isNull():
+                    thumb.setPreviewPixmap(pix)
+                    status.setText(f"{pix.width()}×{pix.height()} px")
+                    return
+            thumb.setPreviewPixmap(None)
+            status.setText(t("ge_no_img"))
 
-    def _add_extra_screenshots(self) -> None:
-        g = self.db.get_game(self.game_id)
-        if g is None:
-            return
-        plat = self.db.get_platform(g["platform_id"])
-        plat_cur = plat
-        while plat_cur is not None and plat_cur["parent_id"]:
-            parent_p = self.db.get_platform(plat_cur["parent_id"])
-            if parent_p is None:
-                break
-            plat_cur = parent_p
-        plat_name = plat_cur["name"] if plat_cur else (plat["name"] if plat else "")
-        shots_dir = os.path.dirname(self.db.media_file(plat, "screenshots", g["rom_file"], ".png")) if plat else ""
-        rom_stem = os.path.splitext(g["rom_file"])[0]
-        dlg = ExtraScreenshotsDialog(
-            self,
-            self.db,
-            self.game_id,
-            self.title_ed.text().strip() or g["title"],
-            plat_name,
-            shots_dir,
-            rom_stem,
-            self._extra_shots,
-        )
-        if dlg.exec() == QDialog.Accepted:
-            self._extra_shots = list(dlg.shots)
-            self._refresh_extra_shots_label()
-        self._update_dirty_state()
+        if hasattr(self, "_box_thumb_lbl"):
+            _upd(self.box_ed, self._box_thumb_lbl, self._box_status_lbl)
+        if hasattr(self, "_logo_thumb_lbl"):
+            _upd(self.logo_ed, self._logo_thumb_lbl, self._logo_status_lbl)
+        if hasattr(self, "_shot_thumb_lbls"):
+            shots = []
+            if self.shot_ed.text().strip() and os.path.isfile(self.shot_ed.text().strip()):
+                shots.append(self.shot_ed.text().strip())
+            for ep in self._extra_shots:
+                if ep and os.path.isfile(ep) and len(shots) < 3:
+                    shots.append(ep)
+            for idx, lbl in enumerate(self._shot_thumb_lbls):
+                if idx < len(shots):
+                    pix = QPixmap(shots[idx])
+                    lbl.setPreviewPixmap(pix if not pix.isNull() else None)
+                else:
+                    lbl.setPreviewPixmap(None)
+            self._shot_status_lbl.setText(
+                t("ge_shots_count", n=len(shots)) if shots else t("ge_no_shots")
+            )
 
-    def _clear_extra_screenshots(self) -> None:
-        self._extra_shots.clear()
-        self._refresh_extra_shots_label()
-        self._update_dirty_state()
+    def _make_subdlg_top_bar(self, dlg: QDialog) -> QWidget:
+        _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
+        top_w = QWidget(dlg)
+        top_lay = QHBoxLayout(top_w)
+        top_lay.setContentsMargins(0, 0, 0, 0)
+        top_lay.setSpacing(10)
+        close_browser_btn = QPushButton(t("btn_close_browser"))
+        close_browser_btn.setStyleSheet(_btn_dis_css)
+        close_browser_btn.setEnabled(False)
+        close_browser_btn.setToolTip(t("ge_close_browser_photos_tip"))
+        close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(dlg))
+        drop_hint = QLabel(t("ge_drop_hint_extra"))
+        drop_hint.setStyleSheet("color: #f58a1f; font-size: 11.5px; padding: 2px 4px;")
+        drop_hint.setWordWrap(True)
+        top_lay.addWidget(close_browser_btn)
+        top_lay.addWidget(drop_hint, 1)
+        self._close_browser_btns.append(close_browser_btn)
+        self._drop_hints.append(drop_hint)
+        return top_w
+
+    def _attach_unsaved_guard(self, dlg: QDialog, is_dirty_fn, on_save_fn) -> None:
+        orig_reject = dlg.reject
+
+        def _guarded_reject() -> None:
+            if is_dirty_fn():
+                box = QMessageBox(dlg)
+                box.setIcon(QMessageBox.Question)
+                box.setWindowTitle(t("ge_unsaved_title"))
+                box.setText(t("ge_unsaved_msg"))
+                box.setStandardButtons(QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+                box.setDefaultButton(QMessageBox.Yes)
+                box.setButtonText(QMessageBox.Yes, t("btn_yes"))
+                box.setButtonText(QMessageBox.No, t("btn_no"))
+                box.setButtonText(QMessageBox.Cancel, t("btn_cancel_short"))
+                ans = box.exec()
+                if ans == QMessageBox.Cancel:
+                    return
+                if ans == QMessageBox.Yes:
+                    on_save_fn()
+                    return
+            orig_reject()
+
+        dlg.reject = _guarded_reject  # type: ignore[method-assign]
+
+    def _open_single_media_dialog(self, title_txt: str, card: QFrame) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title_txt)
+        dlg.setMinimumSize(520, 560)
+        dlg.resize(560, 600)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(10)
+
+        top_w = self._make_subdlg_top_bar(dlg)
+        lay.addWidget(top_w)
+        lay.addWidget(card, 1)
+
+        is_logo = card is self._logo_card
+        prev_path = self.logo_ed.text() if is_logo else self.box_ed.text()
+        prev_ox = float(self.logo_prev.offset_x) if (is_logo and hasattr(self, "logo_prev")) else 0.5
+        prev_oy = float(self.logo_prev.offset_y) if (is_logo and hasattr(self, "logo_prev")) else 0.0
+        prev_crop = bool(self.logo_crop_chk.isChecked()) if (is_logo and hasattr(self, "logo_crop_chk")) else False
+
+        def _is_dirty() -> bool:
+            if is_logo:
+                cur_ox = float(self.logo_prev.offset_x) if hasattr(self, "logo_prev") else 0.5
+                cur_oy = float(self.logo_prev.offset_y) if hasattr(self, "logo_prev") else 0.0
+                cur_crop = bool(self.logo_crop_chk.isChecked()) if hasattr(self, "logo_crop_chk") else False
+                return (
+                    self.logo_ed.text() != prev_path
+                    or round(cur_ox, 4) != round(prev_ox, 4)
+                    or round(cur_oy, 4) != round(prev_oy, 4)
+                    or cur_crop != prev_crop
+                )
+            return self.box_ed.text() != prev_path
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        sub_save_btn = QPushButton(t("btn_save"))
+        sub_save_btn.setObjectName("AccentButton")
+
+        def _on_sub_save() -> None:
+            self._save()
+            dlg.accept()
+
+        sub_save_btn.clicked.connect(_on_sub_save)
+        close_btn = QPushButton(t("btn_close"))
+        close_btn.clicked.connect(dlg.reject)
+        btn_row.addWidget(sub_save_btn)
+        btn_row.addWidget(close_btn)
+        lay.addLayout(btn_row)
+
+        self._attach_unsaved_guard(dlg, _is_dirty, _on_sub_save)
+
+        prev_sub = self._active_media_subdlg
+        self._active_media_subdlg = dlg
+        try:
+            res = dlg.exec()
+            if res != QDialog.Accepted:
+                self._loading_fields = True
+                try:
+                    if is_logo:
+                        self.logo_ed.setText(prev_path)
+                        if hasattr(self, "logo_prev"):
+                            self.logo_prev.setOffsets(prev_ox, prev_oy)
+                        if hasattr(self, "logo_crop_chk"):
+                            self.logo_crop_chk.setChecked(prev_crop)
+                    else:
+                        self.box_ed.setText(prev_path)
+                finally:
+                    self._loading_fields = False
+        finally:
+            _close_side_by_side_browser(dlg)
+            self._active_media_subdlg = prev_sub
+            self._media_cards_bin.layout().addWidget(card)
+            self._close_browser_btns = [b for b in self._close_browser_btns if b.parent() is not top_w]
+            self._drop_hints = [h for h in self._drop_hints if h.parent() is not top_w]
+            self._sync_photo_summaries()
+            self._update_dirty_state()
+
+    def _open_screenshots_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle(t("mf_screenshot"))
+        dlg.setMinimumSize(860, 520)
+        dlg.resize(980, 540)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(10)
+
+        top_w = self._make_subdlg_top_bar(dlg)
+        lay.addWidget(top_w)
+
+        slots_lay = QHBoxLayout()
+        slots_lay.setContentsMargins(0, 0, 0, 0)
+        slots_lay.setSpacing(12)
+        lay.addLayout(slots_lay, 1)
+
+        img_filter = f"Immagini ({' '.join('*' + e for e in IMAGE_EXTS)});;Tutti (*.*)"
+        _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
+
+        current_shots: list[str] = []
+        if self.shot_ed.text().strip():
+            current_shots.append(self.shot_ed.text().strip())
+        for ep in self._extra_shots:
+            if ep and len(current_shots) < 3:
+                current_shots.append(ep)
+
+        slot_editors: list[QLineEdit] = []
+        local_google_btns: list[QPushButton] = []
+
+        def _sync_shots_back() -> None:
+            vals = [ed.text().strip() for ed in slot_editors if ed.text().strip()][:3]
+            self.shot_ed.setText(vals[0] if vals else "")
+            self._extra_shots = vals[1:3]
+            self._sync_photo_summaries()
+            self._update_dirty_state()
+
+        def _build_slot(idx: int) -> None:
+            slot_title = t("ge_shot_slot_n", n=idx + 1)
+            _norm_css = "QFrame#MediaCard { background: #191d26; border: 1px solid #2b313e; border-radius: 8px; }"
+            _hover_css = "QFrame#MediaCard { background: #212632; border: 2px dashed #f58a1f; border-radius: 8px; }"
+            card = _DropImageCard(normal_style=_norm_css, hover_style=_hover_css)
+            card.setObjectName("MediaCard")
+            card.setToolTip(t("ge_slot_drop_tip", slot=slot_title))
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(10, 10, 10, 10)
+            c_lay.setSpacing(6)
+
+            hdr = QLabel(slot_title)
+            hdr.setStyleSheet("font-weight: bold; font-size: 13px; color: #e8ecf4; border: none; background: transparent;")
+            c_lay.addWidget(hdr)
+
+            ed = QLineEdit()
+            ed.setVisible(False)
+            card.image_dropped.connect(ed.setText)
+
+            btn_row = QHBoxLayout()
+            btn_row.setSpacing(6)
+            browse_btn = QPushButton(t("btn_browse"))
+            browse_btn.setToolTip(t("ge_slot_browse_tip", slot=slot_title))
+            web_btn = QPushButton(t("btn_google"))
+            web_btn.setStyleSheet(_btn_dis_css)
+            web_btn.setToolTip(t("ge_slot_google_tip", slot=slot_title))
+            self._google_btns.append(web_btn)
+            local_google_btns.append(web_btn)
+            del_btn = QPushButton("🗑")
+            del_btn.setFixedWidth(34)
+            del_btn.setStyleSheet("padding: 5px;")
+            del_btn.setToolTip(t("ge_slot_del_tip", slot=slot_title))
+            btn_row.addWidget(browse_btn)
+            btn_row.addWidget(web_btn)
+            btn_row.addWidget(del_btn)
+            btn_row.addStretch(1)
+            c_lay.addLayout(btn_row)
+
+            dim_lbl = QLabel(t("ge_no_img"))
+            dim_lbl.setObjectName("MutedHint")
+            dim_lbl.setStyleSheet("border: none; background: transparent; font-size: 11px;")
+            c_lay.addWidget(dim_lbl)
+
+            prev_lbl = _ScaledPreviewLabel(t("ge_drag_img_placeholder"))
+            prev_lbl.setMinimumHeight(220)
+            prev_lbl.setStyleSheet(
+                "background: #12151c; border: 1px dashed #2b313e; border-radius: 6px; color: #6c7486;"
+            )
+            c_lay.addWidget(prev_lbl, 1)
+
+            def _browse() -> None:
+                start_dir = os.path.dirname(ed.text()) if ed.text() and os.path.isfile(ed.text()) else ""
+                path, _ = QFileDialog.getOpenFileName(
+                    dlg, t("ge_select_slot_title", slot=slot_title), start_dir, img_filter
+                )
+                if path:
+                    ed.setText(path)
+
+            browse_btn.clicked.connect(_browse)
+            web_btn.clicked.connect(lambda: self._pick_from_google("screenshots", ed))
+            del_btn.clicked.connect(lambda: (ed.clear(), _sync_shots_back()))
+            ed.textChanged.connect(lambda: (
+                self._refresh_media_preview(ed, dim_lbl, prev_lbl, QSize(300, 260)),
+                _sync_shots_back(),
+            ))
+
+            slot_editors.append(ed)
+            slots_lay.addWidget(card, 1)
+
+        for i in range(3):
+            _build_slot(i)
+            if i < len(current_shots):
+                slot_editors[i].setText(current_shots[i])
+
+        footer_row = QHBoxLayout()
+        footer_row.addStretch(1)
+        sub_save_btn = QPushButton(t("btn_save"))
+        sub_save_btn.setObjectName("AccentButton")
+
+        def _on_shots_save() -> None:
+            _sync_shots_back()
+            self._save()
+            dlg.accept()
+
+        sub_save_btn.clicked.connect(_on_shots_save)
+        close_btn = QPushButton(t("btn_close"))
+        close_btn.clicked.connect(dlg.reject)
+        footer_row.addWidget(sub_save_btn)
+        footer_row.addWidget(close_btn)
+        lay.addLayout(footer_row)
+
+        prev_shot = self.shot_ed.text()
+        prev_extra = list(self._extra_shots)
+
+        def _is_shots_dirty() -> bool:
+            return self.shot_ed.text() != prev_shot or list(self._extra_shots) != prev_extra
+
+        self._attach_unsaved_guard(dlg, _is_shots_dirty, _on_shots_save)
+
+        prev_sub = self._active_media_subdlg
+        self._active_media_subdlg = dlg
+        try:
+            res = dlg.exec()
+            if res != QDialog.Accepted:
+                self.shot_ed.setText(prev_shot)
+                self._extra_shots = prev_extra
+        finally:
+            _close_side_by_side_browser(dlg)
+            self._active_media_subdlg = prev_sub
+            self._google_btns = [b for b in self._google_btns if b not in local_google_btns]
+            self._close_browser_btns = [b for b in self._close_browser_btns if b.parent() is not top_w]
+            self._drop_hints = [h for h in self._drop_hints if h.parent() is not top_w]
+            self._sync_photo_summaries()
+            self._update_dirty_state()
 
     def _pick_from_google(self, kind: str, target_ed: QLineEdit) -> None:
         title = self.title_ed.text().strip()
@@ -912,8 +1248,15 @@ class GameEditDialog(QDialog):
             "logos": "logo",
             "screenshots": "game play",
         }.get(kind, "")
-        self.media_drop_hint.setText(t("ge_drop_hint_slot"))
-        _open_browser_side_by_side(self, f"{title} {plat_name} {suffix}".strip())
+        for h in self._drop_hints:
+            try:
+                h.setText(t("ge_drop_hint_slot"))
+            except RuntimeError:
+                pass
+        _open_browser_side_by_side(
+            self._active_media_subdlg or self,
+            f"{title} {plat_name} {suffix}".strip(),
+        )
 
     def _open_metadata_settings(self) -> None:
         g = self.db.get_game(self.game_id)
@@ -940,14 +1283,15 @@ class GameEditDialog(QDialog):
             return
         if not target_ed.text().strip() and not g[col]:
             return
-        reply = QMessageBox.warning(
-            self,
-            t("ge_del_img_title"),
-            t("ge_del_img_msg", slot=label, title=g["title"]),
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if reply != QMessageBox.Yes:
+        box = QMessageBox(self._active_media_subdlg or self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(t("ge_del_img_title"))
+        box.setText(t("ge_del_img_msg", slot=label, title=g["title"]))
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.setDefaultButton(QMessageBox.No)
+        box.setButtonText(QMessageBox.Yes, t("btn_yes"))
+        box.setButtonText(QMessageBox.No, t("btn_no"))
+        if box.exec() != QMessageBox.Yes:
             return
         self.db.clear_game_image(self.game_id, col)
         target_ed.clear()

@@ -257,7 +257,7 @@ class MainAppearanceMixin:
             self.shot_add_btn.update()
 
         unified = bool(self.config.get("bg_unified_enabled", False))
-        dyn_blur = bool(self.config.get("bg_dynamic_blur", True))
+        dyn_blur = (not unified) and bool(self.config.get("bg_dynamic_blur", True))
         dyn_l = dyn_blur and bool(self.config.get("bg_dynamic_left", False))
         dyn_c = dyn_blur and bool(self.config.get("bg_dynamic_center", True))
         dyn_r = dyn_blur and bool(self.config.get("bg_dynamic_right", True))
@@ -619,7 +619,7 @@ class MainAppearanceMixin:
         lay.addWidget(title_lbl)
 
         acc = self.config.get("accent_color", "#f58a1f") or "#f58a1f"
-        ver_lbl = QLabel(t("about_version", ver="1.1"))
+        ver_lbl = QLabel(t("about_version", ver="1.2"))
         ver_lbl.setAlignment(Qt.AlignCenter)
         ver_lbl.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {acc};")
         lay.addWidget(ver_lbl)

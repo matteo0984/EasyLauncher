@@ -300,27 +300,12 @@ class SelectiveMetadataClearDialog(QDialog):
         self.db = db
         self.cleared_any = False
         self.setWindowTitle(t("sel_clear_title"))
-        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowModality(Qt.WindowModal)
         self.setMinimumWidth(620)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(6, 6, 6, 6)
-        card = QFrame(self)
-        card.setObjectName("FramelessCard")
-        card.setStyleSheet(
-            "QFrame#FramelessCard { background-color: #16181e; border: 1px solid #353b4a; border-radius: 9px; }"
-        )
-        outer.addWidget(card)
-
-        lay = QVBoxLayout(card)
+        lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
-
-        hdr = QLabel(f"<b>{html.escape(t('sel_clear_title'))}</b>")
-        hdr.setStyleSheet("font-size: 13pt; color: #f3f4f6;")
-        lay.addWidget(hdr)
 
         hint_lbl = QLabel(t("sel_clear_hint"))
         hint_lbl.setObjectName("MutedHint")
@@ -620,19 +605,9 @@ class MetadataSettingsWidget(QWidget):
 
         self._api_dlg = _ConfirmSubDialog(self.window(), lambda: self._confirm_close_subdialog())
         self._api_dlg.setWindowTitle(t("api_keys_title"))
-        self._api_dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
-        self._api_dlg.setAttribute(Qt.WA_TranslucentBackground, True)
         self._api_dlg.setWindowModality(Qt.WindowModal)
         self._api_dlg.setMinimumWidth(740)
-        api_outer = QVBoxLayout(self._api_dlg)
-        api_outer.setContentsMargins(0, 0, 0, 0)
-        api_card = QFrame(self._api_dlg)
-        api_card.setObjectName("FramelessCard")
-        api_card.setStyleSheet(
-            "QFrame#FramelessCard { background-color: #16181e; border: 1px solid #353b4a; border-radius: 9px; }"
-        )
-        api_outer.addWidget(api_card)
-        api_dlg_lay = QVBoxLayout(api_card)
+        api_dlg_lay = QVBoxLayout(self._api_dlg)
         api_dlg_lay.setContentsMargins(16, 14, 16, 14)
         api_dlg_lay.setSpacing(10)
         api_dlg_lay.addWidget(self.api_section, 1)
@@ -767,10 +742,10 @@ class MetadataSettingsWidget(QWidget):
         self._field_controls: dict[str, tuple[QCheckBox, _SourceMultiCombo]] = {}
         self.extra_shots_cb = QComboBox(matrix_frame)
         self.extra_shots_cb.addItem(t("meta_extra_shots_0"), 0)
-        for n_ex in (1, 2, 3):
-            self.extra_shots_cb.addItem(t("meta_extra_shots_n", n=n_ex), n_ex)
+        for n_ex in (1, 2):
+            self.extra_shots_cb.addItem(t("meta_extra_shots_n", n=n_ex + 1), n_ex)
         self.extra_shots_cb.setToolTip(t("meta_extra_shots_tip"))
-        self.extra_shots_cb.setMinimumWidth(96)
+        self.extra_shots_cb.setMinimumWidth(165)
 
         self.video_mode_cb = QComboBox(matrix_frame)
         self.video_mode_cb.addItem(t("meta_video_stream"), "stream")
@@ -813,7 +788,7 @@ class MetadataSettingsWidget(QWidget):
             matrix_lay.addWidget(lbl, row_idx, 0)
             matrix_lay.addWidget(chk, row_idx, 1)
             if fkey == "screenshot":
-                ex_val = max(0, min(3, int(f_cfg.get("extra_count", 0) or 0)))
+                ex_val = max(0, min(2, int(f_cfg.get("extra_count", 0) or 0)))
                 ex_idx = self.extra_shots_cb.findData(ex_val)
                 self.extra_shots_cb.setCurrentIndex(ex_idx if ex_idx >= 0 else 0)
                 shot_wrap = QWidget(matrix_frame)
@@ -857,19 +832,9 @@ class MetadataSettingsWidget(QWidget):
 
         self._adv_dlg = _ConfirmSubDialog(self.window(), lambda: self._confirm_close_subdialog())
         self._adv_dlg.setWindowTitle(t("adv_settings_title"))
-        self._adv_dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
-        self._adv_dlg.setAttribute(Qt.WA_TranslucentBackground, True)
         self._adv_dlg.setWindowModality(Qt.WindowModal)
         self._adv_dlg.setMinimumWidth(1000)
-        adv_outer = QVBoxLayout(self._adv_dlg)
-        adv_outer.setContentsMargins(0, 0, 0, 0)
-        adv_card = QFrame(self._adv_dlg)
-        adv_card.setObjectName("FramelessCard")
-        adv_card.setStyleSheet(
-            "QFrame#FramelessCard { background-color: #16181e; border: 1px solid #353b4a; border-radius: 9px; }"
-        )
-        adv_outer.addWidget(adv_card)
-        adv_dlg_lay = QVBoxLayout(adv_card)
+        adv_dlg_lay = QVBoxLayout(self._adv_dlg)
         adv_dlg_lay.setContentsMargins(16, 14, 16, 14)
         adv_dlg_lay.setSpacing(10)
         adv_dlg_lay.addWidget(self.adv_section, 1)
@@ -927,7 +892,7 @@ class MetadataSettingsWidget(QWidget):
                             self.video_mode_cb.setCurrentIndex(vm_idx)
                 combo.set_sources(f_cfg.get("sources", default_srcs))
                 if fkey == "screenshot":
-                    ex_val = max(0, min(3, int(f_cfg.get("extra_count", 0) or 0)))
+                    ex_val = max(0, min(2, int(f_cfg.get("extra_count", 0) or 0)))
                     ex_idx = self.extra_shots_cb.findData(ex_val)
                     self.extra_shots_cb.setCurrentIndex(ex_idx if ex_idx >= 0 else 0)
 
@@ -1038,7 +1003,7 @@ class MetadataSettingsWidget(QWidget):
                 "sources": combo.selected_sources(),
             }
             if fkey == "screenshot":
-                entry["extra_count"] = max(0, min(3, int(self.extra_shots_cb.currentData() or 0)))
+                entry["extra_count"] = max(0, min(2, int(self.extra_shots_cb.currentData() or 0)))
             elif fkey == "video":
                 entry["mode"] = self.video_mode_cb.currentData() or "stream"
             out[fkey] = entry

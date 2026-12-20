@@ -581,6 +581,39 @@ class MainActionsMixin:
         else:
             self._scan_all_platforms()
 
+    def _open_scan_platforms_dialog(self) -> None:
+        from dialogs.platforms import ScanPlatformsDialog
+        dlg = ScanPlatformsDialog(self, self.db)
+        if dlg.exec() != QDialog.Accepted or not dlg.selected_ids:
+            return
+        sel_roots = set(dlg.selected_ids)
+        all_plats = self.db.list_platforms()
+        children_map: dict[int, list[int]] = {}
+        for p in all_plats:
+            pid_up = p["parent_id"] if "parent_id" in p.keys() else None
+            if pid_up:
+                children_map.setdefault(int(pid_up), []).append(int(p["id"]))
+        to_scan: list[int] = []
+        seen: set[int] = set()
+        q = list(sel_roots)
+        while q:
+            cid = q.pop(0)
+            if cid in seen:
+                continue
+            seen.add(cid)
+            to_scan.append(cid)
+            q.extend(children_map.get(cid, []))
+        added, removed = 0, 0
+        for pid in to_scan:
+            res = self.db.scan_platform(pid)
+            added += res["added"]
+            removed += res["removed"]
+        self.reload_platforms()
+        self.reload_games()
+        QMessageBox.information(
+            self, t("scan_plat_title"), t("scan_all_done", added=added, removed=removed)
+        )
+
     def _scan_all_platforms(self) -> None:
         added, removed = 0, 0
         for p in self.db.list_platforms():

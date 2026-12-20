@@ -184,8 +184,8 @@ class PlatformDialog(QDialog):
         else:
             title = t("plat_new_sub_title", name=parent_plat["name"]) if parent_plat else t("plat_new_title")
         self.setWindowTitle(title)
-        self.resize(1060, 650)
-        self.setMinimumSize(940, 580)
+        self.resize(1060, 690)
+        self.setMinimumSize(940, 620)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 12, 14, 12)
@@ -423,10 +423,9 @@ class PlatformDialog(QDialog):
         self._refresh_logo_preview()
         logo_form.addRow(t("plat_logo_preview_lbl"), logo_prev_wrap)
         sec_logo_lay.addLayout(logo_form)
-        left_col.addStretch(1)
 
-        # --- Colonna Destra 1: Video ---
-        _, sec_vid_lay, _ = _make_section(t("plat_sec_video"), right_col)
+        # --- Colonna Sinistra 4: Preferenza Metadati Video ---
+        _, sec_vid_lay, _ = _make_section(t("plat_sec_video"), left_col)
         vid_form = QFormLayout()
         vid_form.setContentsMargins(0, 0, 0, 0)
         vid_form.setSpacing(6)
@@ -451,8 +450,9 @@ class PlatformDialog(QDialog):
             self.video_mode_cb.setToolTip(t("plat_video_inherited"))
         vid_form.addRow(t("plat_video_lbl"), self.video_mode_cb)
         sec_vid_lay.addLayout(vid_form)
+        left_col.addStretch(1)
 
-        # --- Colonna Destra 2: Emulatore ---
+        # --- Colonna Destra: Emulatore ---
         _, sec_emu_lay, sec_emu_ttl = _make_section(t("plat_sec_emulator"), right_col, stretch=1)
         sec_emu_ttl.setVisible(False)
         hdr = QHBoxLayout()
@@ -950,10 +950,11 @@ class PlatformManagerDialog(QDialog):
         self.db = db
         self.changed = False
         self.setWindowTitle(t("act_plats"))
-        self.resize(880, 480)
-        self.setMinimumWidth(840)
+        self.resize(760, 500)
+        self.setMinimumWidth(680)
 
-        lay = QHBoxLayout(self)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
         self.tree_w = QTreeWidget()
         self.tree_w.setHeaderHidden(True)
         self.tree_w.setIndentation(20)
@@ -981,46 +982,30 @@ class PlatformManagerDialog(QDialog):
         self.list_w = self.tree_w
         lay.addWidget(self.tree_w, 1)
 
-        col = QVBoxLayout()
-        col.setSpacing(6)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        btn_row.addStretch(1)
         _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
-        self.new_btn = QPushButton(t("plat_new_plat_btn"))
-        self.new_btn.clicked.connect(self._new)
-        self.scan_all_btn = QPushButton(t("act_scan_all"))
-        self.scan_all_btn.clicked.connect(self._scan_all)
-        col.addWidget(self.new_btn)
-        col.addWidget(self.scan_all_btn)
-
-        col.addSpacing(10)
-        sep = QFrame()
-        sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet("background-color: #2b303c; max-height: 1px; border: none;")
-        col.addWidget(sep)
-        col.addSpacing(10)
 
         self.edit_btn = QPushButton(t("plat_edit_plat_btn"))
         self.edit_btn.setStyleSheet(_btn_dis_css)
         self.edit_btn.clicked.connect(self._edit)
-        self.scan_btn = QPushButton(t("plat_scan_plat_btn"))
-        self.scan_btn.setStyleSheet(_btn_dis_css)
-        self.scan_btn.clicked.connect(self._scan)
         self.del_btn = QPushButton(t("plat_ctx_del"))
         self.del_btn.setStyleSheet(_btn_dis_css)
         self.del_btn.clicked.connect(self._delete)
-        for b in (self.edit_btn, self.scan_btn, self.del_btn):
-            col.addWidget(b)
-        col.addStretch(1)
         close_b = QPushButton(t("dlg_btn_close"))
+        close_b.setObjectName("AccentButton")
         close_b.clicked.connect(self.accept)
-        col.addWidget(close_b)
-        lay.addLayout(col)
+        btn_row.addWidget(self.edit_btn)
+        btn_row.addWidget(self.del_btn)
+        btn_row.addWidget(close_b)
+        lay.addLayout(btn_row)
 
         self._reload()
 
     def _sync_action_buttons(self) -> None:
         has_sel = self._selected_id() is not None
         self.edit_btn.setEnabled(has_sel)
-        self.scan_btn.setEnabled(has_sel)
         self.del_btn.setEnabled(has_sel)
 
     def _reload(self) -> None:
@@ -1194,6 +1179,115 @@ class PlatformManagerDialog(QDialog):
         menu.addSeparator()
         menu.addAction(t("plat_ctx_del"), self._delete)
         menu.exec(self.tree_w.viewport().mapToGlobal(pos))
+
+
+class ScanPlatformsDialog(QDialog):
+    """Finestra per scegliere quali piattaforme scansionare (o Tutte di default)."""
+
+    def __init__(self, parent: QWidget, db: Database):
+        super().__init__(parent)
+        self.db = db
+        self.selected_ids: list[int] = []
+        self.setWindowTitle(t("act_scan_all"))
+        self.resize(460, 500)
+        self.setMinimumSize(400, 380)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        hint = QLabel(t("scan_select_hint"))
+        hint.setObjectName("MutedHint")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+
+        card = QFrame()
+        card.setObjectName("ScanPlatsCard")
+        card.setStyleSheet(
+            "QFrame#ScanPlatsCard { background-color: #191d26; border: 1px solid #2b313e; border-radius: 10px; }"
+        )
+        card_lay = QVBoxLayout(card)
+        card_lay.setContentsMargins(12, 10, 12, 10)
+        card_lay.setSpacing(6)
+
+        self._all_chk = QCheckBox(t("all_platforms"))
+        self._all_chk.setCursor(Qt.PointingHandCursor)
+        self._all_chk.setStyleSheet("font-weight: bold; font-size: 13px; color: #f58a1f;")
+        self._all_chk.setChecked(True)
+        card_lay.addWidget(self._all_chk)
+
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet("background-color: #2b313e; border: none;")
+        card_lay.addWidget(sep)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        body = QWidget()
+        body.setStyleSheet("background: transparent;")
+        body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(2, 2, 4, 2)
+        body_lay.setSpacing(6)
+
+        self._plat_chks: list[tuple[int, QCheckBox]] = []
+        all_plats = db.list_platforms()
+        for p in all_plats:
+            if "parent_id" in p.keys() and p["parent_id"]:
+                continue
+            chk = QCheckBox(p["name"])
+            chk.setCursor(Qt.PointingHandCursor)
+            chk.setChecked(True)
+            if p["icon_path"]:
+                icon_abs = db.resolve(p["icon_path"])
+                if icon_abs and os.path.isfile(icon_abs):
+                    chk.setIcon(QIcon(icon_abs))
+            body_lay.addWidget(chk)
+            self._plat_chks.append((int(p["id"]), chk))
+        body_lay.addStretch(1)
+        scroll.setWidget(body)
+        card_lay.addWidget(scroll, 1)
+        lay.addWidget(card, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self._run_btn = QPushButton(t("scan_btn_run"))
+        self._run_btn.setObjectName("AccentButton")
+        self._run_btn.setCursor(Qt.PointingHandCursor)
+        self._run_btn.clicked.connect(self._accept_selection)
+        cancel_btn = QPushButton(t("dlg_btn_cancel"))
+        cancel_btn.setCursor(Qt.PointingHandCursor)
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(self._run_btn)
+        btn_row.addWidget(cancel_btn)
+        lay.addLayout(btn_row)
+
+        def _sync_run_btn() -> None:
+            self._run_btn.setEnabled(any(c.isChecked() for _, c in self._plat_chks))
+
+        def _on_all_toggled(checked: bool) -> None:
+            for _, c in self._plat_chks:
+                c.blockSignals(True)
+                c.setChecked(checked)
+                c.blockSignals(False)
+            _sync_run_btn()
+
+        def _on_one_toggled(_checked: bool) -> None:
+            all_on = bool(self._plat_chks) and all(c.isChecked() for _, c in self._plat_chks)
+            self._all_chk.blockSignals(True)
+            self._all_chk.setChecked(all_on)
+            self._all_chk.blockSignals(False)
+            _sync_run_btn()
+
+        self._all_chk.toggled.connect(_on_all_toggled)
+        for _, c in self._plat_chks:
+            c.toggled.connect(_on_one_toggled)
+        _sync_run_btn()
+
+    def _accept_selection(self) -> None:
+        self.selected_ids = [pid for pid, chk in self._plat_chks if chk.isChecked()]
+        self.accept()
 
 
 # --------------------------------------------------------------------------

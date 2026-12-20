@@ -14,8 +14,9 @@ import time
 from typing import Optional
 
 import requests
-from PySide6.QtCore import QObject, QPointF, QRect, QRectF, QRunnable, QSize, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtCore import QByteArray, QObject, QPointF, QRect, QRectF, QRunnable, QSize, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -361,12 +362,28 @@ class AppearanceDialog(QDialog):
         self._blur_save_timer.timeout.connect(self._emit_apply)
 
         self.setWindowTitle(t("app_title"))
-        self.resize(640, 470)
+        self.resize(680, 620)
+        self.setMinimumSize(620, 560)
 
         lay = QVBoxLayout(self)
-        lay.setSpacing(14)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(10)
 
-        # 0) Profilo salvato (Profilo Default non modificabile)
+        def _make_sec_card(title_text: str = "") -> tuple[QFrame, QVBoxLayout, Optional[QLabel]]:
+            card = QFrame()
+            card.setObjectName("AppSectionCard")
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(14, 10, 14, 12)
+            c_lay.setSpacing(8)
+            ttl = None
+            if title_text:
+                ttl = QLabel(title_text)
+                ttl.setObjectName("AppSectionTitle")
+                c_lay.addWidget(ttl)
+            return card, c_lay, ttl
+
+        # 1) Sezione Profilo e Tema
+        self.top_frame, top_lay, _ = _make_sec_card()
         prof_row = QHBoxLayout()
         prof_lbl = QLabel(t("app_profile_lbl"))
         prof_lbl.setStyleSheet("font-weight: bold;")
@@ -374,9 +391,8 @@ class AppearanceDialog(QDialog):
         self.profile_cb.currentIndexChanged.connect(self._on_profile_changed)
         prof_row.addWidget(prof_lbl)
         prof_row.addWidget(self.profile_cb, 1)
-        lay.addLayout(prof_row)
+        top_lay.addLayout(prof_row)
 
-        # 1) Tema (Scuro / Bianco)
         theme_row = QHBoxLayout()
         theme_lbl = QLabel(t("app_theme_lbl"))
         theme_lbl.setStyleSheet("font-weight: bold;")
@@ -390,14 +406,14 @@ class AppearanceDialog(QDialog):
         self.theme_cb.currentIndexChanged.connect(self._on_theme_changed)
         theme_row.addWidget(theme_lbl)
         theme_row.addWidget(self.theme_cb, 1)
-        lay.addLayout(theme_row)
+        top_lay.addLayout(theme_row)
+        lay.addWidget(self.top_frame)
 
-        # 2) Colore/Sfondo unificato + per le 3 sezioni (cornice dinamica con accent_color)
-        self.bg_frame = QGroupBox(t("app_bg_group"))
-        self.bg_frame.setObjectName("BgGroupBox")
-        bg_grid = QGridLayout(self.bg_frame)
-        bg_grid.setContentsMargins(10, 12, 10, 10)
-        bg_grid.setVerticalSpacing(8)
+        # 2) Sezione Sfondo (Sfondo sfocato dinamico in alto + sfondi statici/uniformato sotto)
+        self.bg_frame, bg_card_lay, self._bg_title_lbl = _make_sec_card(t("app_bg_group"))
+        bg_grid = QGridLayout()
+        bg_grid.setContentsMargins(0, 0, 0, 0)
+        bg_grid.setVerticalSpacing(7)
         bg_grid.setHorizontalSpacing(8)
         self._bg_labels: dict[str, tuple[QFrame, QLabel]] = {}
         self._bg_clear_btns: dict[str, QPushButton] = {}
@@ -420,12 +436,79 @@ class AppearanceDialog(QDialog):
             box.setMinimumWidth(160)
             return box, sw, lb
 
+        # Sfondo sfocato dinamico IN ALTO
+        dyn_hdr = QWidget()
+        dyn_hdr_hl = QHBoxLayout(dyn_hdr)
+        dyn_hdr_hl.setContentsMargins(0, 0, 0, 0)
+        dyn_hdr_hl.setSpacing(12)
+        self.dyn_blur_cb = QCheckBox(t("app_bg_dynamic_blur"))
+        self.dyn_blur_cb.setStyleSheet("font-weight: bold;")
+        self.dyn_blur_cb.setChecked(bool(self.config.get("bg_dynamic_blur", True)))
+        self.dyn_blur_cb.toggled.connect(self._on_dyn_blur_toggled)
+        self.dyn_left_cb = QCheckBox(t("app_bg_dyn_left"))
+        self.dyn_left_cb.setChecked(bool(self.config.get("bg_dynamic_left", False)))
+        self.dyn_left_cb.toggled.connect(lambda c: self._on_dyn_section_toggled("bg_dynamic_left", c))
+        self.dyn_center_cb = QCheckBox(t("app_bg_dyn_center"))
+        self.dyn_center_cb.setChecked(bool(self.config.get("bg_dynamic_center", True)))
+        self.dyn_center_cb.toggled.connect(lambda c: self._on_dyn_section_toggled("bg_dynamic_center", c))
+        self.dyn_right_cb = QCheckBox(t("app_bg_dyn_right"))
+        self.dyn_right_cb.setChecked(bool(self.config.get("bg_dynamic_right", True)))
+        self.dyn_right_cb.toggled.connect(lambda c: self._on_dyn_section_toggled("bg_dynamic_right", c))
+        dyn_hdr_hl.addWidget(self.dyn_blur_cb)
+        dyn_hdr_hl.addWidget(self.dyn_left_cb)
+        dyn_hdr_hl.addWidget(self.dyn_center_cb)
+        dyn_hdr_hl.addWidget(self.dyn_right_cb)
+        dyn_hdr_hl.addStretch(1)
+        bg_grid.addWidget(dyn_hdr, 0, 0, 1, 5)
+        self._dyn_section_cbs = [self.dyn_left_cb, self.dyn_center_cb, self.dyn_right_cb]
+
+        dyn_row = QWidget()
+        dyn_hl = QHBoxLayout(dyn_row)
+        dyn_hl.setContentsMargins(20, 0, 0, 0)
+        dyn_hl.setSpacing(10)
+        self._dyn_blur_lbl = QLabel(t("app_bg_blur_radius"))
+        self._dyn_blur_slider = QSlider(Qt.Horizontal)
+        self._dyn_blur_slider.setRange(8, 80)
+        self._dyn_blur_slider.setValue(int(self.config.get("bg_dynamic_blur_radius", 36) or 36))
+        self._dyn_blur_slider.valueChanged.connect(self._on_blur_radius_changed)
+        self._dyn_blur_slider.sliderReleased.connect(self._on_blur_slider_released)
+        self._dyn_blur_val = QLabel(f"{self._dyn_blur_slider.value()} px")
+        self._dyn_blur_val.setMinimumWidth(42)
+
+        self._dyn_int_lbl = QLabel(t("app_bg_blur_intensity"))
+        self._dyn_int_slider = QSlider(Qt.Horizontal)
+        self._dyn_int_slider.setRange(10, 80)
+        self._dyn_int_slider.setValue(int(self.config.get("bg_dynamic_blur_intensity", 50) or 50))
+        self._dyn_int_slider.valueChanged.connect(self._on_blur_intensity_changed)
+        self._dyn_int_slider.sliderReleased.connect(self._on_blur_slider_released)
+        self._dyn_int_val = QLabel(f"{self._dyn_int_slider.value()}%")
+        self._dyn_int_val.setMinimumWidth(36)
+
+        dyn_hl.addWidget(self._dyn_blur_lbl)
+        dyn_hl.addWidget(self._dyn_blur_slider, 1)
+        dyn_hl.addWidget(self._dyn_blur_val)
+        dyn_hl.addSpacing(8)
+        dyn_hl.addWidget(self._dyn_int_lbl)
+        dyn_hl.addWidget(self._dyn_int_slider, 1)
+        dyn_hl.addWidget(self._dyn_int_val)
+        bg_grid.addWidget(dyn_row, 1, 0, 1, 5)
+        self._dyn_blur_controls = [
+            self._dyn_blur_lbl, self._dyn_blur_slider, self._dyn_blur_val,
+            self._dyn_int_lbl, self._dyn_int_slider, self._dyn_int_val,
+        ]
+
+        # Linea divisoria leggera tra sfocatura dinamica e sfondi statici
+        self._bg_sep = QFrame()
+        self._bg_sep.setFixedHeight(1)
+        bg_grid.addWidget(self._bg_sep, 2, 0, 1, 5)
+
         sections = (
             ("bg_left", "bg_color_left", t("app_bg_left")),
             ("bg_center", "bg_color_center", t("app_bg_center")),
             ("bg_right", "bg_color_right", t("app_bg_right")),
         )
-        for row_idx, (img_key, col_key, caption) in enumerate(sections):
+        for offset_idx, (img_key, col_key, caption) in enumerate(sections):
+            row_idx = offset_idx + 3
             lbl = QLabel(caption)
             lbl.setStyleSheet("font-weight: bold;")
             val_box, sw, path_lbl = _make_val_cell()
@@ -462,82 +545,24 @@ class AppearanceDialog(QDialog):
         u_clear_btn.setToolTip(t("app_bg_clear"))
         u_clear_btn.setFixedWidth(36)
         u_clear_btn.clicked.connect(lambda _c=False: self._clear_bg("bg_unified", "bg_color_unified"))
-        bg_grid.addWidget(self.unified_cb, 3, 0)
-        bg_grid.addWidget(u_box, 3, 1)
-        bg_grid.addWidget(u_color_btn, 3, 2)
-        bg_grid.addWidget(u_browse_btn, 3, 3)
-        bg_grid.addWidget(u_clear_btn, 3, 4)
+        bg_grid.addWidget(self.unified_cb, 6, 0)
+        bg_grid.addWidget(u_box, 6, 1)
+        bg_grid.addWidget(u_color_btn, 6, 2)
+        bg_grid.addWidget(u_browse_btn, 6, 3)
+        bg_grid.addWidget(u_clear_btn, 6, 4)
         self._bg_labels["bg_unified"] = (u_sw, u_path_lbl)
         self._bg_clear_btns["bg_unified"] = u_clear_btn
         self._unified_controls.extend([u_box, u_color_btn, u_browse_btn, u_clear_btn])
 
-        # Sfondo sfocato dinamico (LaunchBox / Playnite) + scelta sezioni SX / Centrale / DX
-        dyn_hdr = QWidget()
-        dyn_hdr_hl = QHBoxLayout(dyn_hdr)
-        dyn_hdr_hl.setContentsMargins(0, 0, 0, 0)
-        dyn_hdr_hl.setSpacing(12)
-        self.dyn_blur_cb = QCheckBox(t("app_bg_dynamic_blur"))
-        self.dyn_blur_cb.setStyleSheet("font-weight: bold;")
-        self.dyn_blur_cb.setChecked(bool(self.config.get("bg_dynamic_blur", True)))
-        self.dyn_blur_cb.toggled.connect(self._on_dyn_blur_toggled)
-        self.dyn_left_cb = QCheckBox(t("app_bg_dyn_left"))
-        self.dyn_left_cb.setChecked(bool(self.config.get("bg_dynamic_left", False)))
-        self.dyn_left_cb.toggled.connect(lambda c: self._on_dyn_section_toggled("bg_dynamic_left", c))
-        self.dyn_center_cb = QCheckBox(t("app_bg_dyn_center"))
-        self.dyn_center_cb.setChecked(bool(self.config.get("bg_dynamic_center", True)))
-        self.dyn_center_cb.toggled.connect(lambda c: self._on_dyn_section_toggled("bg_dynamic_center", c))
-        self.dyn_right_cb = QCheckBox(t("app_bg_dyn_right"))
-        self.dyn_right_cb.setChecked(bool(self.config.get("bg_dynamic_right", True)))
-        self.dyn_right_cb.toggled.connect(lambda c: self._on_dyn_section_toggled("bg_dynamic_right", c))
-        dyn_hdr_hl.addWidget(self.dyn_blur_cb)
-        dyn_hdr_hl.addWidget(self.dyn_left_cb)
-        dyn_hdr_hl.addWidget(self.dyn_center_cb)
-        dyn_hdr_hl.addWidget(self.dyn_right_cb)
-        dyn_hdr_hl.addStretch(1)
-        bg_grid.addWidget(dyn_hdr, 4, 0, 1, 5)
-        self._dyn_section_cbs = [self.dyn_left_cb, self.dyn_center_cb, self.dyn_right_cb]
-
-        dyn_row = QWidget()
-        dyn_hl = QHBoxLayout(dyn_row)
-        dyn_hl.setContentsMargins(20, 0, 0, 0)
-        dyn_hl.setSpacing(10)
-        self._dyn_blur_lbl = QLabel(t("app_bg_blur_radius"))
-        self._dyn_blur_slider = QSlider(Qt.Horizontal)
-        self._dyn_blur_slider.setRange(8, 80)
-        self._dyn_blur_slider.setValue(int(self.config.get("bg_dynamic_blur_radius", 36) or 36))
-        self._dyn_blur_slider.valueChanged.connect(self._on_blur_radius_changed)
-        self._dyn_blur_slider.sliderReleased.connect(self._on_blur_slider_released)
-        self._dyn_blur_val = QLabel(f"{self._dyn_blur_slider.value()} px")
-        self._dyn_blur_val.setMinimumWidth(42)
-
-        self._dyn_int_lbl = QLabel(t("app_bg_blur_intensity"))
-        self._dyn_int_slider = QSlider(Qt.Horizontal)
-        self._dyn_int_slider.setRange(10, 80)
-        self._dyn_int_slider.setValue(int(self.config.get("bg_dynamic_blur_intensity", 50) or 50))
-        self._dyn_int_slider.valueChanged.connect(self._on_blur_intensity_changed)
-        self._dyn_int_slider.sliderReleased.connect(self._on_blur_slider_released)
-        self._dyn_int_val = QLabel(f"{self._dyn_int_slider.value()}%")
-        self._dyn_int_val.setMinimumWidth(36)
-
-        dyn_hl.addWidget(self._dyn_blur_lbl)
-        dyn_hl.addWidget(self._dyn_blur_slider, 1)
-        dyn_hl.addWidget(self._dyn_blur_val)
-        dyn_hl.addSpacing(8)
-        dyn_hl.addWidget(self._dyn_int_lbl)
-        dyn_hl.addWidget(self._dyn_int_slider, 1)
-        dyn_hl.addWidget(self._dyn_int_val)
-        bg_grid.addWidget(dyn_row, 5, 0, 1, 5)
-        self._dyn_blur_controls = [
-            self._dyn_blur_lbl, self._dyn_blur_slider, self._dyn_blur_val,
-            self._dyn_int_lbl, self._dyn_int_slider, self._dyn_int_val,
-        ]
-
         bg_grid.setColumnStretch(1, 1)
+        bg_card_lay.addLayout(bg_grid)
         lay.addWidget(self.bg_frame)
 
-        # 3) Colore selezione e linee divisorie (righe uniformi)
+        # 3) Sezione Colori selezione e barre/schede
+        self.colors_frame, colors_card_lay, self._colors_title_lbl = _make_sec_card(t("app_colors_group"))
         line_grid = QGridLayout()
-        line_grid.setVerticalSpacing(8)
+        line_grid.setContentsMargins(0, 0, 0, 0)
+        line_grid.setVerticalSpacing(7)
         line_grid.setHorizontalSpacing(8)
         self._line_labels: dict[str, tuple[QFrame, QLabel]] = {}
         self._line_clear_btns: dict[str, QPushButton] = {}
@@ -578,7 +603,8 @@ class AppearanceDialog(QDialog):
             self._line_labels[key] = (sw, val_lbl)
             self._line_clear_btns[key] = clear_btn
         line_grid.setColumnStretch(1, 1)
-        lay.addLayout(line_grid)
+        colors_card_lay.addLayout(line_grid)
+        lay.addWidget(self.colors_frame)
 
         lay.addStretch(1)
 
@@ -656,52 +682,59 @@ class AppearanceDialog(QDialog):
             dis_bg = "#e5e8ef" if cur_theme == "light" else "#12151c"
             dis_fg = "#9ca3af" if cur_theme == "light" else "#4b5263"
             dis_bd = "#d1d5db" if cur_theme == "light" else "#1e222e"
+            sec_bg = "#f1f4f9" if cur_theme == "light" else "#191d26"
+            sec_bd = "#d5dce6" if cur_theme == "light" else "#2b313e"
+            sep_col = "#d9e0ea" if cur_theme == "light" else "#282e3b"
+            sec_css = (
+                f"QFrame#AppSectionCard {{ background-color: {sec_bg}; border: 1px solid {sec_bd}; border-radius: 10px; }}"
+            )
             self.setStyleSheet(
                 f"QPushButton:disabled {{ background-color: {dis_bg}; color: {dis_fg}; border-color: {dis_bd}; }} "
                 f"QLabel:disabled, QCheckBox:disabled {{ color: {dis_fg}; }} "
                 f"QCheckBox::indicator:disabled {{ background-color: {dis_bg}; border-color: {dis_bd}; }}"
             )
-            self.bg_frame.setStyleSheet(
-                f"QGroupBox#BgGroupBox {{"
-                f" border: 1px solid {acc};"
-                f" border-radius: 6px;"
-                f" margin-top: 10px;"
-                f" padding-top: 8px;"
-                f" background-color: transparent;"
-                f"}}"
-                f"QGroupBox#BgGroupBox::title {{"
-                f" subcontrol-origin: margin;"
-                f" subcontrol-position: top left;"
-                f" left: 10px;"
-                f" padding: 0 6px;"
-                f" color: {acc};"
-                f" font-weight: bold;"
-                f"}}"
-            )
+            for frm in (self.top_frame, self.bg_frame, self.colors_frame):
+                frm.setStyleSheet(sec_css)
+            for lbl in (getattr(self, "_bg_title_lbl", None), getattr(self, "_colors_title_lbl", None)):
+                if lbl is not None:
+                    lbl.setStyleSheet(
+                        f"font-size: 13px; font-weight: 700; color: {acc}; background: transparent;"
+                    )
+            if getattr(self, "_bg_sep", None) is not None:
+                self._bg_sep.setStyleSheet(f"background-color: {sep_col}; border: none;")
 
         unified = bool(self.config.get("bg_unified_enabled", False))
         dyn_blur = bool(self.config.get("bg_dynamic_blur", True))
-        dyn_l = dyn_blur and bool(self.config.get("bg_dynamic_left", False))
-        dyn_c = dyn_blur and bool(self.config.get("bg_dynamic_center", True))
-        dyn_r = dyn_blur and bool(self.config.get("bg_dynamic_right", True))
+        eff_dyn_blur = dyn_blur and (not unified)
+        dyn_l = eff_dyn_blur and bool(self.config.get("bg_dynamic_left", False))
+        dyn_c = eff_dyn_blur and bool(self.config.get("bg_dynamic_center", True))
+        dyn_r = eff_dyn_blur and bool(self.config.get("bg_dynamic_right", True))
         any_dyn = dyn_l or dyn_c or dyn_r
         dyn_sec_map = {"bg_left": dyn_l, "bg_center": dyn_c, "bg_right": dyn_r}
 
         if hasattr(self, "unified_cb"):
             self.unified_cb.blockSignals(True)
             self.unified_cb.setChecked(unified)
-            self._set_trash_enabled(self.unified_cb, not any_dyn)
+            self._set_trash_enabled(self.unified_cb, True)
             self.unified_cb.blockSignals(False)
         for w in self._unified_controls:
-            self._set_trash_enabled(w, (not any_dyn) and unified)
+            self._set_trash_enabled(w, unified)
         for ik, row_ws in self._per_section_rows.items():
-            row_on = (not dyn_sec_map[ik]) and (any_dyn or (not unified))
+            row_on = (not unified) and (not dyn_sec_map[ik])
             for w in row_ws:
                 self._set_trash_enabled(w, row_on)
 
         if hasattr(self, "dyn_blur_cb"):
+            if eff_dyn_blur and not any_dyn:
+                self.config.data["bg_dynamic_center"] = True
+                dyn_c = True
+                any_dyn = True
+                dyn_sec_map["bg_center"] = True
+                for w in self._per_section_rows.get("bg_center", []):
+                    self._set_trash_enabled(w, False)
             self.dyn_blur_cb.blockSignals(True)
             self.dyn_blur_cb.setChecked(dyn_blur)
+            self._set_trash_enabled(self.dyn_blur_cb, not unified)
             self.dyn_blur_cb.blockSignals(False)
             for cb, key in (
                 (self.dyn_left_cb, "bg_dynamic_left"),
@@ -711,7 +744,7 @@ class AppearanceDialog(QDialog):
                 cb.blockSignals(True)
                 cb.setChecked(bool(self.config.get(key, key != "bg_dynamic_left")))
                 cb.blockSignals(False)
-                self._set_trash_enabled(cb, dyn_blur)
+                self._set_trash_enabled(cb, eff_dyn_blur)
             rad = int(self.config.get("bg_dynamic_blur_radius", 36) or 36)
             inten = int(self.config.get("bg_dynamic_blur_intensity", 50) or 50)
             self._dyn_blur_slider.blockSignals(True)
@@ -796,9 +829,29 @@ class AppearanceDialog(QDialog):
 
     def _on_dyn_blur_toggled(self, checked: bool) -> None:
         self.config.data["bg_dynamic_blur"] = bool(checked)
+        if checked and not any(
+            bool(self.config.get(k, k != "bg_dynamic_left"))
+            for k in ("bg_dynamic_left", "bg_dynamic_center", "bg_dynamic_right")
+        ):
+            self.config.data["bg_dynamic_center"] = True
         self._emit_apply()
 
     def _on_dyn_section_toggled(self, key: str, checked: bool) -> None:
+        if not checked and bool(self.config.get("bg_dynamic_blur", True)):
+            others = [k for k in ("bg_dynamic_left", "bg_dynamic_center", "bg_dynamic_right") if k != key]
+            if not any(bool(self.config.get(k, k != "bg_dynamic_left")) for k in others):
+                cb_map = {
+                    "bg_dynamic_left": self.dyn_left_cb,
+                    "bg_dynamic_center": self.dyn_center_cb,
+                    "bg_dynamic_right": self.dyn_right_cb,
+                }
+                cb = cb_map.get(key)
+                if cb is not None:
+                    cb.blockSignals(True)
+                    cb.setChecked(True)
+                    cb.blockSignals(False)
+                self.config.data[key] = True
+                return
         self.config.data[key] = bool(checked)
         self._emit_apply()
 
@@ -1439,141 +1492,38 @@ class HiddenGamesDialog(QDialog):
         self._reload()
 
 
+_MATERIAL_ICON_SVGS: dict[str, str] = {
+    "new_platform": '<path d="M20 6h-8l-2-2H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-1 8h-3v3h-2v-3h-3v-2h3V9h2v3h3v2z"/>',
+    "refresh": '<path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>',
+    "gamepad": '<path d="m21.58 16.09-1.09-7.66A3.996 3.996 0 0 0 16.53 5H7.47C5.48 5 3.79 6.46 3.51 8.43l-1.09 7.66a2.545 2.545 0 0 0 4.32 2.16L9 16h6l2.25 2.25c.48.48 1.13.75 1.8.75 1.56 0 2.75-1.37 2.53-2.91zM11 11H9v2H8v-2H6v-1h2V8h1v2h2v1zm4-1c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm2 3c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z"/>',
+    "photo_library": '<path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/>',
+    "trophy": '<path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/>',
+    "visibility": '<path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>',
+    "backup": '<path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/>',
+    "tv_console": '<path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/>',
+    "interface": '<path fill-rule="evenodd" d="M3 3v8h8V3H3zm6 6H5V5h4v4zm-6 4v8h8v-8H3zm6 6H5v-4h4v4zm4-16v8h8V3h-8zm6 6h-4V5h4v4zm-6 4v8h8v-8h-8zm6 6h-4v-4h4v4z"/>',
+    "palette": '<path d="M12 2C6.49 2 2 6.49 2 12s4.49 10 10 10a2.5 2.5 0 0 0 2.5-2.5c0-.61-.23-1.2-.64-1.67a.528.528 0 0 1-.13-.33c0-.28.22-.5.5-.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9zm5.5 11c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm-3-4c-.83 0-1.5-.67-1.5-1.5S13.67 6 14.5 6s1.5.67 1.5 1.5S15.33 9 14.5 9zM5 11.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5S7.33 13 6.5 13 5 12.33 5 11.5zm6-4c0 .83-.67 1.5-1.5 1.5S8 8.33 8 7.5 8.67 6 9.5 6s1.5.67 1.5 1.5z"/>',
+    "rounded_corner": '<path d="M19 19h2v2h-2v-2zm0-2h2v-2h-2v2zM3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm0-4h2V3H3v2zm4 0h2V3H7v2zm8 16h2v-2h-2v2zm-4 0h2v-2h-2v2zm4 0h2v-2h-2v2zm-8 0h2v-2H7v2zm-4 0h2v-2H3v2zM21 8c0-2.76-2.24-5-5-5h-5v2h5c1.65 0 3 1.35 3 3v5h2V8z"/>',
+    "lock": '<path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>',
+    "language": '<path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zm6.93 6h-2.95a15.65 15.65 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.92 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14C4.1 13.36 4 12.69 4 12s.1-1.36.26-2h3.38c-.08.66-.14 1.32-.14 2 0 .68.06 1.34.14 2H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.987 7.987 0 0 1 5.08 16zm2.95-8H5.08a7.987 7.987 0 0 1 4.33-3.56A15.65 15.65 0 0 0 8.03 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96zM14.34 14H9.66c-.09-.66-.16-1.32-.16-2 0-.68.07-1.35.16-2h4.68c.09.65.16 1.32.16 2 0 .68-.07 1.34-.16 2zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14c.08-.66.14-1.32.14-2 0-.68-.06-1.34-.14-2h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z"/>',
+    "info": '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>',
+    "guide": '<path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/><path d="M17.5 10.5c.88 0 1.73.09 2.5.26V9.24c-.79-.15-1.64-.24-2.5-.24-1.7 0-3.24.29-4.5.83v1.66c1.13-.64 2.7-.99 4.5-.99zM13 12.49v1.66c1.13-.64 2.7-.99 4.5-.99.88 0 1.73.09 2.5.26V11.9c-.79-.15-1.64-.24-2.5-.24-1.7 0-3.24.3-4.5.83zm4.5 1.84c-1.7 0-3.24.29-4.5.83v1.66c1.13-.64 2.7-.99 4.5-.99.88 0 1.73.09 2.5.26v-1.52c-.79-.16-1.64-.24-2.5-.24z"/>',
+    "link": '<path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/>',
+    "power": '<path d="M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12c0 3.87-3.13 7-7 7A6.995 6.995 0 0 1 7.58 6.58L6.17 5.17A8.932 8.932 0 0 0 3 12c0 4.97 4.03 9 9 9s9-4.03 9-9c0-2.74-1.23-5.18-3.17-6.83z"/>',
+}
+
+
 def _make_settings_icon(kind: str, color: str, size: int = 24) -> QPixmap:
-    """Disegna icone vettoriali uniformate in stile EasyLauncher Android."""
+    """Renderizza le icone Material Filled ufficiali identiche a EasyLauncher Android."""
     scale = 2
     px_size = size * scale
     pm = QPixmap(px_size, px_size)
     pm.fill(Qt.transparent)
+    inner = _MATERIAL_ICON_SVGS.get(kind, _MATERIAL_ICON_SVGS["info"])
+    svg_xml = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{color}">{inner}</svg>'
+    renderer = QSvgRenderer(QByteArray(svg_xml.encode("utf-8")))
     p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    p.scale(px_size / 24.0, px_size / 24.0)
-
-    col = QColor(color)
-    pen = QPen(col, 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-    p.setPen(pen)
-    p.setBrush(Qt.NoBrush)
-
-    if kind == "new_platform":
-        path = QPainterPath()
-        path.moveTo(3, 6)
-        path.lineTo(9.5, 6)
-        path.lineTo(11.5, 8)
-        path.lineTo(21, 8)
-        path.lineTo(21, 19)
-        path.lineTo(3, 19)
-        path.closeSubpath()
-        p.drawPath(path)
-        p.drawLine(QPointF(12, 11), QPointF(12, 16))
-        p.drawLine(QPointF(9.5, 13.5), QPointF(14.5, 13.5))
-    elif kind == "refresh":
-        p.drawArc(QRectF(4.5, 4.5, 15, 15), 40 * 16, 285 * 16)
-        arr = QPainterPath()
-        arr.moveTo(19.5, 4.5)
-        arr.lineTo(19.5, 9.5)
-        arr.lineTo(14.5, 9.5)
-        p.drawPath(arr)
-    elif kind == "gamepad":
-        p.drawRoundedRect(QRectF(2.5, 6.5, 19, 11), 4.5, 4.5)
-        p.drawLine(QPointF(6.5, 12), QPointF(10.5, 12))
-        p.drawLine(QPointF(8.5, 10), QPointF(8.5, 14))
-        p.setBrush(col)
-        p.setPen(Qt.NoPen)
-        p.drawEllipse(QPointF(15.2, 10.7), 1.15, 1.15)
-        p.drawEllipse(QPointF(17.5, 13.0), 1.15, 1.15)
-    elif kind == "photo_library":
-        p.drawRoundedRect(QRectF(3, 4.5, 18, 15), 2.5, 2.5)
-        p.setBrush(col)
-        p.setPen(Qt.NoPen)
-        p.drawEllipse(QPointF(8.2, 9.2), 1.5, 1.5)
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
-        mt = QPainterPath()
-        mt.moveTo(4.5, 17.5)
-        mt.lineTo(9.5, 12.5)
-        mt.lineTo(13, 15.8)
-        mt.lineTo(16, 12.2)
-        mt.lineTo(19.5, 17.5)
-        p.drawPath(mt)
-    elif kind == "trophy":
-        cup = QPainterPath()
-        cup.moveTo(7, 4.5)
-        cup.lineTo(17, 4.5)
-        cup.lineTo(16.2, 11.5)
-        cup.quadTo(12, 15.5, 7.8, 11.5)
-        cup.closeSubpath()
-        p.drawPath(cup)
-        p.drawArc(QRectF(3.5, 5.5, 3.5, 5), 90 * 16, 180 * 16)
-        p.drawArc(QRectF(17, 5.5, 3.5, 5), -90 * 16, 180 * 16)
-        p.drawLine(QPointF(12, 14), QPointF(12, 18.5))
-        p.drawLine(QPointF(8, 19), QPointF(16, 19))
-    elif kind == "visibility":
-        eye = QPainterPath()
-        eye.moveTo(2.5, 12)
-        eye.quadTo(12, 4.5, 21.5, 12)
-        eye.quadTo(12, 19.5, 2.5, 12)
-        p.drawPath(eye)
-        p.drawEllipse(QPointF(12, 12), 2.8, 2.8)
-    elif kind == "backup":
-        p.drawRoundedRect(QRectF(4, 4, 16, 16), 2.2, 2.2)
-        p.drawRect(QRectF(7.5, 4, 9, 5.5))
-        p.drawRect(QRectF(7, 13, 10, 7))
-    elif kind == "tv_console":
-        p.drawRoundedRect(QRectF(3, 4.5, 18, 12.5), 2.2, 2.2)
-        p.drawLine(QPointF(12, 17), QPointF(12, 19.5))
-        p.drawLine(QPointF(8, 19.5), QPointF(16, 19.5))
-    elif kind == "interface":
-        p.drawRoundedRect(QRectF(3.5, 4, 17, 16), 2.5, 2.5)
-        p.drawLine(QPointF(3.5, 9), QPointF(20.5, 9))
-        p.drawLine(QPointF(9.5, 9), QPointF(9.5, 20))
-    elif kind == "palette":
-        p.drawArc(QRectF(3.5, 3.5, 17, 17), -15 * 16, 285 * 16)
-        pal = QPainterPath()
-        pal.moveTo(19.8, 14)
-        pal.quadTo(16, 14, 15.5, 16.5)
-        pal.quadTo(15, 19.5, 12, 20.3)
-        p.drawPath(pal)
-        p.setBrush(col)
-        p.setPen(Qt.NoPen)
-        for dx, dy in ((8.5, 8.5), (12.5, 7.5), (16, 9.5), (7.5, 13)):
-            p.drawEllipse(QPointF(dx, dy), 1.25, 1.25)
-    elif kind == "rounded_corner":
-        p.drawRoundedRect(QRectF(4.5, 4.5, 15, 15), 5.0, 5.0)
-        p.drawRoundedRect(QRectF(8.5, 8.5, 7, 7), 2.0, 2.0)
-    elif kind == "lock":
-        p.drawRoundedRect(QRectF(5, 10.5, 14, 9.5), 2.2, 2.2)
-        p.drawArc(QRectF(8, 4.5, 8, 10), 0, 180 * 16)
-        p.setBrush(col)
-        p.setPen(Qt.NoPen)
-        p.drawEllipse(QPointF(12, 15), 1.3, 1.3)
-    elif kind == "language":
-        p.drawEllipse(QPointF(12, 12), 8.5, 8.5)
-        p.drawEllipse(QPointF(12, 12), 3.8, 8.5)
-        p.drawLine(QPointF(3.8, 12), QPointF(20.2, 12))
-        p.drawLine(QPointF(5.3, 7.5), QPointF(18.7, 7.5))
-        p.drawLine(QPointF(5.3, 16.5), QPointF(18.7, 16.5))
-    elif kind == "guide":
-        bk = QPainterPath()
-        bk.moveTo(12, 6.5)
-        bk.quadTo(7.5, 5, 3.5, 6.5)
-        bk.lineTo(3.5, 18.5)
-        bk.quadTo(7.5, 17, 12, 18.5)
-        bk.quadTo(16.5, 17, 20.5, 18.5)
-        bk.lineTo(20.5, 6.5)
-        bk.quadTo(16.5, 5, 12, 6.5)
-        bk.lineTo(12, 18.5)
-        p.drawPath(bk)
-    elif kind == "link":
-        p.drawRoundedRect(QRectF(3.5, 9, 8.5, 6), 3, 3)
-        p.drawRoundedRect(QRectF(12, 9, 8.5, 6), 3, 3)
-        p.drawLine(QPointF(9.5, 12), QPointF(14.5, 12))
-    else:  # "info"
-        p.drawEllipse(QPointF(12, 12), 8.5, 8.5)
-        p.drawLine(QPointF(12, 11), QPointF(12, 16))
-        p.setBrush(col)
-        p.setPen(Qt.NoPen)
-        p.drawEllipse(QPointF(12, 8), 1.15, 1.15)
-
+    renderer.render(p, QRectF(0, 0, px_size, px_size))
     p.end()
     pm.setDevicePixelRatio(scale)
     return pm
@@ -1600,8 +1550,8 @@ class SettingsMenuDialog(QDialog):
         border_col = "rgba(0,0,0,0.08)" if is_light else "rgba(255,255,255,0.08)"
 
         self.setWindowTitle(t("settings_menu_title"))
-        self.setMinimumSize(720, 520)
-        self.resize(780, 565)
+        self.setMinimumSize(740, 620)
+        self.resize(800, 680)
         self.setStyleSheet(f"QDialog {{ background-color: {bg_surface}; color: {fg_primary}; }}")
 
         root = QVBoxLayout(self)
@@ -1625,20 +1575,42 @@ class SettingsMenuDialog(QDialog):
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         body = QWidget()
         body.setStyleSheet("background: transparent;")
-        grid = QGridLayout(body)
-        grid.setContentsMargins(0, 0, 4, 0)
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(10)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        sections_lay = QVBoxLayout(body)
+        sections_lay.setContentsMargins(0, 0, 4, 0)
+        sections_lay.setSpacing(10)
+
+        sec_bg = "#e8ecf3" if is_light else "#13171f"
+        sec_bd = "#cfd6e3" if is_light else "#2b313e"
+        sec_css = f"QFrame#SettingsGroupCard {{ background-color: {sec_bg}; border: 1px solid {sec_bd}; border-radius: 12px; }}"
+
+        def _make_group(sec_title: str = "") -> QGridLayout:
+            frm = QFrame()
+            frm.setObjectName("SettingsGroupCard")
+            frm.setStyleSheet(sec_css)
+            wrap = QVBoxLayout(frm)
+            wrap.setContentsMargins(10, 8, 10, 10)
+            wrap.setSpacing(8)
+            if sec_title:
+                st = QLabel(sec_title)
+                st.setStyleSheet(f"font-size: 12.5px; font-weight: 700; color: {acc}; background: transparent;")
+                wrap.addWidget(st)
+            g = QGridLayout()
+            g.setContentsMargins(0, 0, 0, 0)
+            g.setHorizontalSpacing(8)
+            g.setVerticalSpacing(8)
+            g.setColumnStretch(0, 1)
+            g.setColumnStretch(1, 1)
+            wrap.addLayout(g)
+            sections_lay.addWidget(frm)
+            return g
 
         card_css = (
             f"QPushButton {{ background-color: {bg_card}; border: 1px solid {border_col}; "
-            f"border-radius: 12px; text-align: left; padding: 0px; }} "
+            f"border-radius: 10px; text-align: left; padding: 0px; }} "
             f"QPushButton:hover {{ background-color: {bg_card_hov}; border: 1px solid {acc}; }}"
         )
 
-        def add_card(row: int, col: int, icon_kind: str, title: str, subtitle: str, callback) -> QLabel:
+        def add_card(target_grid: QGridLayout, row: int, col: int, icon_kind: str, title: str, subtitle: str, callback) -> QLabel:
             btn = QPushButton()
             btn.setCursor(Qt.PointingHandCursor)
             btn.setStyleSheet(card_css)
@@ -1670,7 +1642,7 @@ class SettingsMenuDialog(QDialog):
             blay.addLayout(tcol, 1)
 
             btn.clicked.connect(callback)
-            grid.addWidget(btn, row, col)
+            target_grid.addWidget(btn, row, col)
             return s_lbl
 
         def run_and_close(fn):
@@ -1800,13 +1772,23 @@ class SettingsMenuDialog(QDialog):
         cur_lang_name = dict(self._LANGUAGES).get(self._get_lang(), self._get_lang().upper())
         is_fs = bool(main_win.config.get("start_fullscreen", False))
 
-        add_card(0, 0, "new_platform", t("act_new_plat"), t("set_new_plat_sub"), lambda: run_and_close(main_win._quick_new_platform))
-        add_card(0, 1, "refresh", t("act_scan_all"), t("set_scan_all_sub"), lambda: run_and_close(main_win._scan_all_platforms))
-        add_card(1, 0, "gamepad", t("act_plats"), t("set_plats_sub"), lambda: run_and_close(main_win._open_platforms))
-        add_card(1, 1, "photo_library", t("act_scrape"), t("set_scrape_sub"), lambda: run_and_close(main_win._open_batch_scrape))
-        add_card(2, 0, "trophy", t("act_trophies"), t("set_trophies_sub"), lambda: run_and_close(main_win._open_retroachievements))
-        add_card(2, 1, "visibility", t("act_hidden_games"), t("set_hidden_sub"), lambda: run_and_close(main_win._open_hidden_games))
-        add_card(3, 0, "backup", t("act_backup"), t("set_backup_sub"), lambda: run_and_close(main_win._open_backup_restore))
+        g1 = _make_group(t("set_sec_platforms"))
+        add_card(g1, 0, 0, "new_platform", t("act_new_plat"), t("set_new_plat_sub"), lambda: run_and_close(main_win._quick_new_platform))
+        add_card(g1, 0, 1, "refresh", t("act_scan_all"), t("set_scan_all_sub"), lambda: run_and_close(main_win._open_scan_platforms_dialog))
+        add_card(g1, 1, 0, "photo_library", t("act_scrape"), t("set_scrape_sub"), lambda: run_and_close(main_win._open_batch_scrape))
+        add_card(g1, 1, 1, "gamepad", t("act_plats"), t("set_plats_sub"), lambda: run_and_close(main_win._open_platforms))
+
+        g2 = _make_group(t("set_sec_options"))
+        add_card(g2, 0, 0, "trophy", t("act_trophies").replace("🏆 ", ""), t("set_trophies_sub"), lambda: run_and_close(main_win._open_retroachievements))
+        add_card(g2, 0, 1, "visibility", t("act_hidden_games").replace("👁 ", "").replace("👁️ ", ""), t("set_hidden_sub"), lambda: run_and_close(main_win._open_hidden_games))
+        add_card(g2, 1, 0, "interface", t("menu_interface"), t("set_interface_sub"), open_interface_menu)
+        add_card(g2, 1, 1, "language", t("menu_select_language"), f"{cur_lang_name} — {t('set_lang_sub')}", pick_language)
+        add_card(g2, 2, 0, "info", t("menu_info"), t("set_info_sub"), open_info_menu)
+        add_card(g2, 2, 1, "backup", t("act_backup"), t("set_backup_sub"), lambda: run_and_close(main_win._open_backup_restore))
+
+        bottom_cards = QHBoxLayout()
+        bottom_cards.setContentsMargins(0, 2, 0, 0)
+        bottom_cards.setSpacing(10)
 
         # Card Modalità Console (F11) con spunta integrata "Avvia in Modalità Console"
         bs_card = QPushButton()
@@ -1853,26 +1835,48 @@ class SettingsMenuDialog(QDialog):
         bs_col.addWidget(fs_cb)
         bs_lay.addLayout(bs_col, 1)
         bs_card.clicked.connect(lambda: run_and_close(main_win._open_bigscreen))
-        grid.addWidget(bs_card, 3, 1)
+        bottom_cards.addWidget(bs_card, 1)
 
-        add_card(4, 0, "interface", t("menu_interface"), t("set_interface_sub"), open_interface_menu)
-        add_card(4, 1, "language", t("menu_select_language"), f"{cur_lang_name} — {t('set_lang_sub')}", pick_language)
-        add_card(5, 0, "info", t("menu_info"), t("set_info_sub"), open_info_menu)
-        grid.setRowStretch(6, 1)
+        # Card Esci da EasyLauncher (in rosso, affiancata a Modalità Console)
+        quit_card = QPushButton()
+        quit_card.setCursor(Qt.PointingHandCursor)
+        quit_card.setMinimumHeight(80)
+        quit_card.setStyleSheet(
+            "QPushButton { background-color: rgba(239, 83, 80, 0.08); border: 1px solid rgba(239, 83, 80, 0.35); "
+            "border-radius: 12px; text-align: left; padding: 0px; } "
+            "QPushButton:hover { background-color: rgba(239, 83, 80, 0.17); border: 1px solid #ef5350; }"
+        )
+        qlay = QHBoxLayout(quit_card)
+        qlay.setContentsMargins(12, 8, 12, 8)
+        qlay.setSpacing(12)
+        q_ico = QLabel()
+        q_ico.setFixedSize(28, 28)
+        q_ico.setAlignment(Qt.AlignCenter)
+        q_ico.setPixmap(_make_settings_icon("power", "#ef5350", 22))
+        q_ico.setStyleSheet("background: transparent; border: none;")
+        q_ico.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        qlay.addWidget(q_ico)
+        qcol = QVBoxLayout()
+        qcol.setContentsMargins(0, 0, 0, 0)
+        qcol.setSpacing(2)
+        q_title = QLabel(t("set_quit_title"))
+        q_title.setStyleSheet("font-size: 13.5px; font-weight: bold; color: #ef5350; background: transparent; border: none;")
+        q_title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        q_sub = QLabel(t("set_quit_sub"))
+        q_sub.setStyleSheet(f"font-size: 11px; color: {fg_secondary}; background: transparent; border: none;")
+        q_sub.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        qcol.addWidget(q_title)
+        qcol.addWidget(q_sub)
+        qlay.addLayout(qcol, 1)
+        quit_card.clicked.connect(lambda: (self.accept(), main_win.close()))
+        bottom_cards.addWidget(quit_card, 1)
+        sections_lay.addLayout(bottom_cards)
+        sections_lay.addStretch(1)
 
         scroll.setWidget(body)
         root.addWidget(scroll, 1)
 
         footer = QHBoxLayout()
-        quit_btn = QPushButton(t("act_quit").replace("&", ""))
-        quit_btn.setCursor(Qt.PointingHandCursor)
-        quit_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: #ef5350; border: 1px solid rgba(239,83,80,0.45); "
-            f"border-radius: 8px; padding: 6px 14px; font-weight: bold; }} "
-            f"QPushButton:hover {{ background-color: rgba(239,83,80,0.15); }}"
-        )
-        quit_btn.clicked.connect(lambda: (self.accept(), main_win.close()))
-        footer.addWidget(quit_btn)
         footer.addStretch(1)
 
         close_btn = QPushButton(t("btn_close"))

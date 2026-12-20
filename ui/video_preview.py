@@ -124,7 +124,7 @@ class VideoPreviewWidget(QWidget):
             self._audio.setVolume(0.6)
 
             self._sink = QVideoSink(self)
-            self._sink.videoFrameChanged.connect(self._video_w.set_frame)
+            self._sink.videoFrameChanged.connect(self._on_video_frame)
 
             self._player = QMediaPlayer(self)
             self._player.setAudioOutput(self._audio)
@@ -299,6 +299,11 @@ class VideoPreviewWidget(QWidget):
         self._prefetched_path = local_path
         if self._ready_to_play:
             self._play_local_file(local_path)
+
+    def _on_video_frame(self, frame) -> None:
+        if not self._ready_to_play or self._video_w is None:
+            return
+        self._video_w.set_frame(frame)
 
     def _on_state_changed(self, state) -> None:
         try:

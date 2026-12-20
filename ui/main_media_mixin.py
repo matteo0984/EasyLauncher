@@ -276,8 +276,11 @@ class MainMediaMixin:
         self._video_eff_url = eff_url
         self._video_eff_mode = eff_mode
         self._update_preview_pixmap()
-        if hasattr(self, "video_preview") and self._has_game_video:
-            self.video_preview.schedule_play(eff_local, eff_url, eff_mode, immediate=not bool(shots))
+        if hasattr(self, "video_preview"):
+            if self._has_game_video:
+                self.video_preview.schedule_play(eff_local, eff_url, eff_mode, immediate=not bool(shots))
+            else:
+                self.video_preview.stop_and_hide()
 
         # Sfondo sfocato dinamico: preferisce screenshot/fanart, altrimenti copertina
         bg_cand = ""
@@ -442,8 +445,11 @@ class MainMediaMixin:
         if playing:
             self._showing_video_tab = True
             self.preview_lbl.setPixmap(QPixmap())
+            self.preview_lbl.setText("")
+            self.preview_lbl.update()
             self._update_shot_nav()
         elif not self._showing_video_tab and self.preview_lbl.isVisible() and self._preview_source is not None and not self._preview_source.isNull():
+            self.preview_lbl.setText("")
             self._apply_scaled_pixmap(self.preview_lbl, self._preview_source)
             self._update_shot_nav()
 
@@ -631,6 +637,7 @@ class MainMediaMixin:
             self.preview_lbl.setText("")
         elif self._preview_source is not None and not self._preview_source.isNull():
             self.preview_lbl.setVisible(True)
+            self.preview_lbl.setText("")
             self._apply_scaled_pixmap(self.preview_lbl, self._preview_source)
         elif has_banner:
             self.preview_lbl.setPixmap(QPixmap())
