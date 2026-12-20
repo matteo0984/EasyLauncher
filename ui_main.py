@@ -78,6 +78,7 @@ from dialogs import (
     ScrapeBatchDialog,
     SettingsMenuDialog,
 )
+from dialogs.media_helpers import ask_yes_no
 from i18n import LANGUAGES, get_lang, set_lang, t
 from launcher import launch_game
 from scrapers import RetroAchievementsClient
@@ -747,8 +748,7 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         alpha_btn_qss = (
             "QPushButton { padding: 0px; font-size: 14px; font-weight: 700; "
             "border-radius: 5px; border: 1px solid transparent; background: transparent; }"
-            "QPushButton:hover:enabled { border: 1px solid #f58a1f; "
-            "background-color: rgba(245, 138, 31, 0.16); color: #f58a1f; }"
+            "QPushButton:hover:enabled { background-color: rgba(255, 255, 255, 0.14); color: #ffffff; }"
             "QPushButton:pressed:enabled { background-color: rgba(245, 138, 31, 0.30); }"
             "QPushButton:disabled { color: rgba(148, 163, 184, 0.28); }"
         )
@@ -834,7 +834,7 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         _media_tab_css = (
             "QPushButton { min-height: 26px; max-height: 26px; background-color: #181b23; color: #eef1f7; "
             "border: 1px solid #3c4354; border-radius: 9px; font-size: 11px; font-weight: 600; padding: 0px 10px; } "
-            "QPushButton:hover { border-color: #f58a1f; } "
+            "QPushButton:hover { background-color: rgba(255, 255, 255, 0.14); } "
             "QPushButton:checked { background-color: rgba(245, 138, 31, 0.22); color: #f58a1f; border: 1.5px solid #f58a1f; }"
         )
 
@@ -1535,7 +1535,7 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         f = self.db.get_favorite_folder(folder_id)
         if f is None:
             return
-        if QMessageBox.question(self, t("fav_delete_folder"), t("fav_delete_confirm", name=f["name"])) == QMessageBox.Yes:
+        if ask_yes_no(self, t("fav_delete_folder"), t("fav_delete_confirm", name=f["name"]), default=QMessageBox.No):
             self.db.delete_favorite_folder(folder_id)
             if self.current_fav_folder_id == folder_id:
                 self.current_fav_folder_id = None

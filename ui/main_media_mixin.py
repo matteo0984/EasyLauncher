@@ -415,6 +415,10 @@ class MainMediaMixin:
         sld_shot.valueChanged.connect(lambda _v: _apply_preview())
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        if btns.button(QDialogButtonBox.Ok):
+            btns.button(QDialogButtonBox.Ok).setText(t("dlg_btn_ok"))
+        if btns.button(QDialogButtonBox.Cancel):
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_close"))
         reset_btn = btns.addButton(t("corner_reset_btn"), QDialogButtonBox.ResetRole)
         reset_btn.clicked.connect(lambda: (sld_cover.setValue(6), sld_logo.setValue(6), sld_shot.setValue(6)))
         btns.accepted.connect(dlg.accept)

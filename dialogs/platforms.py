@@ -73,6 +73,9 @@ from .emulators import EmulatorEditDialog
 from .image_picker import WebImagePickerDialog
 from .media_helpers import (
     _DropImageCard,
+    ask_yes_no,
+    attach_unsaved_guard,
+    make_trash_icon,
     _ScaledPreviewLabel,
     _browse_row,
     _close_side_by_side_browser,
@@ -265,14 +268,16 @@ class PlatformDialog(QDialog):
         self.logo_web_btn.setToolTip(t("plat_logo_google_tip"))
         self.logo_web_btn.clicked.connect(self._pick_logo_web)
         self.logo_close_browser_btn = QPushButton(t("btn_close_browser"))
-        self.logo_close_browser_btn.setStyleSheet(_btn_dis_css)
+        self.logo_close_browser_btn.setObjectName("AccentButton")
         self.logo_close_browser_btn.setEnabled(False)
+        self.logo_close_browser_btn.setVisible(False)
         self.logo_close_browser_btn.setToolTip(t("plat_logo_close_browser_tip"))
         self.logo_close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(self))
 
         def _on_logo_browser_state(is_open: bool) -> None:
             self.logo_web_btn.setEnabled(not is_open)
             self.logo_close_browser_btn.setEnabled(is_open)
+            self.logo_close_browser_btn.setVisible(is_open)
 
         orig_init = _find_orig_logo(logo_init)
         if orig_init:
@@ -286,9 +291,11 @@ class PlatformDialog(QDialog):
             self._logo_has_white_bg = False
         self._applying_white_bg: bool = False
         self._browser_state_cb = _on_logo_browser_state
-        self.logo_del_btn = QPushButton("🗑")
+        self.logo_del_btn = QPushButton("")
+        self.logo_del_btn.setIcon(make_trash_icon(16))
+        self.logo_del_btn.setIconSize(QSize(16, 16))
         self.logo_del_btn.setFixedWidth(34)
-        self.logo_del_btn.setStyleSheet("padding: 5px;")
+        self.logo_del_btn.setStyleSheet("padding: 5px; QPushButton:disabled { background-color: #13161c; color: #475569; border: 1px solid #202530; }")
         self.logo_del_btn.setToolTip(t("plat_logo_remove_tip"))
         self.logo_del_btn.setEnabled(bool(logo_init))
         self.logo_del_btn.clicked.connect(self._clear_logo)
@@ -488,13 +495,31 @@ class PlatformDialog(QDialog):
         self._populate_emulators()
 
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        if btns.button(QDialogButtonBox.Save):
-            btns.button(QDialogButtonBox.Save).setText(t("dlg_btn_save"))
+        self._save_btn = btns.button(QDialogButtonBox.Save)
+        if self._save_btn is not None:
+            self._save_btn.setText(t("dlg_btn_save"))
+            self._save_btn.setObjectName("AccentButton")
         if btns.button(QDialogButtonBox.Cancel):
-            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_cancel"))
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_close"))
         btns.accepted.connect(self._save)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
+        self._init_plat_snapshot = self._plat_snapshot() if self.plat is not None else None
+        self.name_ed.textChanged.connect(lambda _t: self._update_save_enabled())
+        self.icon_ed.textChanged.connect(lambda _t: self._update_save_enabled())
+        self.ext_ed.textChanged.connect(lambda _t: self._update_save_enabled())
+        self.rom_ed.textChanged.connect(lambda _t: self._update_save_enabled())
+        self.logo_ed.textChanged.connect(lambda _t: self._update_save_enabled())
+        self.scan_subdirs_chk.toggled.connect(lambda _c: self._update_save_enabled())
+        self.keep_structure_chk.toggled.connect(lambda _c: self._update_save_enabled())
+        self.video_mode_cb.currentIndexChanged.connect(lambda _i: self._update_save_enabled())
+        self.emu_table.itemChanged.connect(lambda _it: self._update_save_enabled())
+        self._update_save_enabled()
+        attach_unsaved_guard(
+            self,
+            lambda: self._save_btn is not None and self._save_btn.isEnabled(),
+            self._save,
+        )
         self.name_ed.setFocus()
 
     def _populate_emulators(self) -> None:
@@ -513,6 +538,7 @@ class PlatformDialog(QDialog):
             chk = QCheckBox()
             chk.setCursor(Qt.PointingHandCursor)
             chk.setChecked(info is not None)
+            chk.toggled.connect(lambda _c: self._update_save_enabled())
             chk_wrap = QWidget()
             cl = QHBoxLayout(chk_wrap)
             cl.setAlignment(Qt.AlignCenter)
@@ -524,7 +550,7 @@ class PlatformDialog(QDialog):
             rb.setChecked(bool(info and info["is_default"]))
             self._radios.append(rb)
             # Solo una radio attiva tra tutte le righe
-            rb.toggled.connect(lambda checked, idx=row_idx: self._on_radio(idx, checked))
+            rb.toggled.connect(lambda checked, idx=row_idx: (self._on_radio(idx, checked), self._update_save_enabled()))
             rb_wrap = QWidget()
             rl = QHBoxLayout(rb_wrap)
             rl.setAlignment(Qt.AlignCenter)
@@ -595,7 +621,7 @@ class PlatformDialog(QDialog):
 
     def _delete_emulator_by_id(self, eid: int) -> None:
         emu = self.db.get_emulator(eid)
-        if emu and QMessageBox.question(self, t("emu_del_title"), t("emu_del_confirm", name=emu["name"])) == QMessageBox.Yes:
+        if emu and ask_yes_no(self, t("emu_del_title"), t("emu_del_confirm", name=emu["name"]), default=QMessageBox.No):
             self.db.delete_emulator(eid)
             self._populate_emulators()
 
@@ -741,6 +767,44 @@ class PlatformDialog(QDialog):
             finally:
                 self._applying_white_bg = False
 
+    def _plat_snapshot(self) -> tuple:
+        emu_rows: list[tuple[bool, bool, str]] = []
+        for r in range(self.emu_table.rowCount()):
+            chk_w = self.emu_table.cellWidget(r, 0)
+            chk = chk_w.findChild(QCheckBox) if chk_w is not None else None
+            rad_w = self.emu_table.cellWidget(r, 1)
+            rad = rad_w.findChild(QRadioButton) if rad_w is not None else None
+            args_it = self.emu_table.item(r, 3)
+            emu_rows.append((
+                bool(chk is not None and chk.isChecked()),
+                bool(rad is not None and rad.isChecked()),
+                args_it.text() if args_it is not None else "",
+            ))
+        return (
+            self.name_ed.text(),
+            self.icon_ed.text(),
+            self.ext_ed.text(),
+            self.rom_ed.text(),
+            self.logo_ed.text(),
+            bool(self.scan_subdirs_chk.isChecked()),
+            bool(self.keep_structure_chk.isChecked()),
+            self.video_mode_cb.currentData(),
+            tuple(emu_rows),
+        )
+
+    def _update_save_enabled(self) -> None:
+        if not hasattr(self, "_save_btn") or self._save_btn is None:
+            return
+        if self.plat is None and self._mode_preset_btn is not None and self._mode_preset_btn.isChecked():
+            has_preset = bool(self.preset_cb is not None and self.preset_cb.currentData() is not None)
+            self._save_btn.setEnabled(has_preset and bool(self.name_ed.text().strip()))
+        elif self.plat is not None and getattr(self, "_init_plat_snapshot", None) is not None:
+            self._save_btn.setEnabled(
+                bool(self.name_ed.text().strip()) and self._plat_snapshot() != self._init_plat_snapshot
+            )
+        else:
+            self._save_btn.setEnabled(bool(self.name_ed.text().strip()))
+
     def _set_creation_mode(self, is_preset: bool) -> None:
         if self._mode_preset_btn is not None:
             self._mode_preset_btn.setChecked(is_preset)
@@ -753,12 +817,14 @@ class PlatformDialog(QDialog):
             if not is_preset:
                 self.preset_cb.setCurrentIndex(0)
                 self.name_ed.setFocus()
+        self._update_save_enabled()
 
     def _on_preset_selected(self) -> None:
         if self.preset_cb is None:
             return
         data = self.preset_cb.currentData()
         if not data:
+            self._update_save_enabled()
             return
         p_name, p_icon, p_exts, _p_prof = data
         self.name_ed.setText(p_name)
@@ -766,6 +832,7 @@ class PlatformDialog(QDialog):
         if os.path.isfile(icon_file):
             self.icon_ed.setText(icon_file)
         self.ext_ed.setText(p_exts)
+        self._update_save_enabled()
 
     def _pick_logo_web(self) -> None:
         name = self.name_ed.text().strip()
@@ -990,11 +1057,10 @@ class PlatformManagerDialog(QDialog):
         self.edit_btn = QPushButton(t("plat_edit_plat_btn"))
         self.edit_btn.setStyleSheet(_btn_dis_css)
         self.edit_btn.clicked.connect(self._edit)
-        self.del_btn = QPushButton(t("plat_ctx_del"))
+        self.del_btn = QPushButton(t("plat_del_plat_btn"))
         self.del_btn.setStyleSheet(_btn_dis_css)
         self.del_btn.clicked.connect(self._delete)
         close_b = QPushButton(t("dlg_btn_close"))
-        close_b.setObjectName("AccentButton")
         close_b.clicked.connect(self.accept)
         btn_row.addWidget(self.edit_btn)
         btn_row.addWidget(self.del_btn)
@@ -1158,11 +1224,12 @@ class PlatformManagerDialog(QDialog):
         if pid is None:
             return
         plat = self.db.get_platform(pid)
-        if plat and QMessageBox.question(
+        if plat and ask_yes_no(
             self,
             t("del_plat_title"),
             t("del_plat_confirm", name=plat["name"]),
-        ) == QMessageBox.Yes:
+            default=QMessageBox.No,
+        ):
             self.db.delete_platform(pid)
             self.changed = True
             self._reload()
@@ -1256,7 +1323,7 @@ class ScanPlatformsDialog(QDialog):
         self._run_btn.setObjectName("AccentButton")
         self._run_btn.setCursor(Qt.PointingHandCursor)
         self._run_btn.clicked.connect(self._accept_selection)
-        cancel_btn = QPushButton(t("dlg_btn_cancel"))
+        cancel_btn = QPushButton(t("dlg_btn_close"))
         cancel_btn.setCursor(Qt.PointingHandCursor)
         cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(self._run_btn)

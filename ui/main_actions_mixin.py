@@ -73,6 +73,7 @@ from dialogs import (
     RetroAchievementsDialog,
     ScrapeBatchDialog,
 )
+from dialogs.media_helpers import ask_yes_no
 from i18n import LANGUAGES, get_lang, set_lang, t
 from launcher import launch_game
 from scrapers import RetroAchievementsClient
@@ -183,14 +184,12 @@ class MainActionsMixin:
         g = self.db.get_game(gid)
         if g is None:
             return
-        res = QMessageBox.question(
+        if not ask_yes_no(
             self,
             t("reset_stats_title"),
             t("reset_stats_msg", title=g["title"]),
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if res != QMessageBox.Yes:
+            default=QMessageBox.No,
+        ):
             return
         self.db.reset_play_stats(gid)
         self._show_game(gid)
@@ -283,6 +282,8 @@ class MainActionsMixin:
             lw.addItem(QListWidgetItem(f"{mark} {a.get('title', '')} ({pts} pt) — {a.get('description', '')}"))
         lay.addWidget(lw, 1)
         btns = QDialogButtonBox(QDialogButtonBox.Close)
+        if btns.button(QDialogButtonBox.Close):
+            btns.button(QDialogButtonBox.Close).setText(t("dlg_btn_close"))
         btns.rejected.connect(dlg.reject)
         btns.accepted.connect(dlg.accept)
         lay.addWidget(btns)
@@ -373,9 +374,9 @@ class MainActionsMixin:
         if self.current_game_id is None:
             return
         g = self.db.get_game(self.current_game_id)
-        if g and QMessageBox.question(
-            self, t("del_game_title"), t("del_game_confirm", title=g["title"])
-        ) == QMessageBox.Yes:
+        if g and ask_yes_no(
+            self, t("del_game_title"), t("del_game_confirm", title=g["title"]), default=QMessageBox.No
+        ):
             self.db.delete_games([self.current_game_id])
             self.current_game_id = None
             self.reload_platforms()
@@ -404,9 +405,9 @@ class MainActionsMixin:
             self.current_platform_id = dlg.saved_id
             plat = self.db.get_platform(dlg.saved_id)
             if plat and plat["rom_dir"]:
-                if QMessageBox.question(
+                if ask_yes_no(
                     self, t("scan_plat_title"), t("scan_plat_confirm", name=plat["name"])
-                ) == QMessageBox.Yes:
+                ):
                     self.db.scan_platform(dlg.saved_id)
             self.reload_platforms()
             self.reload_games()
@@ -436,11 +437,12 @@ class MainActionsMixin:
 
     def _delete_platform(self, plat_id: int) -> None:
         plat = self.db.get_platform(plat_id)
-        if plat and QMessageBox.question(
+        if plat and ask_yes_no(
             self,
             t("del_plat_title"),
             t("del_plat_confirm", name=plat["name"]),
-        ) == QMessageBox.Yes:
+            default=QMessageBox.No,
+        ):
             self.db.delete_platform(plat_id)
             if self.current_platform_id == plat_id:
                 self.current_platform_id = None

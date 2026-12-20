@@ -66,7 +66,7 @@ from database import (
 from i18n import get_lang, t
 from scraper import ScraperManager
 
-from .media_helpers import _browse_row
+from .media_helpers import _browse_row, ask_yes_no, attach_unsaved_guard
 
 
 class EmulatorEditDialog(QDialog):
@@ -102,13 +102,44 @@ class EmulatorEditDialog(QDialog):
         lay.addLayout(form)
 
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        if btns.button(QDialogButtonBox.Save):
-            btns.button(QDialogButtonBox.Save).setText(t("dlg_btn_save"))
+        emu_save_btn = btns.button(QDialogButtonBox.Save)
+        if emu_save_btn is not None:
+            emu_save_btn.setText(t("dlg_btn_save"))
+            emu_save_btn.setObjectName("AccentButton")
         if btns.button(QDialogButtonBox.Cancel):
-            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_cancel"))
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_close"))
         btns.accepted.connect(self._save)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
+
+        init_emu = (
+            self.name_ed.text(),
+            self.exe_ed.text(),
+            self.args_ed.text(),
+            self.wd_ed.text(),
+        )
+
+        def _upd_emu_save() -> None:
+            if emu_save_btn is None:
+                return
+            cur = (
+                self.name_ed.text(),
+                self.exe_ed.text(),
+                self.args_ed.text(),
+                self.wd_ed.text(),
+            )
+            valid = bool(self.name_ed.text().strip() and self.exe_ed.text().strip())
+            changed = (cur != init_emu) if self.emu is not None else True
+            emu_save_btn.setEnabled(valid and changed)
+
+        for ed in (self.name_ed, self.exe_ed, self.args_ed, self.wd_ed):
+            ed.textChanged.connect(lambda _t: _upd_emu_save())
+        _upd_emu_save()
+        attach_unsaved_guard(
+            self,
+            lambda: emu_save_btn is not None and emu_save_btn.isEnabled(),
+            self._save,
+        )
         self.name_ed.setFocus()
 
     def _save(self) -> None:
@@ -183,7 +214,7 @@ class EmulatorManagerDialog(QDialog):
         if eid is None:
             return
         emu = self.db.get_emulator(eid)
-        if emu and QMessageBox.question(self, t("emu_del_title"), t("emu_del_confirm", name=emu["name"])) == QMessageBox.Yes:
+        if emu and ask_yes_no(self, t("emu_del_title"), t("emu_del_confirm", name=emu["name"]), default=QMessageBox.No):
             self.db.delete_emulator(eid)
             self._reload()
 

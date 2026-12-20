@@ -67,7 +67,7 @@ from database import (
 from i18n import get_lang, t
 from scraper import ScraperManager
 
-from .media_helpers import _password_row
+from .media_helpers import _password_row, ask_yes_no, attach_unsaved_guard, make_trash_icon
 from .scraper_dialogs import MetadataSettingsWidget
 
 
@@ -82,13 +82,30 @@ class SettingsDialog(QDialog):
         self.widget = MetadataSettingsWidget(config, self, standalone=True)
         lay.addWidget(self.widget, 1)
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        if btns.button(QDialogButtonBox.Save):
-            btns.button(QDialogButtonBox.Save).setText(t("dlg_btn_save"))
+        ra_save_btn = btns.button(QDialogButtonBox.Save)
+        if ra_save_btn is not None:
+            ra_save_btn.setText(t("dlg_btn_save"))
+            ra_save_btn.setObjectName("AccentButton")
         if btns.button(QDialogButtonBox.Cancel):
-            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_cancel"))
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_close"))
         btns.accepted.connect(self._save)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
+
+        init_ra = (self.ra_user_ed.text(), self.ra_key_ed.text())
+
+        def _upd_ra_save() -> None:
+            if ra_save_btn is not None:
+                ra_save_btn.setEnabled((self.ra_user_ed.text(), self.ra_key_ed.text()) != init_ra)
+
+        self.ra_user_ed.textChanged.connect(lambda _t: _upd_ra_save())
+        self.ra_key_ed.textChanged.connect(lambda _t: _upd_ra_save())
+        _upd_ra_save()
+        attach_unsaved_guard(
+            self,
+            lambda: (self.ra_user_ed.text(), self.ra_key_ed.text()) != init_ra,
+            self._save,
+        )
 
     def _save(self) -> None:
         self.widget.save_to_config()
@@ -179,6 +196,8 @@ class BackupRestoreDialog(QDialog):
 
         btns = QDialogButtonBox(QDialogButtonBox.Close)
         self.close_btn = btns.button(QDialogButtonBox.Close)
+        if self.close_btn is not None:
+            self.close_btn.setText(t("dlg_btn_close"))
         btns.rejected.connect(self.accept)
         lay.addWidget(btns)
 
@@ -253,7 +272,7 @@ class BackupRestoreDialog(QDialog):
             emulators=manifest.get("emulators", "?"),
             files=manifest.get("files", "?"),
         )
-        if QMessageBox.question(self, t("bk_confirm_title"), msg) != QMessageBox.Yes:
+        if not ask_yes_no(self, t("bk_confirm_title"), msg, default=QMessageBox.No):
             return
 
         # Chiude tutte le connessioni DB prima di sostituire i file
@@ -516,7 +535,9 @@ class AppearanceDialog(QDialog):
             color_btn.clicked.connect(lambda _c=False, ik=img_key, ck=col_key: self._pick_bg_color(ik, ck))
             browse_btn = QPushButton(t("btn_browse"))
             browse_btn.clicked.connect(lambda _c=False, ik=img_key, ck=col_key: self._browse_bg(ik, ck))
-            clear_btn = QPushButton("🗑")
+            clear_btn = QPushButton("")
+            clear_btn.setIcon(make_trash_icon(16))
+            clear_btn.setIconSize(QSize(16, 16))
             clear_btn.setToolTip(t("app_bg_clear"))
             clear_btn.setFixedWidth(36)
             clear_btn.clicked.connect(lambda _c=False, ik=img_key, ck=col_key: self._clear_bg(ik, ck))
@@ -541,7 +562,9 @@ class AppearanceDialog(QDialog):
         u_color_btn.clicked.connect(lambda _c=False: self._pick_bg_color("bg_unified", "bg_color_unified"))
         u_browse_btn = QPushButton(t("btn_browse"))
         u_browse_btn.clicked.connect(lambda _c=False: self._browse_bg("bg_unified", "bg_color_unified"))
-        u_clear_btn = QPushButton("🗑")
+        u_clear_btn = QPushButton("")
+        u_clear_btn.setIcon(make_trash_icon(16))
+        u_clear_btn.setIconSize(QSize(16, 16))
         u_clear_btn.setToolTip(t("app_bg_clear"))
         u_clear_btn.setFixedWidth(36)
         u_clear_btn.clicked.connect(lambda _c=False: self._clear_bg("bg_unified", "bg_color_unified"))
@@ -582,7 +605,9 @@ class AppearanceDialog(QDialog):
                 if key == "accent_color"
                 else (lambda _c=False, k=key: self._pick_line_color(k))
             )
-            clear_btn = QPushButton("🗑")
+            clear_btn = QPushButton("")
+            clear_btn.setIcon(make_trash_icon(16))
+            clear_btn.setIconSize(QSize(16, 16))
             clear_btn.setToolTip(t("app_bg_clear"))
             clear_btn.setFixedWidth(36)
             clear_btn.clicked.connect(
@@ -621,7 +646,6 @@ class AppearanceDialog(QDialog):
         bottom.addWidget(self.del_profile_btn)
         bottom.addStretch(1)
         close_btn = QPushButton(t("dlg_btn_close"))
-        close_btn.setObjectName("AccentButton")
         close_btn.clicked.connect(self.accept)
         bottom.addWidget(close_btn)
         lay.addLayout(bottom)
@@ -1053,14 +1077,12 @@ class AppearanceDialog(QDialog):
         prof_id = self.profile_cb.currentData() or "__default__"
         if prof_id == "__default__":
             return
-        ans = QMessageBox.question(
+        if not ask_yes_no(
             self,
             t("app_profile_delete"),
             t("app_profile_delete_confirm", name=prof_id),
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if ans != QMessageBox.Yes:
+            default=QMessageBox.No,
+        ):
             return
         profiles = dict(self.config.get("appearance_profiles") or {})
         profiles.pop(prof_id, None)
@@ -1401,13 +1423,30 @@ class RetroAchievementsDialog(QDialog):
         lay.addStretch(1)
 
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        if btns.button(QDialogButtonBox.Save):
-            btns.button(QDialogButtonBox.Save).setText(t("dlg_btn_save"))
+        ra_save_btn = btns.button(QDialogButtonBox.Save)
+        if ra_save_btn is not None:
+            ra_save_btn.setText(t("dlg_btn_save"))
+            ra_save_btn.setObjectName("AccentButton")
         if btns.button(QDialogButtonBox.Cancel):
-            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_cancel"))
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_close"))
         btns.accepted.connect(self._save)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
+
+        init_ra = (self.ra_user_ed.text(), self.ra_key_ed.text())
+
+        def _upd_ra_save() -> None:
+            if ra_save_btn is not None:
+                ra_save_btn.setEnabled((self.ra_user_ed.text(), self.ra_key_ed.text()) != init_ra)
+
+        self.ra_user_ed.textChanged.connect(lambda _t: _upd_ra_save())
+        self.ra_key_ed.textChanged.connect(lambda _t: _upd_ra_save())
+        _upd_ra_save()
+        attach_unsaved_guard(
+            self,
+            lambda: (self.ra_user_ed.text(), self.ra_key_ed.text()) != init_ra,
+            self._save,
+        )
 
     def _save(self) -> None:
         api_keys = dict(self.config.get("api_keys", {}) or {})
@@ -1607,7 +1646,7 @@ class SettingsMenuDialog(QDialog):
         card_css = (
             f"QPushButton {{ background-color: {bg_card}; border: 1px solid {border_col}; "
             f"border-radius: 10px; text-align: left; padding: 0px; }} "
-            f"QPushButton:hover {{ background-color: {bg_card_hov}; border: 1px solid {acc}; }}"
+            f"QPushButton:hover {{ background-color: {bg_card_hov}; }}"
         )
 
         def add_card(target_grid: QGridLayout, row: int, col: int, icon_kind: str, title: str, subtitle: str, callback) -> QLabel:
@@ -1671,10 +1710,24 @@ class SettingsMenuDialog(QDialog):
                 b.setStyleSheet(
                     f"QPushButton {{ background-color: {bg_card}; color: {acc if code == cur else fg_primary}; "
                     f"border: 1px solid {acc if code == cur else border_col}; border-radius: 10px; padding: 9px 12px; font-weight: {'bold' if code == cur else 'normal'}; text-align: left; }} "
-                    f"QPushButton:hover {{ border-color: {acc}; background-color: {bg_card_hov}; }}"
+                    f"QPushButton:hover {{ background-color: {bg_card_hov}; }}"
                 )
-                b.clicked.connect(lambda _=False, c=code: (dlg.accept(), self.accept(), main_win._set_ui_language(c)))
+                b.clicked.connect(
+                    lambda _=False, c=code: (
+                        dlg.accept(),
+                        main_win._set_ui_language(c),
+                        self.accept(),
+                        QTimer.singleShot(0, main_win._open_settings_menu),
+                    )
+                )
                 dl.addWidget(b)
+            lfoot = QHBoxLayout()
+            lfoot.addStretch(1)
+            lclose = QPushButton(t("btn_close"))
+            lclose.setCursor(Qt.PointingHandCursor)
+            lclose.clicked.connect(dlg.reject)
+            lfoot.addWidget(lclose)
+            dl.addLayout(lfoot)
             dlg.exec()
 
         def open_sub_menu(header_icon: str, header_title: str, items: list[tuple[str, str, str, object]]) -> None:
@@ -1736,11 +1789,6 @@ class SettingsMenuDialog(QDialog):
             ifoot.addStretch(1)
             iclose = QPushButton(t("btn_close"))
             iclose.setCursor(Qt.PointingHandCursor)
-            iclose.setStyleSheet(
-                f"QPushButton {{ background-color: {acc}; color: #10131a; border: none; "
-                f"border-radius: 8px; padding: 7px 18px; font-weight: bold; }} "
-                f"QPushButton:hover {{ background-color: {QColor(acc).lighter(112).name()}; }}"
-            )
             iclose.clicked.connect(dlg.accept)
             ifoot.addWidget(iclose)
             dl.addLayout(ifoot)
@@ -1881,11 +1929,6 @@ class SettingsMenuDialog(QDialog):
 
         close_btn = QPushButton(t("btn_close"))
         close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {acc}; color: #10131a; border: none; "
-            f"border-radius: 8px; padding: 7px 18px; font-weight: bold; }} "
-            f"QPushButton:hover {{ background-color: {QColor(acc).lighter(112).name()}; }}"
-        )
         close_btn.clicked.connect(self.accept)
         footer.addWidget(close_btn)
         root.addLayout(footer)

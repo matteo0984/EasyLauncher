@@ -234,9 +234,9 @@ QPushButton:hover {{
     background-color: {bg_btn_hover};
 }}
 QPushButton:disabled {{
-    background-color: {bg_disabled};
-    border-color: {border};
-    color: {text_disabled};
+    background-color: #13161c;
+    border-color: #202530;
+    color: #475569;
 }}
 QPushButton#AccentButton, QPushButton#PlayButton {{
     background-color: {acc};
@@ -247,7 +247,12 @@ QPushButton#AccentButton, QPushButton#PlayButton {{
 QPushButton#AccentButton:hover, QPushButton#PlayButton:hover {{
     background-color: {acc_hover};
 }}
-QPushButton#AccentButton:disabled, QPushButton#PlayButton:disabled {{
+QPushButton#AccentButton:disabled {{
+    background-color: {bg_input};
+    color: {text_disabled};
+    border: 1px solid {border};
+}}
+QPushButton#PlayButton:disabled {{
     background-color: rgba({acc_r}, {acc_g}, {acc_b}, 85);
     color: rgba(28, 16, 0, 110);
 }}

@@ -65,6 +65,7 @@ from database import (
 )
 from i18n import get_lang, t
 from scraper import ScraperManager
+from ui.widgets import InfoBanner
 
 from .image_picker import WebImagePickerDialog
 from .media_helpers import (
@@ -76,8 +77,9 @@ from .media_helpers import (
     _extract_dropped_image,
     _has_droppable_image,
     _open_browser_side_by_side,
+    make_trash_icon,
 )
-from .scraper_dialogs import ScrapeBatchDialog, SingleScrapeWorker
+from .scraper_dialogs import MetadataSettingsWidget, ScrapeBatchDialog, SingleScrapeWorker
 
 
 class ExtraScreenshotsDialog(QDialog):
@@ -115,7 +117,7 @@ class ExtraScreenshotsDialog(QDialog):
         self.pc_btn = QPushButton(t("ge_btn_add_pc"))
         self.pc_btn.setToolTip(t("ge_btn_add_pc_tip"))
         self.pc_btn.clicked.connect(self._add_from_pc)
-        _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
+        _btn_dis_css = "QPushButton:disabled { background-color: #13161c; color: #475569; border: 1px solid #202530; }"
         self.web_btn = QPushButton(t("btn_google"))
         self.web_btn.setStyleSheet(_btn_dis_css)
         self.web_btn.setToolTip(t("ge_google_photos_tip"))
@@ -140,8 +142,7 @@ class ExtraScreenshotsDialog(QDialog):
         top.addWidget(self.count_lbl)
         lay.addLayout(top)
 
-        self.drop_hint_lbl = QLabel(t("ge_drop_hint_extra"))
-        self.drop_hint_lbl.setStyleSheet("color: #f58a1f; font-size: 11.5px; padding: 2px 4px;")
+        self.drop_hint_lbl = InfoBanner(t("ge_drop_hint_extra"))
         lay.addWidget(self.drop_hint_lbl)
 
         self._scroll_norm_css = "QScrollArea { background-color: #14161b; border: 1px solid #232733; border-radius: 6px; }"
@@ -162,7 +163,7 @@ class ExtraScreenshotsDialog(QDialog):
         if btns.button(QDialogButtonBox.Ok):
             btns.button(QDialogButtonBox.Ok).setText(t("dlg_btn_ok"))
         if btns.button(QDialogButtonBox.Cancel):
-            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_cancel"))
+            btns.button(QDialogButtonBox.Cancel).setText(t("dlg_btn_close"))
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
@@ -286,22 +287,6 @@ class GameEditDialog(QDialog):
 
         lay = QVBoxLayout(self)
 
-        # Barra superiore con pulsante Scraper singolo
-        top_bar = QHBoxLayout()
-        self.scrape_btn = QPushButton(t("ge_btn_scrape"))
-        self.scrape_btn.setObjectName("AccentButton")
-        self.scrape_btn.clicked.connect(self._scrape_now)
-        self.scrape_status = QLabel("")
-        self.scrape_status.setObjectName("MutedHint")
-        top_bar.addWidget(self.scrape_btn)
-        top_bar.addWidget(self.scrape_status, 1)
-        lay.addLayout(top_bar)
-        scrape_hint_lbl = QLabel(t("ge_scrape_hint"))
-        scrape_hint_lbl.setObjectName("MutedHint")
-        scrape_hint_lbl.setWordWrap(True)
-        scrape_hint_lbl.setStyleSheet("font-size: 11px; color: #9ba2b2; margin-bottom: 2px;")
-        lay.addWidget(scrape_hint_lbl)
-
         tabs = QTabWidget()
         lay.addWidget(tabs, 1)
 
@@ -356,12 +341,13 @@ class GameEditDialog(QDialog):
 
         self._close_browser_btns: list[QPushButton] = []
         self._drop_hints: list[QLabel] = []
+        self._subdlg_top_bars: list[QWidget] = []
         self._active_media_subdlg: QDialog | None = None
 
         img_filter = f"Immagini ({' '.join('*' + e for e in IMAGE_EXTS)});;Tutti (*.*)"
         self._media_slots: list[tuple[QLineEdit, QLabel, QLabel, QSize]] = []
         self._google_btns: list[QPushButton] = []
-        _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
+        _btn_dis_css = "QPushButton:disabled { background-color: #13161c; color: #475569; border: 1px solid #202530; }"
 
         def _make_media_card(
             title_txt: str,
@@ -398,9 +384,12 @@ class GameEditDialog(QDialog):
             web_btn.setStyleSheet(_btn_dis_css)
             web_btn.setToolTip(t("ge_slot_google_tip", slot=title_txt))
             self._google_btns.append(web_btn)
-            del_btn = QPushButton("🗑")
+            del_btn = QPushButton("")
+            del_btn.setIcon(make_trash_icon(16))
+            del_btn.setIconSize(QSize(16, 16))
             del_btn.setFixedWidth(34)
-            del_btn.setStyleSheet("padding: 5px;")
+            del_btn.setStyleSheet("padding: 5px; " + _btn_dis_css)
+            del_btn.setEnabled(False)
             del_btn.setToolTip(t("ge_slot_del_tip", slot=title_txt))
 
             btn_row.addWidget(browse_btn)
@@ -440,6 +429,7 @@ class GameEditDialog(QDialog):
             del_btn.clicked.connect(lambda: self._clear_single_image(col, title_txt, ed))
 
             def _on_ed_changed() -> None:
+                del_btn.setEnabled(bool(ed.text().strip()))
                 if kind == "logos" and not getattr(self, "_loading_fields", False):
                     prev_lbl.setOffsets(0.5, 0.5)
                 self._refresh_media_preview(ed, dim_lbl, prev_lbl, preview_size)
@@ -482,9 +472,19 @@ class GameEditDialog(QDialog):
                     b.setEnabled(not is_open)
                 except RuntimeError:
                     pass
+            for w in self._subdlg_top_bars:
+                try:
+                    w.setVisible(is_open)
+                except RuntimeError:
+                    pass
             for b in self._close_browser_btns:
                 try:
                     b.setEnabled(is_open)
+                except RuntimeError:
+                    pass
+            for h in self._drop_hints:
+                try:
+                    h.setVisible(is_open)
                 except RuntimeError:
                     pass
 
@@ -501,7 +501,6 @@ class GameEditDialog(QDialog):
             card.setObjectName("MediaSectionRow")
             card.setStyleSheet(
                 "QFrame#MediaSectionRow { background: #191d26; border: 1px solid #2b313e; border-radius: 10px; }"
-                "QFrame#MediaSectionRow:hover { border-color: #f58a1f; background: #1e232e; }"
             )
             col = QVBoxLayout(card)
             col.setContentsMargins(12, 10, 12, 12)
@@ -525,7 +524,7 @@ class GameEditDialog(QDialog):
             open_btn.setStyleSheet(
                 "QPushButton { background: #262c3a; border: 1px solid #3a4254; border-radius: 8px; "
                 "padding: 6px 12px; font-weight: bold; color: #e8ecf4; }"
-                "QPushButton:hover { border-color: #f58a1f; background: #2f3748; }"
+                "QPushButton:hover { background: #2f3748; }"
             )
             open_btn.clicked.connect(on_click)
             hdr_row.addWidget(open_btn)
@@ -575,107 +574,152 @@ class GameEditDialog(QDialog):
         # --- Tab Video ---
         video_tab = QWidget()
         vid_lay = QVBoxLayout(video_tab)
-        vid_lay.setSpacing(12)
+        vid_lay.setSpacing(10)
+
+        vid_grid = QGridLayout()
+        vid_grid.setContentsMargins(0, 0, 0, 0)
+        vid_grid.setHorizontalSpacing(12)
+        vid_grid.setVerticalSpacing(10)
+        vid_grid.setColumnStretch(0, 1)
+        vid_grid.setColumnStretch(1, 1)
+        vid_grid.setRowStretch(0, 0)
+        vid_grid.setRowStretch(1, 1)
 
         link_grp = QGroupBox(t("vid_link_grp"))
-        link_lay = QHBoxLayout(link_grp)
-        link_lay.setSpacing(8)
+        link_vlay = QVBoxLayout(link_grp)
+        link_vlay.setSpacing(8)
         self.vid_url_ed = QLineEdit()
         self.vid_url_ed.setPlaceholderText("https://...")
+        link_vlay.addWidget(self.vid_url_ed)
+        link_btns = QHBoxLayout()
+        link_btns.setSpacing(8)
         self.vid_url_preview_btn = QPushButton("▶ " + t("vid_preview_btn"))
         self.vid_url_preview_btn.clicked.connect(lambda: self._preview_video_source(self.vid_url_ed.text().strip(), is_local=False))
         self.vid_url_clear_btn = QPushButton(t("vid_clear_link"))
         self.vid_url_clear_btn.clicked.connect(lambda: self.vid_url_ed.clear())
-        link_lay.addWidget(self.vid_url_ed, 1)
-        link_lay.addWidget(self.vid_url_preview_btn)
-        link_lay.addWidget(self.vid_url_clear_btn)
-        vid_lay.addWidget(link_grp)
+        link_btns.addWidget(self.vid_url_preview_btn)
+        link_btns.addWidget(self.vid_url_clear_btn)
+        link_btns.addStretch(1)
+        link_vlay.addLayout(link_btns)
+        link_vlay.addStretch(1)
 
         loc_grp = QGroupBox(t("vid_local_grp"))
         loc_vlay = QVBoxLayout(loc_grp)
         loc_vlay.setSpacing(8)
-        loc_row = QHBoxLayout()
-        loc_row.setSpacing(8)
         self.vid_path_ed = QLineEdit()
         self.vid_path_ed.setPlaceholderText(t("vid_local_ph"))
+        loc_vlay.addWidget(self.vid_path_ed)
+        loc_btns = QHBoxLayout()
+        loc_btns.setSpacing(8)
         self.vid_browse_btn = QPushButton(t("vid_browse"))
         self.vid_browse_btn.clicked.connect(self._browse_local_video)
         self.vid_local_preview_btn = QPushButton("▶ " + t("vid_preview_btn"))
         self.vid_local_preview_btn.clicked.connect(lambda: self._preview_video_source(self.vid_path_ed.text().strip(), is_local=True))
         self.vid_delete_btn = QPushButton(t("vid_delete_btn"))
         self.vid_delete_btn.clicked.connect(self._delete_downloaded_video)
-        loc_row.addWidget(self.vid_path_ed, 1)
-        loc_row.addWidget(self.vid_browse_btn)
-        loc_row.addWidget(self.vid_local_preview_btn)
-        loc_row.addWidget(self.vid_delete_btn)
-        loc_vlay.addLayout(loc_row)
+        loc_btns.addWidget(self.vid_browse_btn)
+        loc_btns.addWidget(self.vid_local_preview_btn)
+        loc_btns.addWidget(self.vid_delete_btn)
+        loc_btns.addStretch(1)
+        loc_vlay.addLayout(loc_btns)
         self.vid_status_lbl = QLabel("")
         self.vid_status_lbl.setObjectName("MutedHint")
         self.vid_status_lbl.setWordWrap(True)
         loc_vlay.addWidget(self.vid_status_lbl)
-        vid_lay.addWidget(loc_grp)
 
-        hint_row = QHBoxLayout()
-        hint_row.setSpacing(10)
-        vid_hint = QLabel(t("vid_tab_hint"))
-        vid_hint.setObjectName("MutedHint")
-        vid_hint.setStyleSheet("color: #f58a1f; font-size: 11.5px;")
-        vid_hint.setWordWrap(True)
+        vid_grid.addWidget(link_grp, 0, 0)
+        vid_grid.addWidget(loc_grp, 0, 1)
+
+        def _make_vid_preview_slot(title_txt: str) -> dict:
+            grp = QGroupBox(title_txt)
+            vlay = QVBoxLayout(grp)
+            vlay.setSpacing(6)
+            ctrl = QHBoxLayout()
+            ctrl.setSpacing(8)
+            lbl = QLabel("")
+            lbl.setObjectName("MutedHint")
+            mute_btn = QPushButton("🔇")
+            mute_btn.setFixedSize(34, 28)
+            stop_btn = QPushButton("■ " + t("vid_stop_btn"))
+            stop_btn.setMinimumHeight(28)
+            ctrl.addWidget(lbl, 1)
+            ctrl.addWidget(mute_btn)
+            ctrl.addWidget(stop_btn)
+            vlay.addLayout(ctrl)
+
+            player = None
+            audio = None
+            widget = None
+            try:
+                from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+                from PySide6.QtMultimediaWidgets import QVideoWidget
+
+                widget = QVideoWidget(grp)
+                widget.setMinimumHeight(185)
+                widget.setStyleSheet("background-color: #0d0f14; border-radius: 6px;")
+                widget.setAspectRatioMode(Qt.KeepAspectRatio)
+                vlay.addWidget(widget, 1)
+
+                audio = QAudioOutput(self)
+                audio.setMuted(True)
+                audio.setVolume(0.6)
+                player = QMediaPlayer(self)
+                player.setAudioOutput(audio)
+                player.setVideoOutput(widget)
+                player.errorOccurred.connect(
+                    lambda _err, msg, _l=lbl: _l.setText(f"⚠ {msg or 'Impossibile riprodurre il video'}")
+                )
+                player.mediaStatusChanged.connect(lambda st, _l=lbl: self._on_vid_status_changed(st, _l))
+            except Exception:
+                pass
+
+            slot = {
+                "grp": grp,
+                "lbl": lbl,
+                "mute_btn": mute_btn,
+                "stop_btn": stop_btn,
+                "player": player,
+                "audio": audio,
+                "widget": widget,
+            }
+            mute_btn.clicked.connect(lambda: self._toggle_preview_mute(slot))
+            stop_btn.clicked.connect(lambda: self._stop_video_preview(slot))
+            return slot
+
+        self._vid_link_slot = _make_vid_preview_slot(t("vid_link_grp"))
+        self._vid_local_slot = _make_vid_preview_slot(t("vid_local_grp"))
+        vid_grid.addWidget(self._vid_link_slot["grp"], 1, 0)
+        vid_grid.addWidget(self._vid_local_slot["grp"], 1, 1)
+        vid_lay.addLayout(vid_grid, 1)
+
         self.vid_edit_plat_btn = QPushButton(t("vid_mismatch_edit_plat_btn"))
         self.vid_edit_plat_btn.clicked.connect(self._open_edit_platform)
-        hint_row.addWidget(vid_hint, 1)
-        hint_row.addWidget(self.vid_edit_plat_btn, 0, Qt.AlignVCenter)
-        vid_lay.addLayout(hint_row)
+        vid_lay.addWidget(InfoBanner(t("vid_tab_hint"), action_btn=self.vid_edit_plat_btn))
 
-        prev_grp = QGroupBox(t("vid_preview_btn"))
-        prev_vlay = QVBoxLayout(prev_grp)
-        prev_vlay.setSpacing(6)
-        prev_ctrl = QHBoxLayout()
-        prev_ctrl.setSpacing(8)
-        self.vid_prev_lbl = QLabel("")
-        self.vid_prev_lbl.setObjectName("MutedHint")
-        self.vid_mute_btn = QPushButton("🔇")
-        self.vid_mute_btn.setFixedSize(34, 28)
-        self.vid_mute_btn.clicked.connect(self._toggle_preview_mute)
-        self.vid_stop_btn = QPushButton("■ " + t("vid_stop_btn"))
-        self.vid_stop_btn.setMinimumHeight(28)
-        self.vid_stop_btn.clicked.connect(self._stop_video_preview)
-        prev_ctrl.addWidget(self.vid_prev_lbl, 1)
-        prev_ctrl.addWidget(self.vid_mute_btn)
-        prev_ctrl.addWidget(self.vid_stop_btn)
-        prev_vlay.addLayout(prev_ctrl)
-
-        self._vid_player = None
-        self._vid_audio = None
-        self._vid_widget = None
-        try:
-            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-            from PySide6.QtMultimediaWidgets import QVideoWidget
-
-            self._vid_widget = QVideoWidget(prev_grp)
-            self._vid_widget.setMinimumHeight(175)
-            self._vid_widget.setStyleSheet("background-color: #0d0f14; border-radius: 6px;")
-            self._vid_widget.setAspectRatioMode(Qt.KeepAspectRatio)
-            prev_vlay.addWidget(self._vid_widget, 1)
-
-            self._vid_audio = QAudioOutput(self)
-            self._vid_audio.setMuted(True)
-            self._vid_audio.setVolume(0.6)
-            self._vid_player = QMediaPlayer(self)
-            self._vid_player.setAudioOutput(self._vid_audio)
-            self._vid_player.setVideoOutput(self._vid_widget)
-            self._vid_player.errorOccurred.connect(
-                lambda _err, msg: self.vid_prev_lbl.setText(f"⚠ {msg or 'Impossibile riprodurre il video'}")
-            )
-            self._vid_player.mediaStatusChanged.connect(self._on_vid_status_changed)
-        except Exception:
-            pass
-        vid_lay.addWidget(prev_grp, 1)
+        self.vid_adv_meta_btn = QPushButton(t("vid_adv_meta_btn"))
+        self.vid_adv_meta_btn.clicked.connect(self._open_metadata_settings)
+        vid_lay.addWidget(InfoBanner(t("vid_tab_auto_hint"), action_btn=self.vid_adv_meta_btn))
 
         self.vid_url_ed.textChanged.connect(lambda _t: self._sync_video_tab_state())
         self.vid_path_ed.textChanged.connect(lambda _t: self._sync_video_tab_state())
         self._delete_local_video = False
         tabs.addTab(video_tab, t("tab_video"))
+
+        # Barra inferiore con pulsante Scraper singolo e commento sopra Salva / Chiudi
+        scrape_bar = QHBoxLayout()
+        self.scrape_btn = QPushButton(t("ge_btn_scrape"))
+        self.scrape_btn.setObjectName("AccentButton")
+        self.scrape_btn.clicked.connect(self._scrape_now)
+        self.scrape_status = QLabel("")
+        self.scrape_status.setObjectName("MutedHint")
+        scrape_bar.addWidget(self.scrape_btn)
+        scrape_bar.addWidget(self.scrape_status, 1)
+        lay.addLayout(scrape_bar)
+        scrape_hint_lbl = QLabel(t("ge_scrape_hint"))
+        scrape_hint_lbl.setObjectName("MutedHint")
+        scrape_hint_lbl.setWordWrap(True)
+        scrape_hint_lbl.setStyleSheet("font-size: 11px; color: #9ba2b2; margin-bottom: 2px;")
+        lay.addWidget(scrape_hint_lbl)
 
         btn_bar = QHBoxLayout()
         btn_bar.addStretch(1)
@@ -683,9 +727,6 @@ class GameEditDialog(QDialog):
         self._saved_snapshot: Optional[tuple] = None
         self.save_btn = QPushButton(t("btn_save"))
         self.save_btn.setObjectName("AccentButton")
-        self.save_btn.setStyleSheet(
-            "QPushButton#AccentButton:disabled { background-color: #1f232c; color: #5c6375; border: 1px solid #2b303c; }"
-        )
         self.save_btn.setEnabled(False)
         self.save_btn.clicked.connect(self._save)
         self.close_btn = QPushButton(t("btn_close"))
@@ -704,6 +745,11 @@ class GameEditDialog(QDialog):
         self._load_fields()
         self._saved_snapshot = self._snapshot_fields()
         self._update_dirty_state()
+        self._attach_unsaved_guard(
+            self,
+            lambda: self._saved_snapshot is not None and self._snapshot_fields() != self._saved_snapshot,
+            lambda: (self._save(), self.accept()),
+        )
 
         for ed in (
             self.title_ed, self.year_ed, self.genre_ed, self.dev_ed,
@@ -867,44 +913,61 @@ class GameEditDialog(QDialog):
         if pdlg.exec() == QDialog.Accepted:
             self._saved_any = True
 
-    def _on_vid_status_changed(self, status) -> None:
+    def _on_vid_status_changed(self, status, lbl: Optional[QLabel] = None) -> None:
+        if lbl is None:
+            return
         try:
             from PySide6.QtMultimedia import QMediaPlayer
 
             if status == QMediaPlayer.LoadingMedia or status == QMediaPlayer.BufferingMedia:
-                self.vid_prev_lbl.setText(t("ge_vid_loading"))
+                lbl.setText(t("ge_vid_loading"))
             elif status == QMediaPlayer.InvalidMedia:
-                self.vid_prev_lbl.setText(t("ge_vid_err"))
+                lbl.setText(t("ge_vid_err"))
         except Exception:
             pass
 
     def _preview_video_source(self, src: str, is_local: bool) -> None:
-        if self._vid_player is None or not src:
+        slot = self._vid_local_slot if is_local else self._vid_link_slot
+        player = slot.get("player")
+        lbl = slot.get("lbl")
+        if player is None or not src:
             return
         qurl = QUrl.fromLocalFile(src) if is_local else QUrl(src)
         if not qurl.isValid():
             return
-        self._vid_player.stop()
-        self._vid_player.setSource(qurl)
-        self._vid_player.play()
-        self.vid_prev_lbl.setText(os.path.basename(src) if is_local else src)
+        player.stop()
+        player.setSource(qurl)
+        player.play()
+        if lbl is not None:
+            lbl.setText(os.path.basename(src) if is_local else src)
 
-    def _stop_video_preview(self) -> None:
-        if self._vid_player is not None:
-            try:
-                self._vid_player.stop()
-                self._vid_player.setSource(QUrl())
-            except Exception:
-                pass
-        if hasattr(self, "vid_prev_lbl"):
-            self.vid_prev_lbl.setText("")
+    def _stop_video_preview(self, slot: Optional[dict] = None) -> None:
+        slots = [slot] if slot is not None else [
+            getattr(self, "_vid_link_slot", None),
+            getattr(self, "_vid_local_slot", None),
+        ]
+        for s in slots:
+            if not s:
+                continue
+            player = s.get("player")
+            if player is not None:
+                try:
+                    player.stop()
+                    player.setSource(QUrl())
+                except Exception:
+                    pass
+            lbl = s.get("lbl")
+            if lbl is not None:
+                lbl.setText("")
 
-    def _toggle_preview_mute(self) -> None:
-        if self._vid_audio is None:
+    def _toggle_preview_mute(self, slot: dict) -> None:
+        audio = slot.get("audio")
+        btn = slot.get("mute_btn")
+        if audio is None or btn is None:
             return
-        muted = not self._vid_audio.isMuted()
-        self._vid_audio.setMuted(muted)
-        self.vid_mute_btn.setText("🔇" if muted else "🔊")
+        muted = not audio.isMuted()
+        audio.setMuted(muted)
+        btn.setText("🔇" if muted else "🔊")
 
     def _browse_local_video(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(
@@ -958,21 +1021,22 @@ class GameEditDialog(QDialog):
             )
 
     def _make_subdlg_top_bar(self, dlg: QDialog) -> QWidget:
-        _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
         top_w = QWidget(dlg)
         top_lay = QHBoxLayout(top_w)
         top_lay.setContentsMargins(0, 0, 0, 0)
         top_lay.setSpacing(10)
+        dlg._browser_state_cb = self._browser_state_cb  # type: ignore[attr-defined]
         close_browser_btn = QPushButton(t("btn_close_browser"))
-        close_browser_btn.setStyleSheet(_btn_dis_css)
+        close_browser_btn.setObjectName("AccentButton")
         close_browser_btn.setEnabled(False)
         close_browser_btn.setToolTip(t("ge_close_browser_photos_tip"))
         close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(dlg))
-        drop_hint = QLabel(t("ge_drop_hint_extra"))
-        drop_hint.setStyleSheet("color: #f58a1f; font-size: 11.5px; padding: 2px 4px;")
-        drop_hint.setWordWrap(True)
+        drop_hint = InfoBanner(t("ge_drop_hint_extra"))
+        drop_hint.setVisible(False)
         top_lay.addWidget(close_browser_btn)
         top_lay.addWidget(drop_hint, 1)
+        top_w.setVisible(False)
+        self._subdlg_top_bars.append(top_w)
         self._close_browser_btns.append(close_browser_btn)
         self._drop_hints.append(drop_hint)
         return top_w
@@ -1037,6 +1101,19 @@ class GameEditDialog(QDialog):
         btn_row.addStretch(1)
         sub_save_btn = QPushButton(t("btn_save"))
         sub_save_btn.setObjectName("AccentButton")
+        sub_save_btn.setEnabled(False)
+
+        def _refresh_sub_save() -> None:
+            sub_save_btn.setEnabled(_is_dirty())
+
+        if is_logo:
+            self.logo_ed.textChanged.connect(_refresh_sub_save)
+            if hasattr(self, "logo_prev") and hasattr(self.logo_prev, "offsets_changed"):
+                self.logo_prev.offsets_changed.connect(_refresh_sub_save)
+            if hasattr(self, "logo_crop_chk"):
+                self.logo_crop_chk.toggled.connect(_refresh_sub_save)
+        else:
+            self.box_ed.textChanged.connect(_refresh_sub_save)
 
         def _on_sub_save() -> None:
             self._save()
@@ -1072,6 +1149,7 @@ class GameEditDialog(QDialog):
             _close_side_by_side_browser(dlg)
             self._active_media_subdlg = prev_sub
             self._media_cards_bin.layout().addWidget(card)
+            self._subdlg_top_bars = [w for w in self._subdlg_top_bars if w is not top_w]
             self._close_browser_btns = [b for b in self._close_browser_btns if b.parent() is not top_w]
             self._drop_hints = [h for h in self._drop_hints if h.parent() is not top_w]
             self._sync_photo_summaries()
@@ -1095,7 +1173,7 @@ class GameEditDialog(QDialog):
         lay.addLayout(slots_lay, 1)
 
         img_filter = f"Immagini ({' '.join('*' + e for e in IMAGE_EXTS)});;Tutti (*.*)"
-        _btn_dis_css = "QPushButton:disabled { background-color: #1a1d24; color: #5c6375; border: 1px solid #2b303c; }"
+        _btn_dis_css = "QPushButton:disabled { background-color: #13161c; color: #475569; border: 1px solid #202530; }"
 
         current_shots: list[str] = []
         if self.shot_ed.text().strip():
@@ -1142,9 +1220,12 @@ class GameEditDialog(QDialog):
             web_btn.setToolTip(t("ge_slot_google_tip", slot=slot_title))
             self._google_btns.append(web_btn)
             local_google_btns.append(web_btn)
-            del_btn = QPushButton("🗑")
+            del_btn = QPushButton("")
+            del_btn.setIcon(make_trash_icon(16))
+            del_btn.setIconSize(QSize(16, 16))
             del_btn.setFixedWidth(34)
-            del_btn.setStyleSheet("padding: 5px;")
+            del_btn.setStyleSheet("padding: 5px; " + _btn_dis_css)
+            del_btn.setEnabled(False)
             del_btn.setToolTip(t("ge_slot_del_tip", slot=slot_title))
             btn_row.addWidget(browse_btn)
             btn_row.addWidget(web_btn)
@@ -1176,6 +1257,7 @@ class GameEditDialog(QDialog):
             web_btn.clicked.connect(lambda: self._pick_from_google("screenshots", ed))
             del_btn.clicked.connect(lambda: (ed.clear(), _sync_shots_back()))
             ed.textChanged.connect(lambda: (
+                del_btn.setEnabled(bool(ed.text().strip())),
                 self._refresh_media_preview(ed, dim_lbl, prev_lbl, QSize(300, 260)),
                 _sync_shots_back(),
             ))
@@ -1192,6 +1274,7 @@ class GameEditDialog(QDialog):
         footer_row.addStretch(1)
         sub_save_btn = QPushButton(t("btn_save"))
         sub_save_btn.setObjectName("AccentButton")
+        sub_save_btn.setEnabled(False)
 
         def _on_shots_save() -> None:
             _sync_shots_back()
@@ -1211,6 +1294,12 @@ class GameEditDialog(QDialog):
         def _is_shots_dirty() -> bool:
             return self.shot_ed.text() != prev_shot or list(self._extra_shots) != prev_extra
 
+        def _refresh_shots_save() -> None:
+            sub_save_btn.setEnabled(_is_shots_dirty())
+
+        for ed in slot_editors:
+            ed.textChanged.connect(_refresh_shots_save)
+
         self._attach_unsaved_guard(dlg, _is_shots_dirty, _on_shots_save)
 
         prev_sub = self._active_media_subdlg
@@ -1224,6 +1313,7 @@ class GameEditDialog(QDialog):
             _close_side_by_side_browser(dlg)
             self._active_media_subdlg = prev_sub
             self._google_btns = [b for b in self._google_btns if b not in local_google_btns]
+            self._subdlg_top_bars = [w for w in self._subdlg_top_bars if w is not top_w]
             self._close_browser_btns = [b for b in self._close_browser_btns if b.parent() is not top_w]
             self._drop_hints = [h for h in self._drop_hints if h.parent() is not top_w]
             self._sync_photo_summaries()
@@ -1261,13 +1351,37 @@ class GameEditDialog(QDialog):
     def _open_metadata_settings(self) -> None:
         g = self.db.get_game(self.game_id)
         plat_id = g["platform_id"] if g else None
-        dlg = ScrapeBatchDialog(self, self.db, plat_id, config=Config(self.db.root), initial_tab=1)
-        dlg.exec()
+        if plat_id is not None:
+            cur_p = self.db.get_platform(plat_id)
+            while cur_p is not None and ("parent_id" in cur_p.keys()) and cur_p["parent_id"]:
+                cur_p = self.db.get_platform(cur_p["parent_id"])
+            if cur_p is not None:
+                plat_id = cur_p["id"]
+        meta_w = MetadataSettingsWidget(Config(self.db.root), self, db=self.db, default_platform_id=plat_id)
+        meta_w.setVisible(False)
+        try:
+            meta_w.open_advanced_dialog()
+        finally:
+            meta_w.deleteLater()
 
     def _scrape_now(self) -> None:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle(t("ge_scrape_choice_title"))
+        box.setText(t("ge_scrape_choice_msg"))
+        btn_missing = box.addButton(t("ge_scrape_only_missing"), QMessageBox.AcceptRole)
+        btn_overwrite = box.addButton(t("ge_scrape_overwrite_all"), QMessageBox.YesRole)
+        btn_cancel = box.addButton(t("btn_cancel_short"), QMessageBox.RejectRole)
+        box.setDefaultButton(btn_missing)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is None or clicked is btn_cancel:
+            return
+        overwrite_all = clicked is btn_overwrite
+
         self.scrape_btn.setEnabled(False)
         self.scrape_status.setText(t("ge_scraping"))
-        self.worker = SingleScrapeWorker(self.db.root, self.game_id)
+        self.worker = SingleScrapeWorker(self.db.root, self.game_id, overwrite_manual=overwrite_all)
         self.worker.finished_scrape.connect(self._on_scraped)
         self.worker.start()
 

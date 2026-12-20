@@ -351,6 +351,84 @@ def make_gear_icon(color: str = "#f58a1f", size: int = 22) -> QIcon:
     return icon
 
 
+def make_info_icon_pixmap(size: int = 16, color: str = "#f58a1f") -> QPixmap:
+    """Genera un'icona informazione circolare 'i' nitida e HiDPI."""
+    col = QColor(color)
+    if not col.isValid():
+        col = QColor("#f58a1f")
+    scale = 2
+    px = size * scale
+    pm = QPixmap(px, px)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    fill_col = QColor(col.red(), col.green(), col.blue(), 28)
+    pen = QPen(col)
+    pen.setWidthF(1.5 * scale)
+    p.setPen(pen)
+    p.setBrush(fill_col)
+    margin = 1.5 * scale
+    p.drawEllipse(QRectF(margin, margin, px - 2 * margin, px - 2 * margin))
+    p.setPen(Qt.NoPen)
+    p.setBrush(col)
+    cx = px * 0.5
+    dot_r = 1.15 * scale
+    p.drawEllipse(QPointF(cx, px * 0.30), dot_r, dot_r)
+    stem_w = 2.0 * scale
+    stem_h = px * 0.32
+    p.drawRoundedRect(QRectF(cx - stem_w * 0.5, px * 0.43, stem_w, stem_h), 1.0 * scale, 1.0 * scale)
+    p.end()
+    pm.setDevicePixelRatio(float(scale))
+    return pm
+
+
+class InfoBanner(QFrame):
+    """Riquadro informativo con sfondo dedicato e icona 'i' in alto a sinistra."""
+
+    def __init__(
+        self,
+        text: str = "",
+        action_btn: Optional[QPushButton] = None,
+        font_size: str = "11.5px",
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("InfoBannerCard")
+        self.setStyleSheet(
+            "QFrame#InfoBannerCard { background: #171b24; border: 1px solid #262c3a; border-radius: 8px; }"
+        )
+        hl = QHBoxLayout(self)
+        hl.setContentsMargins(12, 8, 12, 8)
+        hl.setSpacing(10)
+
+        icon_lbl = QLabel()
+        icon_lbl.setPixmap(make_info_icon_pixmap(16, "#f58a1f"))
+        icon_lbl.setFixedSize(16, 18)
+        icon_lbl.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+        icon_lbl.setStyleSheet("border: none; background: transparent; padding-top: 1px;")
+        hl.addWidget(icon_lbl, 0, Qt.AlignTop)
+
+        self.label = QLabel(text)
+        self.label.setObjectName("MutedHint")
+        self.label.setStyleSheet(
+            f"color: #f58a1f; font-size: {font_size}; border: none; background: transparent;"
+        )
+        self.label.setWordWrap(True)
+        hl.addWidget(self.label, 1)
+
+        if action_btn is not None:
+            hl.addWidget(action_btn, 0, Qt.AlignVCenter)
+
+    def setText(self, text: str) -> None:
+        self.label.setText(text)
+
+    def text(self) -> str:
+        return self.label.text()
+
+    def setWordWrap(self, on: bool) -> None:
+        self.label.setWordWrap(on)
+
+
 class _GripSplitterHandle(QSplitterHandle):
     """Maniglia splitter pulita senza puntini."""
 

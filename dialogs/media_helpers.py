@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
+    QMessageBox,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -101,21 +102,127 @@ def _browse_row(parent: QWidget, initial: str, choose_dir: bool = False,
     return box, edit
 
 
+def ask_yes_no(
+    parent: Optional[QWidget],
+    title: str,
+    text: str,
+    default: QMessageBox.StandardButton = QMessageBox.Yes,
+) -> bool:
+    """Mostra una richiesta Sì/No con i pulsanti tradotti nella lingua corrente."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Question)
+    box.setWindowTitle(title)
+    box.setText(text)
+    box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+    box.setDefaultButton(default)
+    box.setButtonText(QMessageBox.Yes, t("btn_yes"))
+    box.setButtonText(QMessageBox.No, t("btn_no"))
+    return box.exec() == QMessageBox.Yes
+
+
+def attach_unsaved_guard(dlg: QDialog, is_dirty_fn, on_save_fn) -> None:
+    """Chiede conferma di salvataggio prima di chiudere un QDialog con modifiche non salvate."""
+    orig_reject = dlg.reject
+
+    def _guarded_reject() -> None:
+        if is_dirty_fn():
+            box = QMessageBox(dlg)
+            box.setIcon(QMessageBox.Question)
+            box.setWindowTitle(t("ge_unsaved_title"))
+            box.setText(t("ge_unsaved_msg"))
+            box.setStandardButtons(QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+            box.setDefaultButton(QMessageBox.Yes)
+            box.setButtonText(QMessageBox.Yes, t("btn_yes"))
+            box.setButtonText(QMessageBox.No, t("btn_no"))
+            box.setButtonText(QMessageBox.Cancel, t("btn_cancel_short"))
+            ans = box.exec()
+            if ans == QMessageBox.Cancel:
+                return
+            if ans == QMessageBox.Yes:
+                on_save_fn()
+                return
+        orig_reject()
+
+    dlg.reject = _guarded_reject  # type: ignore[method-assign]
+
+
+def make_trash_icon(size: int = 16) -> QIcon:
+    """Icona cestino SVG vettoriale con stato normale e disabilitato."""
+    from PySide6.QtCore import QByteArray
+    from PySide6.QtSvg import QSvgRenderer
+
+    def _render(color: str) -> QPixmap:
+        svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" '
+            f'fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+            '<polyline points="3 6 5 6 21 6"/>'
+            '<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'
+            '<line x1="10" y1="11" x2="10" y2="17"/>'
+            '<line x1="14" y1="11" x2="14" y2="17"/>'
+            '</svg>'
+        ).encode("utf-8")
+        pm = QPixmap(size, size)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        QSvgRenderer(QByteArray(svg)).render(p)
+        p.end()
+        return pm
+
+    ico = QIcon()
+    ico.addPixmap(_render("#cbd5e1"), QIcon.Normal)
+    ico.addPixmap(_render("#475569"), QIcon.Disabled)
+    return ico
+
+
+def _make_eye_icon(crossed: bool = False, color: str = "#cbd5e1", size: int = 16) -> QIcon:
+    from PySide6.QtCore import QByteArray
+    from PySide6.QtSvg import QSvgRenderer
+
+    paths = (
+        '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>'
+        '<path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>'
+        '<path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>'
+        '<line x1="1" y1="1" x2="23" y2="23"/>'
+        if crossed
+        else '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>'
+        '<circle cx="12" cy="12" r="3"/>'
+    )
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" '
+        f'fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        f"{paths}</svg>"
+    ).encode("utf-8")
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    QSvgRenderer(QByteArray(svg)).render(p)
+    p.end()
+    return QIcon(pm)
+
+
 def _password_row(parent: QWidget, edit: QLineEdit) -> QWidget:
-    """Avvolge un QLineEdit segreto con il pulsante mostra/nascondi (👁)."""
+    """Avvolge un QLineEdit segreto con il pulsante mostra/nascondi."""
     edit.setEchoMode(QLineEdit.Password)
     box = QWidget(parent)
     lay = QHBoxLayout(box)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(6)
-    eye_btn = QPushButton("👁", box)
+    eye_icon_open = _make_eye_icon(crossed=False, color="#cbd5e1", size=16)
+    eye_icon_closed = _make_eye_icon(crossed=True, color="#f58a1f", size=16)
+    eye_btn = QPushButton("", box)
+    eye_btn.setIcon(eye_icon_open)
+    eye_btn.setIconSize(QSize(16, 16))
     eye_btn.setCheckable(True)
-    eye_btn.setFixedHeight(28)
-    eye_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 2px 8px; }")
+    eye_btn.setFixedSize(32, 28)
+    eye_btn.setCursor(Qt.PointingHandCursor)
+    eye_btn.setStyleSheet("QPushButton { min-width: 0px; padding: 0px; }")
     eye_btn.setToolTip(t("mh_show_hide"))
-    eye_btn.toggled.connect(
-        lambda checked: edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
-    )
+
+    def _on_eye_toggled(checked: bool) -> None:
+        edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+        eye_btn.setIcon(eye_icon_closed if checked else eye_icon_open)
+
+    eye_btn.toggled.connect(_on_eye_toggled)
     lay.addWidget(edit, 1)
     lay.addWidget(eye_btn)
     return box

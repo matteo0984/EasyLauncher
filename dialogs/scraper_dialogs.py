@@ -65,6 +65,7 @@ from database import (
 )
 from i18n import get_lang, t
 from scraper import ScraperManager
+from ui.widgets import InfoBanner
 
 from .media_helpers import _password_row
 
@@ -72,10 +73,11 @@ from .media_helpers import _password_row
 class SingleScrapeWorker(QThread):
     finished_scrape = Signal(bool, str)
 
-    def __init__(self, root: str, game_id: int):
+    def __init__(self, root: str, game_id: int, overwrite_manual: bool = True):
         super().__init__()
         self.root = root
         self.game_id = game_id
+        self.overwrite_manual = overwrite_manual
 
     def run(self) -> None:
         db = Database(self.root)
@@ -90,7 +92,7 @@ class SingleScrapeWorker(QThread):
                 self.finished_scrape.emit(False, t("sc_plat_not_found"))
                 return
             mgr = ScraperManager(db, cfg)
-            ok, msg = mgr.scrape_game(game, plat, overwrite_manual=True)
+            ok, msg = mgr.scrape_game(game, plat, overwrite_manual=self.overwrite_manual)
             self.finished_scrape.emit(ok, msg)
         finally:
             db.close()
@@ -184,7 +186,7 @@ class _SourceMultiCombo(QPushButton):
         self.setStyleSheet(
             "QPushButton { text-align: left; padding: 5px 10px; background-color: #16181e; "
             "border: 1px solid #353b4a; border-radius: 4px; color: #e6e8ee; } "
-            "QPushButton:hover { border-color: #f58a1f; }"
+            "QPushButton:hover { background-color: #262c3a; }"
         )
         self.clicked.connect(self._open_popup)
         self._full_text = ""
@@ -494,7 +496,18 @@ class MetadataSettingsWidget(QWidget):
         lay.addLayout(lang_row)
         lay.addWidget(lang_hint)
 
-        # --- 2. Account / Chiavi API (opzionali, finestra separata) ---
+        # --- 2. Matrice Fonti Metadati per Campo (sopra Chiavi API) ---
+        adv_hdr_row = QHBoxLayout()
+        adv_hdr_row.setSpacing(10)
+        self.adv_toggle_btn = QPushButton(t("adv_settings_btn"))
+        self.adv_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.adv_toggle_btn.setToolTip(t("adv_settings_hint"))
+        adv_hdr_hint = make_hint(t("adv_settings_hint"))
+        adv_hdr_row.addWidget(self.adv_toggle_btn)
+        adv_hdr_row.addWidget(adv_hdr_hint, 1)
+        lay.addLayout(adv_hdr_row)
+
+        # --- 3. Account / Chiavi API (opzionali, finestra separata) ---
         api_hdr_row = QHBoxLayout()
         api_hdr_row.setSpacing(10)
         self.api_toggle_btn = QPushButton(t("api_keys_btn"))
@@ -510,13 +523,7 @@ class MetadataSettingsWidget(QWidget):
         api_lay.setContentsMargins(0, 4, 0, 4)
         api_lay.setSpacing(6)
         api_lay.addWidget(make_section_title("Account & Chiavi API (opzionali)"))
-        api_lay.addWidget(
-            make_hint(
-                '<b>Nintendo EU</b>, <b>LaunchBox GamesDB</b>, <b>ArcadeDB</b>, <b>Wikidata</b>, <b>Steam Store</b>, <b>GOG</b>, <b>Wikipedia</b> e <b>Libretro Thumbnails</b> '
-                'funzionano subito senza alcuna chiave API. '
-                'Inserisci qui sotto le credenziali opzionali per <b>IGDB</b>, <b>ScreenScraper.fr</b>, <b>TheGamesDB</b> e <b>SteamGridDB</b>.'
-            )
-        )
+        api_lay.addWidget(InfoBanner(t("api_keys_free_sources_info")))
 
         # IGDB
         igdb_lbl = QLabel("<b>IGDB</b>  <span style='color:#9ba2b2;'>(Twitch Developer)</span>")
@@ -640,16 +647,7 @@ class MetadataSettingsWidget(QWidget):
 
         self.api_toggle_btn.clicked.connect(_open_api_dialog)
 
-        # --- 3. Matrice Fonti Metadati per Campo (finestra separata) ---
-        adv_hdr_row = QHBoxLayout()
-        adv_hdr_row.setSpacing(10)
-        self.adv_toggle_btn = QPushButton(t("adv_settings_btn"))
-        self.adv_toggle_btn.setCursor(Qt.PointingHandCursor)
-        self.adv_toggle_btn.setToolTip(t("adv_settings_hint"))
-        adv_hdr_hint = make_hint(t("adv_settings_hint"))
-        adv_hdr_row.addWidget(self.adv_toggle_btn)
-        adv_hdr_row.addWidget(adv_hdr_hint, 1)
-        lay.addLayout(adv_hdr_row)
+        # --- Sezione interna Matrice Fonti Metadati ---
 
         self.adv_section = QWidget()
         adv_lay = QVBoxLayout(self.adv_section)
@@ -817,8 +815,7 @@ class MetadataSettingsWidget(QWidget):
 
         matrix_lay.setColumnStretch(2, 1)
         adv_lay.addWidget(matrix_frame)
-        self.video_account_warn = make_hint(t("meta_video_account_warn"))
-        self.video_account_warn.setStyleSheet("color: #f58a1f; font-size: 11px;")
+        self.video_account_warn = InfoBanner(t("meta_video_account_warn"), font_size="11px")
         vid_chk_ctrl, vid_src_ctrl = self._field_controls["video"]
         self.video_account_warn.setVisible(vid_chk_ctrl.isChecked())
 
@@ -865,6 +862,7 @@ class MetadataSettingsWidget(QWidget):
                 )
             self._adv_dlg.exec()
 
+        self._open_adv_dialog_fn = _open_adv_dialog
         self.adv_toggle_btn.clicked.connect(_open_adv_dialog)
 
         def _snapshot_matrix() -> None:
@@ -994,6 +992,10 @@ class MetadataSettingsWidget(QWidget):
         self.reset_defaults_btn.clicked.connect(self._update_dirty_state)
         for ed in (self.igdb_id_ed, self.igdb_sec_ed, self.ss_user_ed, self.ss_pass_ed, self.tgdb_ed, self.sgdb_key_ed):
             ed.textChanged.connect(self._update_dirty_state)
+
+    def open_advanced_dialog(self) -> None:
+        if hasattr(self, "_open_adv_dialog_fn"):
+            self._open_adv_dialog_fn()
 
     def _collect_matrix_dict(self) -> dict:
         out: dict = {}

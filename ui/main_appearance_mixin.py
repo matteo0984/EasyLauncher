@@ -415,12 +415,12 @@ class MainAppearanceMixin:
             )
             act_btn_css = (
                 f"QPushButton#DetailActionBtn {{ background-color: rgba(255, 255, 255, 210); color: #0f172a; border: 1px solid rgba(15, 23, 42, 34); border-radius: 6px; padding: 5px 10px; }} "
-                f"QPushButton#DetailActionBtn:hover {{ background-color: #ffffff; border: 1px solid {acc}; color: #0f172a; }} "
+                "QPushButton#DetailActionBtn:hover { background-color: #ffffff; color: #0f172a; } "
                 f"QPushButton#DetailActionBtn:pressed {{ background-color: rgba({ac.red()}, {ac.green()}, {ac.blue()}, 45); border: 1.5px solid {acc}; color: #0f172a; padding-top: 6px; padding-bottom: 4px; }} "
                 "QPushButton#DetailActionBtn:disabled { background-color: rgba(241, 245, 249, 150); color: rgba(26, 29, 36, 95); border: 1px solid rgba(15, 23, 42, 18); } "
             ) if light else (
                 f"QPushButton#DetailActionBtn {{ background-color: rgba(28, 33, 46, 195); color: #eef1f7; border: 1px solid rgba(255, 255, 255, 36); border-radius: 6px; padding: 5px 10px; }} "
-                f"QPushButton#DetailActionBtn:hover {{ background-color: rgba(40, 47, 65, 220); border: 1px solid {acc}; color: #ffffff; }} "
+                "QPushButton#DetailActionBtn:hover { background-color: rgba(48, 56, 76, 235); color: #ffffff; } "
                 f"QPushButton#DetailActionBtn:pressed {{ background-color: rgba({ac.red()}, {ac.green()}, {ac.blue()}, 75); border: 1.5px solid {acc}; color: #ffffff; padding-top: 6px; padding-bottom: 4px; }} "
                 "QPushButton#DetailActionBtn:disabled { background-color: rgba(20, 24, 34, 130); color: rgba(230, 232, 238, 85); border: 1px solid rgba(255, 255, 255, 16); } "
             )
@@ -632,7 +632,6 @@ class MainAppearanceMixin:
 
         lay.addSpacing(8)
         close_btn = QPushButton(t("dlg_btn_close"))
-        close_btn.setObjectName("AccentButton")
         close_btn.setMinimumHeight(34)
         close_btn.setCursor(Qt.PointingHandCursor)
         close_btn.clicked.connect(dlg.accept)

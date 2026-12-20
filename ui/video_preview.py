@@ -143,7 +143,7 @@ class VideoPreviewWidget(QWidget):
         self._mute_btn.setStyleSheet(
             "QPushButton { background-color: rgba(16, 20, 30, 195); color: #eef1f7; "
             "border: 1px solid rgba(255, 255, 255, 45); border-radius: 15px; font-size: 13px; } "
-            "QPushButton:hover { border-color: #f58a1f; }"
+            "QPushButton:hover { background-color: rgba(42, 50, 68, 220); }"
         )
         self._mute_btn.clicked.connect(self.toggle_mute)
         self._mute_btn.setVisible(self._show_overlay_mute)
