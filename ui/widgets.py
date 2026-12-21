@@ -32,6 +32,7 @@ from PySide6.QtGui import (
     QFontMetrics,
     QIcon,
     QImage,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPalette,
@@ -40,6 +41,7 @@ from PySide6.QtGui import (
     QPolygon,
     QPolygonF,
 )
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -351,6 +353,32 @@ def make_gear_icon(color: str = "#f58a1f", size: int = 22) -> QIcon:
     return icon
 
 
+def make_new_folder_icon(color: str = "#f58a1f", size: int = 18) -> QIcon:
+    """Genera l'icona Material CreateNewFolder identica alla versione Android (HiDPI)."""
+    icon = QIcon()
+    col = QColor(color)
+    if not col.isValid():
+        col = QColor("#f58a1f")
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        f'<path fill="{col.name()}" d="M20,6h-8l-2,-2H4C2.89,4 2.01,4.89 2.01,6L2,18c0,1.11 0.89,2 2,2h16'
+        'c1.11,0 2,-0.89 2,-2V8C22,6.89 21.11,6 20,6z M19,14h-3v3h-2v-3h-3v-2h3V9h2v3h3V14z"/>'
+        '</svg>'
+    ).encode("utf-8")
+    renderer = QSvgRenderer(svg)
+    for scale in (1, 2, 3):
+        px = size * scale
+        pm = QPixmap(px, px)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        renderer.render(p, QRectF(0, 0, float(px), float(px)))
+        p.end()
+        pm.setDevicePixelRatio(float(scale))
+        icon.addPixmap(pm)
+    return icon
+
+
 def make_info_icon_pixmap(size: int = 16, color: str = "#f58a1f") -> QPixmap:
     """Genera un'icona informazione circolare 'i' nitida e HiDPI."""
     col = QColor(color)
@@ -414,6 +442,7 @@ class InfoBanner(QFrame):
             f"color: #f58a1f; font-size: {font_size}; border: none; background: transparent;"
         )
         self.label.setWordWrap(True)
+        self.label.setOpenExternalLinks(True)
         hl.addWidget(self.label, 1)
 
         if action_btn is not None:
@@ -1265,17 +1294,46 @@ class _TranslateTask(QRunnable):
             self.signals.failed.emit(self.game_id, last_err or "Risposta vuota")
 
 
+class _TopBarFadeOverlay(QWidget):
+    """Leggera dissolvenza verticale tra la barra superiore e lo sfondo sottostante."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._color = QColor("#1b1e25")
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setFixedHeight(14)
+
+    def set_color(self, color: QColor | str) -> None:
+        col = QColor(color)
+        if col.isValid():
+            self._color = col
+            self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        c = self._color
+        grad = QLinearGradient(0, 0, 0, self.height())
+        grad.setColorAt(0.0, QColor(c.red(), c.green(), c.blue(), 220))
+        grad.setColorAt(0.45, QColor(c.red(), c.green(), c.blue(), 95))
+        grad.setColorAt(1.0, QColor(c.red(), c.green(), c.blue(), 0))
+        p.fillRect(self.rect(), grad)
+        p.end()
+
+
 class _UnifiedTitleBar(QFrame):
     """Barra superiore unificata: icona + menu File/Strumenti/Interfaccia + controlli finestra."""
 
     def __init__(self, win: QMainWindow, root_dir: str):
         super().__init__(win)
         self._win = win
+        self._fade_overlay: Optional[_TopBarFadeOverlay] = None
+        self._last_bg = "#1b1e25"
         self.setObjectName("UnifiedTitleBar")
         self.setFixedHeight(50)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 0, 0, 0)
+        lay.setContentsMargins(8, 0, 4, 0)
         lay.setSpacing(4)
 
         self.icon_lbl = QLabel()
@@ -1359,22 +1417,25 @@ class _UnifiedTitleBar(QFrame):
         else:
             fg = "#1a1d24" if light else "#d8dce6"
             hov = "#d4dae6" if light else "#2f3647"
+        self._last_bg = bg
         self.setStyleSheet(
             f"QFrame#UnifiedTitleBar {{ background-color: {bg}; border: none; }}"
         )
+        if getattr(self, "_fade_overlay", None) is not None:
+            self._fade_overlay.set_color(bg)
         self.menu_bar.setStyleSheet(
             f"QMenuBar {{ background: transparent; border: none; border-bottom: none; padding: 0px; color: {fg}; }} "
             f"QMenuBar::item {{ color: {fg}; }} "
             f"QMenuBar::item:selected {{ background-color: {hov}; color: {fg}; }}"
         )
         btn_css = (
-            f"QPushButton {{ background: transparent; border: none; border-radius: 0px; color: {fg}; font-size: 11pt; padding: 0px; }} "
+            f"QPushButton {{ background: transparent; border: none; border-radius: 7px; margin: 7px 2px; color: {fg}; font-size: 11pt; padding: 0px; }} "
             f"QPushButton:hover {{ background-color: {hov}; }}"
         )
         self.min_btn.setStyleSheet(btn_css)
         self.max_btn.setStyleSheet(btn_css)
         self.close_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; border: none; border-radius: 0px; color: {fg}; font-size: 11pt; padding: 0px; }} "
+            f"QPushButton {{ background: transparent; border: none; border-radius: 7px; margin: 7px 2px; color: {fg}; font-size: 11pt; padding: 0px; }} "
             "QPushButton:hover { background-color: #e81123; color: #ffffff; }"
         )
         if hasattr(self, "settings_btn"):
@@ -1384,6 +1445,12 @@ class _UnifiedTitleBar(QFrame):
                 "QPushButton { background: transparent; border: none; border-radius: 8px; padding: 0px; } "
                 f"QPushButton:hover {{ background-color: {hov}; }}"
             )
+
+    def attach_fade_overlay(self, overlay: _TopBarFadeOverlay) -> None:
+        self._fade_overlay = overlay
+        bg = getattr(self, "_last_bg", None)
+        if bg:
+            overlay.set_color(bg)
 
     def set_right_align_width(self, right_col_width: int) -> None:
         # 3 pulsanti finestra da 44px = 132px

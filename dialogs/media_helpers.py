@@ -174,6 +174,32 @@ def make_trash_icon(size: int = 16) -> QIcon:
     return ico
 
 
+def make_edit_icon(size: int = 16) -> QIcon:
+    """Icona matita (modifica) SVG vettoriale con stato normale e disabilitato."""
+    from PySide6.QtCore import QByteArray
+    from PySide6.QtSvg import QSvgRenderer
+
+    def _render(color: str) -> QPixmap:
+        svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" '
+            f'fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+            '<path d="M12 20h9"/>'
+            '<path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/>'
+            '</svg>'
+        ).encode("utf-8")
+        pm = QPixmap(size, size)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        QSvgRenderer(QByteArray(svg)).render(p)
+        p.end()
+        return pm
+
+    ico = QIcon()
+    ico.addPixmap(_render("#cbd5e1"), QIcon.Normal)
+    ico.addPixmap(_render("#475569"), QIcon.Disabled)
+    return ico
+
+
 def _make_eye_icon(crossed: bool = False, color: str = "#cbd5e1", size: int = 16) -> QIcon:
     from PySide6.QtCore import QByteArray
     from PySide6.QtSvg import QSvgRenderer
@@ -904,5 +930,99 @@ class _BannerPositionPreview(QLabel):
             y = r.y() + (r.height() - scaled.height()) // 2
             painter.drawPixmap(x, y, scaled)
         painter.end()
+
+
+KNOWN_RETROARCH_CORES: list[tuple[str, str]] = [
+    ("FCEUmm (NES)", "fceumm_libretro.dll"),
+    ("Nestopia UE (NES)", "nestopia_libretro.dll"),
+    ("Snes9x (SNES)", "snes9x_libretro.dll"),
+    ("bsnes (SNES)", "bsnes_libretro.dll"),
+    ("Gambatte (GB / GBC)", "gambatte_libretro.dll"),
+    ("SameBoy (GB / GBC)", "sameboy_libretro.dll"),
+    ("mGBA (GBA / GB / GBC)", "mgba_libretro.dll"),
+    ("Mupen64Plus-Next (N64)", "mupen64plus_next_libretro.dll"),
+    ("ParaLLEl N64 (N64)", "parallel_n64_libretro.dll"),
+    ("melonDS (NDS)", "melonds_libretro.dll"),
+    ("DeSmuME (NDS)", "desmume_libretro.dll"),
+    ("Citra (3DS)", "citra_libretro.dll"),
+    ("Dolphin (GameCube / Wii)", "dolphin_libretro.dll"),
+    ("PCSX ReARMed (PS1)", "pcsx_rearmed_libretro.dll"),
+    ("SwanStation (PS1)", "swanstation_libretro.dll"),
+    ("Beetle PSX HW (PS1)", "mednafen_psx_hw_libretro.dll"),
+    ("PCSX2 / LRPS2 (PS2)", "pcsx2_libretro.dll"),
+    ("PPSSPP (PSP)", "ppsspp_libretro.dll"),
+    ("Genesis Plus GX (SMS / MD / GG / SCD)", "genesis_plus_gx_libretro.dll"),
+    ("PicoDrive (32X / MD / SMS)", "picodrive_libretro.dll"),
+    ("Kronos / Yabause (Saturn)", "yabause_libretro.dll"),
+    ("Flycast (Dreamcast / Naomi)", "flycast_libretro.dll"),
+    ("FinalBurn Neo (Arcade / Neo Geo)", "fbneo_libretro.dll"),
+    ("MAME 2003-Plus (Arcade)", "mame2003_plus_libretro.dll"),
+    ("MAME 2003 (Arcade)", "mame2003_libretro.dll"),
+    ("MAME Current (Arcade)", "mame_libretro.dll"),
+    ("Beetle PCE (PC Engine)", "mednafen_pce_libretro.dll"),
+    ("Stella (Atari 2600)", "stella_libretro.dll"),
+    ("Handy (Atari Lynx)", "handy_libretro.dll"),
+    ("PUAE (Commodore Amiga)", "puae_libretro.dll"),
+    ("VICE x64 (Commodore 64)", "vice_x64_libretro.dll"),
+    ("DOSBox Pure (DOS)", "dosbox_pure_libretro.dll"),
+    ("ScummVM", "scummvm_libretro.dll"),
+]
+
+
+def find_retroarch_cores(exe_path: str) -> list[str]:
+    """Restituisce i nomi dei file .dll trovati nella cartella cores accanto a retroarch.exe."""
+    p = (exe_path or "").strip()
+    if not p:
+        return []
+    base_dir = os.path.dirname(p)
+    if not base_dir:
+        return []
+    cores_dir = os.path.join(base_dir, "cores")
+    if not os.path.isdir(cores_dir):
+        return []
+    try:
+        files = [
+            f for f in os.listdir(cores_dir)
+            if f.lower().endswith(".dll") and os.path.isfile(os.path.join(cores_dir, f))
+        ]
+        return sorted(files, key=lambda x: x.lower())
+    except OSError:
+        return []
+
+
+def format_retroarch_core_label(dll_name: str) -> str:
+    """Formatta es. 'snes9x_libretro.dll' -> 'Snes9x (SNES)' o nome leggibile."""
+    for label, known_dll in KNOWN_RETROARCH_CORES:
+        if known_dll.lower() == dll_name.lower():
+            return label
+    clean = re.sub(r"_libretro\.dll$", "", dll_name, flags=re.IGNORECASE)
+    clean = re.sub(r"\.dll$", "", clean, flags=re.IGNORECASE)
+    return f"{clean} ({dll_name})" if clean and clean.lower() != dll_name.lower() else dll_name
+
+
+def all_retroarch_core_options(exe_path: str = "") -> list[tuple[str, str]]:
+    """Restituisce (label, dll) combinando i core presenti su disco e tutti i preset noti."""
+    installed = find_retroarch_cores(exe_path)
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for dll in installed:
+        low = dll.lower()
+        if low not in seen:
+            seen.add(low)
+            out.append((format_retroarch_core_label(dll), dll))
+    for label, dll in KNOWN_RETROARCH_CORES:
+        low = dll.lower()
+        if low not in seen:
+            seen.add(low)
+            out.append((label, dll))
+    return out
+
+
+def extract_retroarch_core_from_args(args: str) -> str:
+    """Estrae il nome del file .dll da argomenti tipo -L \"cores\\xxx.dll\"."""
+    if not args:
+        return ""
+    m = re.search(r'-L\s+"?([^"\s]*?([^\\/\s"]+\.dll))"?', args, flags=re.IGNORECASE)
+    return m.group(2) if m else ""
 
 

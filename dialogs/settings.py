@@ -66,6 +66,7 @@ from database import (
 )
 from i18n import get_lang, t
 from scraper import ScraperManager
+from ui.widgets import InfoBanner, make_new_folder_icon
 
 from .media_helpers import _password_row, ask_yes_no, attach_unsaved_guard, make_trash_icon
 from .scraper_dialogs import MetadataSettingsWidget
@@ -162,9 +163,7 @@ class BackupRestoreDialog(QDialog):
         title.setStyleSheet("font-size: 13pt; font-weight: bold; color: #f58a1f;")
         lay.addWidget(title)
 
-        info = QLabel(t("backup_info"))
-        info.setWordWrap(True)
-        info.setObjectName("MutedHint")
+        info = InfoBanner(t("backup_info"))
         lay.addWidget(info)
 
         btn_row = QHBoxLayout()
@@ -1270,6 +1269,52 @@ class LayoutLockDialog(QDialog):
         self._set_locked(True)
 
 
+class CreateFavoriteFolderDialog(QDialog):
+    """Finestra compatta per creare una nuova cartella preferiti (stile Android)."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.folder_name = ""
+        self.setWindowTitle(t("fav_new_folder"))
+        self.setMinimumWidth(340)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 14)
+        lay.setSpacing(14)
+
+        self.name_ed = QLineEdit()
+        self.name_ed.setPlaceholderText(t("fav_folder_name_ph"))
+        self.name_ed.setMinimumHeight(38)
+        lay.addWidget(self.name_ed)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        cancel_btn = QPushButton(t("dlg_btn_cancel"))
+        cancel_btn.clicked.connect(self.reject)
+        self.create_btn = QPushButton(t("fav_btn_create"))
+        self.create_btn.setObjectName("AccentButton")
+        self.create_btn.setEnabled(False)
+        self.create_btn.clicked.connect(self.accept)
+        self.name_ed.textChanged.connect(lambda txt: self.create_btn.setEnabled(bool(txt.strip())))
+        self.name_ed.returnPressed.connect(lambda: self.accept() if self.name_ed.text().strip() else None)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(self.create_btn)
+        lay.addLayout(btn_row)
+
+    def accept(self) -> None:
+        clean = self.name_ed.text().strip()
+        if not clean:
+            return
+        self.folder_name = clean
+        super().accept()
+
+
+def ask_new_favorite_folder_name(parent: Optional[QWidget] = None) -> Optional[str]:
+    dlg = CreateFavoriteFolderDialog(parent)
+    if dlg.exec() == QDialog.Accepted and dlg.folder_name:
+        return dlg.folder_name
+    return None
+
+
 class ChooseFavoriteFolderDialog(QDialog):
     """Finestra con spunte per inserire un gioco in una o più cartelle preferiti o rimuoverlo da tutte."""
 
@@ -1279,6 +1324,7 @@ class ChooseFavoriteFolderDialog(QDialog):
         self.game_id = game_id
         self.selected_folder_ids: list[int] = []
         self._checked_ids: set[int] = db.get_game_favorite_folder_ids(game_id)
+        self._initial_ids: set[int] = set(self._checked_ids)
 
         self.setWindowTitle(t("fav_choose_folder_title"))
         self.resize(430, 320)
@@ -1314,6 +1360,8 @@ class ChooseFavoriteFolderDialog(QDialog):
 
         bottom = QHBoxLayout()
         new_btn = QPushButton(t("fav_new_folder"))
+        new_btn.setIcon(make_new_folder_icon(acc, 16))
+        new_btn.setIconSize(QSize(16, 16))
         new_btn.clicked.connect(self._create_new_folder)
         bottom.addWidget(new_btn)
 
@@ -1323,13 +1371,22 @@ class ChooseFavoriteFolderDialog(QDialog):
             bottom.addWidget(rem_btn)
 
         bottom.addStretch(1)
-        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        bottom.addWidget(btns)
+        self.save_btn = QPushButton(t("dlg_btn_save"))
+        self.save_btn.setObjectName("AccentButton")
+        self.save_btn.setEnabled(False)
+        self.save_btn.clicked.connect(self.accept)
+        close_btn = QPushButton(t("dlg_btn_close"))
+        close_btn.clicked.connect(self.reject)
+        bottom.addWidget(self.save_btn)
+        bottom.addWidget(close_btn)
         lay.addLayout(bottom)
 
+        attach_unsaved_guard(self, lambda: self._checked_ids != self._initial_ids, self.accept)
         self._reload()
+
+    def _sync_save_state(self) -> None:
+        if hasattr(self, "save_btn"):
+            self.save_btn.setEnabled(self._checked_ids != self._initial_ids)
 
     def _on_item_changed(self, item: QListWidgetItem) -> None:
         fid = item.data(Qt.UserRole)
@@ -1339,6 +1396,7 @@ class ChooseFavoriteFolderDialog(QDialog):
             self._checked_ids.add(int(fid))
         else:
             self._checked_ids.discard(int(fid))
+        self._sync_save_state()
 
     def _reload(self) -> None:
         self.list_w.blockSignals(True)
@@ -1359,12 +1417,13 @@ class ChooseFavoriteFolderDialog(QDialog):
         self.list_w.blockSignals(False)
 
     def _create_new_folder(self) -> None:
-        name, ok = QInputDialog.getText(self, t("fav_new_folder"), t("fav_folder_prompt"))
-        if not ok or not name.strip():
+        name = ask_new_favorite_folder_name(self)
+        if not name:
             return
-        fid = self.db.create_favorite_folder(name.strip())
+        fid = self.db.create_favorite_folder(name)
         self._checked_ids.add(fid)
         self._reload()
+        self._sync_save_state()
 
     def _remove_all(self) -> None:
         self._checked_ids.clear()
@@ -1404,9 +1463,7 @@ class RetroAchievementsDialog(QDialog):
         form.addRow("Web API Key:", _password_row(self, self.ra_key_ed))
         lay.addLayout(form)
 
-        hint = QLabel(t("ra_key_hint"))
-        hint.setOpenExternalLinks(True)
-        hint.setObjectName("MutedHint")
+        hint = InfoBanner(t("ra_key_hint"))
         lay.addWidget(hint)
 
         # Riepilogo giochi sincronizzati in libreria

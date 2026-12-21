@@ -281,15 +281,25 @@ QStatusBar {{
     color: {text_muted};
     border-top: 1px solid {border};
 }}
+QSlider:horizontal {{
+    min-height: 22px;
+}}
 QSlider::groove:horizontal {{
-    height: 5px;
-    background: {bg_btn};
+    height: 6px;
+    background: rgba(148, 163, 184, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 3px;
+}}
+QSlider::sub-page:horizontal {{
+    background: {acc};
+    border: 1px solid {acc};
     border-radius: 3px;
 }}
 QSlider::handle:horizontal {{
     background: {acc};
-    width: 14px;
-    height: 14px;
+    border: 1.5px solid #ffffff;
+    width: 12px;
+    height: 12px;
     margin: -5px 0;
     border-radius: 7px;
 }}

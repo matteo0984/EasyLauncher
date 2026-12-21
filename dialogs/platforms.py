@@ -68,6 +68,7 @@ from database import (
 )
 from i18n import get_lang, t
 from scraper import ScraperManager
+from ui.widgets import InfoBanner
 
 from .emulators import EmulatorEditDialog
 from .image_picker import WebImagePickerDialog
@@ -75,6 +76,7 @@ from .media_helpers import (
     _DropImageCard,
     ask_yes_no,
     attach_unsaved_guard,
+    make_edit_icon,
     make_trash_icon,
     _ScaledPreviewLabel,
     _browse_row,
@@ -84,6 +86,8 @@ from .media_helpers import (
     _open_browser_side_by_side,
     _strip_white_bg_logo,
     _trim_transparent_margins,
+    all_retroarch_core_options,
+    extract_retroarch_core_from_args,
 )
 
 
@@ -476,22 +480,25 @@ class PlatformDialog(QDialog):
         emu_sub_lbl.setStyleSheet("font-size: 11.5px; color: #c7cdd9; background: transparent;")
         sec_emu_lay.addWidget(emu_sub_lbl)
 
-        emu_hint = QLabel(t("plat_emu_priority_hint"))
-        emu_hint.setWordWrap(True)
-        emu_hint.setStyleSheet("font-size: 11px; color: #9ba2b2; background: transparent;")
-        sec_emu_lay.addWidget(emu_hint)
+        sec_emu_lay.addWidget(InfoBanner(t("plat_emu_priority_hint"), font_size="11px"))
 
         self.emu_table = QTableWidget(0, 4)
-        self.emu_table.setHorizontalHeaderLabels([t("plat_tbl_link"), t("plat_tbl_default"), t("plat_tbl_emu"), t("plat_tbl_args")])
-        self.emu_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.emu_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.emu_table.setHorizontalHeaderLabels([t("plat_tbl_default"), t("plat_tbl_emu"), "", ""])
+        self.emu_table.setSelectionMode(QTableWidget.NoSelection)
+        self.emu_table.setFocusPolicy(Qt.NoFocus)
+        tbl_hdr = self.emu_table.horizontalHeader()
+        tbl_hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        tbl_hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        tbl_hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        tbl_hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.emu_table.verticalHeader().setVisible(False)
         self.emu_table.setMinimumHeight(140)
         self.emu_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.emu_table.customContextMenuRequested.connect(self._on_emu_table_context)
-        self.emu_table.cellClicked.connect(self._on_table_cell_clicked)
         sec_emu_lay.addWidget(self.emu_table, 1)
 
+        self._emu_overrides: dict[int, str] = {}
+        self._emu_exe_paths: dict[int, str] = {}
         self._populate_emulators()
 
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -513,7 +520,6 @@ class PlatformDialog(QDialog):
         self.scan_subdirs_chk.toggled.connect(lambda _c: self._update_save_enabled())
         self.keep_structure_chk.toggled.connect(lambda _c: self._update_save_enabled())
         self.video_mode_cb.currentIndexChanged.connect(lambda _i: self._update_save_enabled())
-        self.emu_table.itemChanged.connect(lambda _it: self._update_save_enabled())
         self._update_save_enabled()
         attach_unsaved_guard(
             self,
@@ -522,85 +528,131 @@ class PlatformDialog(QDialog):
         )
         self.name_ed.setFocus()
 
+    def _current_table_eids(self) -> set[int]:
+        eids: set[int] = set()
+        for r in range(self.emu_table.rowCount()):
+            it = self.emu_table.item(r, 1)
+            if it is not None:
+                eids.add(int(it.data(Qt.UserRole)))
+        return eids
+
+    def _append_emulator_row(self, e: sqlite3.Row, is_default: bool, override: str = "") -> None:
+        eid = int(e["id"])
+        if eid in self._current_table_eids():
+            return
+        row_idx = self.emu_table.rowCount()
+        self.emu_table.insertRow(row_idx)
+        self._emu_overrides[eid] = override or ""
+        self._emu_exe_paths[eid] = self.db.resolve(e["exe_path"]) or ""
+
+        rb = QRadioButton()
+        rb.setCursor(Qt.PointingHandCursor)
+        rb.setChecked(is_default or row_idx == 0 and not any(r.isChecked() for r in self._radios))
+        self._radios.append(rb)
+        rb.toggled.connect(lambda checked, btn=rb: (self._on_radio_btn(btn, checked), self._update_save_enabled()))
+        rb_wrap = QWidget()
+        rl = QHBoxLayout(rb_wrap)
+        rl.setAlignment(Qt.AlignCenter)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.addWidget(rb)
+
+        name_it = QTableWidgetItem(e["name"])
+        name_it.setFlags(name_it.flags() & ~Qt.ItemIsEditable & ~Qt.ItemIsSelectable)
+        name_it.setData(Qt.UserRole, eid)
+
+        edit_btn = QPushButton()
+        edit_btn.setIcon(make_edit_icon(15))
+        edit_btn.setIconSize(QSize(15, 15))
+        edit_btn.setFixedSize(28, 26)
+        edit_btn.setCursor(Qt.PointingHandCursor)
+        edit_btn.setStyleSheet(
+            "QPushButton { background: transparent; border: none; border-radius: 5px; } "
+            "QPushButton:hover { background-color: rgba(245, 138, 31, 0.18); }"
+        )
+        edit_btn.clicked.connect(lambda _c=False, target_eid=eid: self._edit_emulator_by_id(target_eid))
+        edit_wrap = QWidget()
+        edl = QHBoxLayout(edit_wrap)
+        edl.setAlignment(Qt.AlignCenter)
+        edl.setContentsMargins(0, 0, 0, 0)
+        edl.addWidget(edit_btn)
+
+        rem_btn = QPushButton()
+        rem_btn.setIcon(make_trash_icon(15))
+        rem_btn.setIconSize(QSize(15, 15))
+        rem_btn.setFixedSize(28, 26)
+        rem_btn.setCursor(Qt.PointingHandCursor)
+        rem_btn.setStyleSheet(
+            "QPushButton { background: transparent; border: none; border-radius: 5px; } "
+            "QPushButton:hover { background-color: rgba(239, 68, 68, 0.18); }"
+        )
+        rem_btn.clicked.connect(lambda _c=False, target_eid=eid: self._remove_emulator_row(target_eid))
+        rem_wrap = QWidget()
+        rml = QHBoxLayout(rem_wrap)
+        rml.setAlignment(Qt.AlignCenter)
+        rml.setContentsMargins(0, 0, 0, 0)
+        rml.addWidget(rem_btn)
+
+        self.emu_table.setCellWidget(row_idx, 0, rb_wrap)
+        self.emu_table.setItem(row_idx, 1, name_it)
+        self.emu_table.setCellWidget(row_idx, 2, edit_wrap)
+        self.emu_table.setCellWidget(row_idx, 3, rem_wrap)
+
+    def _remove_emulator_row(self, eid: int, confirm: bool = True) -> None:
+        for r in range(self.emu_table.rowCount()):
+            it = self.emu_table.item(r, 1)
+            if it is not None and int(it.data(Qt.UserRole)) == eid:
+                if confirm and not ask_yes_no(
+                    self,
+                    t("emu_del_title"),
+                    t("emu_del_confirm", name=it.text()),
+                    default=QMessageBox.No,
+                ):
+                    return
+                rad_w = self.emu_table.cellWidget(r, 0)
+                rb = rad_w.findChild(QRadioButton) if rad_w is not None else None
+                was_def = bool(rb and rb.isChecked())
+                if rb in self._radios:
+                    self._radios.remove(rb)
+                self.emu_table.removeRow(r)
+                self._emu_overrides.pop(eid, None)
+                self._emu_exe_paths.pop(eid, None)
+                if was_def and self._radios:
+                    self._radios[0].setChecked(True)
+                if self.plat is not None:
+                    cur_snap = self._plat_snapshot()
+                    self.db.set_platform_emulators(self.plat["id"], cur_snap[-1])
+                    if getattr(self, "_init_plat_snapshot", None) is not None:
+                        self._init_plat_snapshot = self._init_plat_snapshot[:-1] + (cur_snap[-1],)
+                self._update_save_enabled()
+                break
+
     def _populate_emulators(self) -> None:
-        linked: dict[int, sqlite3.Row] = {}
-        if self.plat is not None:
-            linked = {r["id"]: r for r in self.db.platform_emulators(self.plat["id"])}
-
-        emus = self.db.list_emulators()
-        self.emu_table.setRowCount(len(emus))
+        self.emu_table.setRowCount(0)
         self._radios: list[QRadioButton] = []
+        self._emu_overrides.clear()
+        self._emu_exe_paths.clear()
+        if self.plat is not None:
+            for e in self.db.platform_emulators(self.plat["id"]):
+                self._append_emulator_row(
+                    e,
+                    is_default=bool(e["is_default"]),
+                    override=(e["args_override"] or ""),
+                )
 
-        for row_idx, e in enumerate(emus):
-            eid = e["id"]
-            info = linked.get(eid)
-
-            chk = QCheckBox()
-            chk.setCursor(Qt.PointingHandCursor)
-            chk.setChecked(info is not None)
-            chk.toggled.connect(lambda _c: self._update_save_enabled())
-            chk_wrap = QWidget()
-            cl = QHBoxLayout(chk_wrap)
-            cl.setAlignment(Qt.AlignCenter)
-            cl.setContentsMargins(0, 0, 0, 0)
-            cl.addWidget(chk)
-
-            rb = QRadioButton()
-            rb.setCursor(Qt.PointingHandCursor)
-            rb.setChecked(bool(info and info["is_default"]))
-            self._radios.append(rb)
-            # Solo una radio attiva tra tutte le righe
-            rb.toggled.connect(lambda checked, idx=row_idx: (self._on_radio(idx, checked), self._update_save_enabled()))
-            rb_wrap = QWidget()
-            rl = QHBoxLayout(rb_wrap)
-            rl.setAlignment(Qt.AlignCenter)
-            rl.setContentsMargins(0, 0, 0, 0)
-            rl.addWidget(rb)
-
-            name_it = QTableWidgetItem(e["name"])
-            name_it.setFlags(name_it.flags() & ~Qt.ItemIsEditable)
-            name_it.setData(Qt.UserRole, eid)
-
-            override_it = QTableWidgetItem(info["args_override"] if info else "")
-
-            self.emu_table.setCellWidget(row_idx, 0, chk_wrap)
-            self.emu_table.setCellWidget(row_idx, 1, rb_wrap)
-            self.emu_table.setItem(row_idx, 2, name_it)
-            self.emu_table.setItem(row_idx, 3, override_it)
-
-    def _on_table_cell_clicked(self, row: int, column: int) -> None:
-        wrap_chk = self.emu_table.cellWidget(row, 0)
-        wrap_rb = self.emu_table.cellWidget(row, 1)
-        if wrap_chk and column in (0, 2):
-            chk = wrap_chk.findChild(QCheckBox)
-            if chk:
-                chk.setChecked(not chk.isChecked())
-                if chk.isChecked() and not any(r.isChecked() for r in self._radios):
-                    if wrap_rb:
-                        rb = wrap_rb.findChild(QRadioButton)
-                        if rb:
-                            rb.setChecked(True)
-
-    def _on_radio(self, active_idx: int, checked: bool) -> None:
+    def _on_radio_btn(self, active_rb: QRadioButton, checked: bool) -> None:
         if not checked:
             return
-        for idx, rb in enumerate(self._radios):
-            if idx != active_idx and rb.isChecked():
+        for rb in self._radios:
+            if rb is not active_rb and rb.isChecked():
                 rb.blockSignals(True)
                 rb.setChecked(False)
                 rb.blockSignals(False)
-        # Se marco come predefinito un emulatore, lo spunto anche come abbinato
-        wrap = self.emu_table.cellWidget(active_idx, 0)
-        if wrap:
-            chk = wrap.findChild(QCheckBox)
-            if chk and not chk.isChecked():
-                chk.setChecked(True)
 
     def _on_emu_table_context(self, pos) -> None:
         row = self.emu_table.rowAt(pos.y())
         if row < 0:
             return
-        item = self.emu_table.item(row, 2)
+        item = self.emu_table.item(row, 1)
         if not item:
             return
         eid = item.data(Qt.UserRole)
@@ -617,13 +669,21 @@ class PlatformDialog(QDialog):
     def _edit_emulator_by_id(self, eid: int) -> None:
         emu = self.db.get_emulator(eid)
         if emu and EmulatorEditDialog(self, self.db, emu).exec() == QDialog.Accepted:
-            self._populate_emulators()
+            upd = self.db.get_emulator(eid)
+            if upd is not None:
+                self._emu_exe_paths[int(eid)] = self.db.resolve(upd["exe_path"]) or ""
+                for r in range(self.emu_table.rowCount()):
+                    it = self.emu_table.item(r, 1)
+                    if it is not None and int(it.data(Qt.UserRole)) == int(eid):
+                        it.setText(upd["name"])
+                        break
+                self._update_save_enabled()
 
     def _delete_emulator_by_id(self, eid: int) -> None:
         emu = self.db.get_emulator(eid)
         if emu and ask_yes_no(self, t("emu_del_title"), t("emu_del_confirm", name=emu["name"]), default=QMessageBox.No):
             self.db.delete_emulator(eid)
-            self._populate_emulators()
+            self._remove_emulator_row(int(eid), confirm=False)
 
     def _on_logo_text_changed(self) -> None:
         if not self._applying_white_bg:
@@ -768,17 +828,16 @@ class PlatformDialog(QDialog):
                 self._applying_white_bg = False
 
     def _plat_snapshot(self) -> tuple:
-        emu_rows: list[tuple[bool, bool, str]] = []
+        emu_rows: list[tuple[int, bool, str]] = []
         for r in range(self.emu_table.rowCount()):
-            chk_w = self.emu_table.cellWidget(r, 0)
-            chk = chk_w.findChild(QCheckBox) if chk_w is not None else None
-            rad_w = self.emu_table.cellWidget(r, 1)
+            rad_w = self.emu_table.cellWidget(r, 0)
             rad = rad_w.findChild(QRadioButton) if rad_w is not None else None
-            args_it = self.emu_table.item(r, 3)
+            it = self.emu_table.item(r, 1)
+            eid = int(it.data(Qt.UserRole)) if it is not None else -1
             emu_rows.append((
-                bool(chk is not None and chk.isChecked()),
+                eid,
                 bool(rad is not None and rad.isChecked()),
-                args_it.text() if args_it is not None else "",
+                self._emu_overrides.get(eid, ""),
             ))
         return (
             self.name_ed.text(),
@@ -845,8 +904,11 @@ class PlatformDialog(QDialog):
 
     def _quick_new_emulator(self) -> None:
         dlg = EmulatorEditDialog(self, self.db)
-        if dlg.exec() == QDialog.Accepted:
-            self._populate_emulators()
+        if dlg.exec() == QDialog.Accepted and dlg.saved_id is not None:
+            e = self.db.get_emulator(dlg.saved_id)
+            if e is not None:
+                self._append_emulator_row(e, is_default=(self.emu_table.rowCount() == 0), override="")
+                self._update_save_enabled()
 
     def _save(self) -> None:
         name = self.name_ed.text().strip()
@@ -965,11 +1027,12 @@ class PlatformDialog(QDialog):
 
         links: list[tuple[int, bool, str]] = []
         for row_idx in range(self.emu_table.rowCount()):
-            chk = self.emu_table.cellWidget(row_idx, 0).findChild(QCheckBox)
-            rb = self.emu_table.cellWidget(row_idx, 1).findChild(QRadioButton)
-            if chk and chk.isChecked():
-                eid = self.emu_table.item(row_idx, 2).data(Qt.UserRole)
-                override = self.emu_table.item(row_idx, 3).text().strip()
+            rad_w = self.emu_table.cellWidget(row_idx, 0)
+            rb = rad_w.findChild(QRadioButton) if rad_w is not None else None
+            it = self.emu_table.item(row_idx, 1)
+            if it is not None:
+                eid = int(it.data(Qt.UserRole))
+                override = self._emu_overrides.get(eid, "").strip()
                 links.append((eid, bool(rb and rb.isChecked()), override))
         self.db.set_platform_emulators(pid, links)
 
@@ -1263,9 +1326,7 @@ class ScanPlatformsDialog(QDialog):
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
 
-        hint = QLabel(t("scan_select_hint"))
-        hint.setObjectName("MutedHint")
-        hint.setWordWrap(True)
+        hint = InfoBanner(t("scan_select_hint"))
         lay.addWidget(hint)
 
         card = QFrame()

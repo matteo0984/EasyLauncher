@@ -256,15 +256,18 @@ class Config:
 # Database SQLite
 # --------------------------------------------------------------------------
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 _SCHEMA_V1 = """
 CREATE TABLE emulators (
-    id        INTEGER PRIMARY KEY,
-    name      TEXT NOT NULL,
-    exe_path  TEXT NOT NULL,
-    args      TEXT NOT NULL DEFAULT '',
-    work_dir  TEXT NOT NULL DEFAULT ''
+    id              INTEGER PRIMARY KEY,
+    name            TEXT NOT NULL,
+    exe_path        TEXT NOT NULL,
+    args            TEXT NOT NULL DEFAULT '',
+    work_dir        TEXT NOT NULL DEFAULT '',
+    hide_console    INTEGER NOT NULL DEFAULT 0,
+    pre_launch_cmd  TEXT NOT NULL DEFAULT '',
+    post_launch_cmd TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE platforms (
@@ -565,6 +568,18 @@ class Database:
                 except sqlite3.OperationalError:
                     pass
                 conn.execute("PRAGMA user_version = 16")
+        if version < 17:
+            with conn:
+                for stmt in (
+                    "ALTER TABLE emulators ADD COLUMN hide_console INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE emulators ADD COLUMN pre_launch_cmd TEXT NOT NULL DEFAULT ''",
+                    "ALTER TABLE emulators ADD COLUMN post_launch_cmd TEXT NOT NULL DEFAULT ''",
+                ):
+                    try:
+                        conn.execute(stmt)
+                    except sqlite3.OperationalError:
+                        pass
+                conn.execute("PRAGMA user_version = 17")
 
     # ----- percorsi -----
     def store(self, path: str) -> str:
@@ -597,16 +612,58 @@ class Database:
         return ""
 
     # ----- emulatori -----
-    def add_emulator(self, name: str, exe_path: str, args: str = "", work_dir: str = "") -> int:
+    def add_emulator(
+        self,
+        name: str,
+        exe_path: str,
+        args: str = "",
+        work_dir: str = "",
+        hide_console: int = 0,
+        pre_launch_cmd: str = "",
+        post_launch_cmd: str = "",
+    ) -> int:
         with self._conn() as c:
-            cur = c.execute("INSERT INTO emulators(name, exe_path, args, work_dir) VALUES (?,?,?,?)",
-                            (name.strip(), self.store(exe_path), args.strip(), self.store(work_dir)))
+            cur = c.execute(
+                "INSERT INTO emulators(name, exe_path, args, work_dir, hide_console, pre_launch_cmd, post_launch_cmd) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    name.strip(),
+                    self.store(exe_path),
+                    args.strip(),
+                    self.store(work_dir),
+                    1 if hide_console else 0,
+                    pre_launch_cmd.strip(),
+                    post_launch_cmd.strip(),
+                ),
+            )
         return cur.lastrowid
 
-    def update_emulator(self, emu_id: int, name: str, exe_path: str, args: str = "", work_dir: str = "") -> None:
+    def update_emulator(
+        self,
+        emu_id: int,
+        name: str,
+        exe_path: str,
+        args: str = "",
+        work_dir: str = "",
+        hide_console: int = 0,
+        pre_launch_cmd: str = "",
+        post_launch_cmd: str = "",
+    ) -> None:
         with self._conn() as c:
-            c.execute("UPDATE emulators SET name=?, exe_path=?, args=?, work_dir=? WHERE id=?",
-                      (name.strip(), self.store(exe_path), args.strip(), self.store(work_dir), emu_id))
+            c.execute(
+                "UPDATE emulators SET name=?, exe_path=?, args=?, work_dir=?, "
+                "hide_console=?, pre_launch_cmd=?, post_launch_cmd=? WHERE id=?",
+                (
+                    name.strip(),
+                    self.store(exe_path),
+                    args.strip(),
+                    self.store(work_dir),
+                    1 if hide_console else 0,
+                    pre_launch_cmd.strip(),
+                    post_launch_cmd.strip(),
+                    emu_id,
+                ),
+            )
 
     def delete_emulator(self, emu_id: int) -> None:
         with self._conn() as c:
@@ -757,21 +814,41 @@ class Database:
             "JOIN emulators e ON e.id = pe.emulator_id WHERE pe.platform_id=? "
             "ORDER BY pe.is_default DESC, e.name COLLATE NOCASE", (plat_id,)).fetchall()
 
+    def effective_platform_emulators(self, plat_id: int) -> list[sqlite3.Row]:
+        """Emulatori abbinati alla piattaforma, risalendo al padre se la sotto-sezione non ne ha."""
+        rows = self.platform_emulators(plat_id)
+        if rows:
+            return rows
+        cur = self.get_platform(plat_id)
+        seen: set[int] = {int(plat_id)}
+        while cur is not None and "parent_id" in cur.keys() and cur["parent_id"]:
+            pid = int(cur["parent_id"])
+            if pid in seen:
+                break
+            seen.add(pid)
+            rows = self.platform_emulators(pid)
+            if rows:
+                return rows
+            cur = self.get_platform(pid)
+        return []
+
     def emulator_for_game(self, game: sqlite3.Row) -> Optional[dict]:
         """Emulatore da usare per un gioco: override del gioco, altrimenti il predefinito della piattaforma.
 
         Restituisce un dict con le chiavi dell'emulatore piu' `args` gia' risolto
         (override della piattaforma se presente), oppure None se non c'e' nulla di abbinato.
         """
+        rows = self.effective_platform_emulators(game["platform_id"])
         if game["emulator_id"]:
+            for r in rows:
+                if int(r["id"]) == int(game["emulator_id"]):
+                    emu = dict(r)
+                    if emu.get("args_override"):
+                        emu["args"] = emu["args_override"]
+                    return emu
             emu = self.get_emulator(game["emulator_id"])
             if emu:
                 return dict(emu)
-        rows = self.platform_emulators(game["platform_id"])
-        if not rows:
-            plat = self.get_platform(game["platform_id"])
-            if plat and plat["parent_id"]:
-                rows = self.platform_emulators(plat["parent_id"])
         if not rows:
             return None
         emu = dict(rows[0])

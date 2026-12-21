@@ -62,6 +62,7 @@ from dialogs import (
     AppearanceDialog,
     BackupRestoreDialog,
     ChooseFavoriteFolderDialog,
+    ask_new_favorite_folder_name,
     EmulatorManagerDialog,
     ExtraScreenshotsDialog,
     GameEditDialog,
@@ -173,6 +174,16 @@ class MainActionsMixin:
                         self.reset_stats_btn.setEnabled(True)
                 self.statusBar().showMessage(t("session_ended_status", time=self._format_play_time(elapsed)), 5000)
                 self._start_ra_sync(gid, silent=True)
+                post_cmd = getattr(self, "_session_post_cmds", {}).pop(id(proc), "")
+                if post_cmd:
+                    try:
+                        subprocess.Popen(
+                            post_cmd,
+                            shell=True,
+                            creationflags=(subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0),
+                        )
+                    except OSError:
+                        pass
         self._active_sessions = still_running
         if not self._active_sessions:
             self._session_timer.stop()
@@ -303,6 +314,10 @@ class MainActionsMixin:
             return
         if res.process is not None:
             self._active_sessions.append((gid, res.process, time.monotonic()))
+            if res.post_launch_cmd:
+                if not hasattr(self, "_session_post_cmds"):
+                    self._session_post_cmds: dict[int, str] = {}
+                self._session_post_cmds[id(res.process)] = res.post_launch_cmd
             if not self._session_timer.isActive():
                 self._session_timer.start()
         self.statusBar().showMessage(res.message, 5000)
@@ -322,10 +337,10 @@ class MainActionsMixin:
             if g["favorite"]:
                 self.db.remove_game_from_all_favorites(gid)
             else:
-                name, ok = QInputDialog.getText(self, t("fav_new_folder"), t("fav_no_folders_msg"))
-                if not ok or not name.strip():
+                name = ask_new_favorite_folder_name(self)
+                if not name:
                     return
-                fid = self.db.create_favorite_folder(name.strip())
+                fid = self.db.create_favorite_folder(name)
                 self.db.set_game_favorite_folders(gid, [fid])
         else:
             dlg = ChooseFavoriteFolderDialog(self, self.db, gid, g["title"])

@@ -287,8 +287,16 @@ class GameEditDialog(QDialog):
 
         lay = QVBoxLayout(self)
 
+        main_tabs = QTabWidget()
+        lay.addWidget(main_tabs, 1)
+
+        meta_tab = QWidget()
+        meta_lay = QVBoxLayout(meta_tab)
+        meta_lay.setContentsMargins(6, 8, 6, 6)
+        meta_lay.setSpacing(8)
         tabs = QTabWidget()
-        lay.addWidget(tabs, 1)
+        meta_lay.addWidget(tabs, 1)
+        main_tabs.addTab(meta_tab, t("tab_metadata"))
 
         # --- Tab Generale ---
         gen_tab = QWidget()
@@ -705,7 +713,30 @@ class GameEditDialog(QDialog):
         self._delete_local_video = False
         tabs.addTab(video_tab, t("tab_video"))
 
-        # Barra inferiore con pulsante Scraper singolo e commento sopra Salva / Chiudi
+        # Tab Override Emulatore
+        emu_tab = QWidget()
+        emu_lay = QVBoxLayout(emu_tab)
+        emu_lay.setSpacing(10)
+        emu_lay.addWidget(InfoBanner(t("ge_emu_override_hint")))
+        self.emu_override_table = QTableWidget(0, 2)
+        self.emu_override_table.setHorizontalHeaderLabels([t("ge_emu_col_use"), t("ge_emu_col_name")])
+        self.emu_override_table.setSelectionMode(QTableWidget.NoSelection)
+        self.emu_override_table.setFocusPolicy(Qt.NoFocus)
+        self.emu_override_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        emu_hdr = self.emu_override_table.horizontalHeader()
+        emu_hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        emu_hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        self.emu_override_table.verticalHeader().setVisible(False)
+        emu_lay.addWidget(self.emu_override_table, 1)
+        self.emu_none_lbl = QLabel(t("ge_emu_none_assigned"))
+        self.emu_none_lbl.setObjectName("MutedHint")
+        self.emu_none_lbl.setVisible(False)
+        emu_lay.addWidget(self.emu_none_lbl)
+        self._emu_override_radios: list[QRadioButton] = []
+        self._emu_platform_default_id: Optional[int] = None
+        main_tabs.addTab(emu_tab, t("tab_emu_override"))
+
+        # Barra inferiore Metadati con pulsante Scraper singolo e commento
         scrape_bar = QHBoxLayout()
         self.scrape_btn = QPushButton(t("ge_btn_scrape"))
         self.scrape_btn.setObjectName("AccentButton")
@@ -714,12 +745,8 @@ class GameEditDialog(QDialog):
         self.scrape_status.setObjectName("MutedHint")
         scrape_bar.addWidget(self.scrape_btn)
         scrape_bar.addWidget(self.scrape_status, 1)
-        lay.addLayout(scrape_bar)
-        scrape_hint_lbl = QLabel(t("ge_scrape_hint"))
-        scrape_hint_lbl.setObjectName("MutedHint")
-        scrape_hint_lbl.setWordWrap(True)
-        scrape_hint_lbl.setStyleSheet("font-size: 11px; color: #9ba2b2; margin-bottom: 2px;")
-        lay.addWidget(scrape_hint_lbl)
+        meta_lay.addLayout(scrape_bar)
+        meta_lay.addWidget(InfoBanner(t("ge_scrape_hint"), font_size="11px"))
 
         btn_bar = QHBoxLayout()
         btn_bar.addStretch(1)
@@ -735,11 +762,13 @@ class GameEditDialog(QDialog):
         btn_bar.addWidget(self.close_btn)
         lay.addLayout(btn_bar)
 
-        def _on_tab_changed(idx: int) -> None:
-            self.save_btn.setVisible(tabs.widget(idx) is not media_tab)
+        def _on_tab_changed() -> None:
+            in_photos = (main_tabs.currentWidget() is meta_tab) and (tabs.currentWidget() is media_tab)
+            self.save_btn.setVisible(not in_photos)
 
-        tabs.currentChanged.connect(_on_tab_changed)
-        _on_tab_changed(tabs.currentIndex())
+        main_tabs.currentChanged.connect(lambda _i: _on_tab_changed())
+        tabs.currentChanged.connect(lambda _i: _on_tab_changed())
+        _on_tab_changed()
         self.title_ed.setFocus()
 
         self._load_fields()
@@ -841,6 +870,66 @@ class GameEditDialog(QDialog):
         self.vid_url_ed.setText(vid_url)
         self.vid_path_ed.setText(vid_local if has_local_file else "")
         self._sync_video_tab_state()
+        self._load_emu_override_tab(g)
+
+    def _load_emu_override_tab(self, g: sqlite3.Row) -> None:
+        self.emu_override_table.setRowCount(0)
+        self._emu_override_radios = []
+        self._emu_platform_default_id = None
+        emus = self.db.effective_platform_emulators(g["platform_id"])
+        has_emus = len(emus) > 0
+        self.emu_override_table.setVisible(has_emus)
+        self.emu_none_lbl.setVisible(not has_emus)
+        if not has_emus:
+            return
+        self._emu_platform_default_id = int(emus[0]["id"])
+        game_emu_id = int(g["emulator_id"]) if g["emulator_id"] else None
+        valid_ids = {int(e["id"]) for e in emus}
+        target_eid = game_emu_id if (game_emu_id in valid_ids) else self._emu_platform_default_id
+        for row_idx, e in enumerate(emus):
+            eid = int(e["id"])
+            self.emu_override_table.insertRow(row_idx)
+            rb = QRadioButton()
+            rb.setCursor(Qt.PointingHandCursor)
+            rb.setChecked(eid == target_eid)
+            self._emu_override_radios.append(rb)
+            rb.toggled.connect(lambda checked, btn=rb: self._on_emu_override_toggled(btn, checked))
+            rb_wrap = QWidget()
+            rl = QHBoxLayout(rb_wrap)
+            rl.setAlignment(Qt.AlignCenter)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.addWidget(rb)
+            label = (
+                t("ge_emu_platform_default_tag", name=e["name"])
+                if eid == self._emu_platform_default_id
+                else e["name"]
+            )
+            name_it = QTableWidgetItem(label)
+            name_it.setFlags(name_it.flags() & ~Qt.ItemIsEditable & ~Qt.ItemIsSelectable)
+            name_it.setData(Qt.UserRole, eid)
+            self.emu_override_table.setCellWidget(row_idx, 0, rb_wrap)
+            self.emu_override_table.setItem(row_idx, 1, name_it)
+
+    def _on_emu_override_toggled(self, active_rb: QRadioButton, checked: bool) -> None:
+        if not checked:
+            return
+        for rb in self._emu_override_radios:
+            if rb is not active_rb and rb.isChecked():
+                rb.blockSignals(True)
+                rb.setChecked(False)
+                rb.blockSignals(False)
+        self._update_dirty_state()
+
+    def _selected_override_emu_id(self) -> Optional[int]:
+        for r in range(self.emu_override_table.rowCount()):
+            rad_w = self.emu_override_table.cellWidget(r, 0)
+            rad = rad_w.findChild(QRadioButton) if rad_w is not None else None
+            if rad is not None and rad.isChecked():
+                it = self.emu_override_table.item(r, 1)
+                if it is not None:
+                    eid = int(it.data(Qt.UserRole))
+                    return None if eid == self._emu_platform_default_id else eid
+        return None
 
     def _snapshot_fields(self) -> tuple:
         return (
@@ -863,6 +952,7 @@ class GameEditDialog(QDialog):
             self.vid_url_ed.text(),
             self.vid_path_ed.text(),
             bool(self._delete_local_video),
+            self._selected_override_emu_id(),
         )
 
     def _update_dirty_state(self) -> None:
@@ -1512,6 +1602,7 @@ class GameEditDialog(QDialog):
             video_path=vid_stored,
             video_url=new_vid_url,
             description=self.desc_ed.toPlainText().strip(),
+            emulator_id=self._selected_override_emu_id(),
             scraped=2,
         )
         self._saved_any = True

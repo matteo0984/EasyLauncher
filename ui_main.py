@@ -66,6 +66,7 @@ from dialogs import (
     AppearanceDialog,
     BackupRestoreDialog,
     ChooseFavoriteFolderDialog,
+    ask_new_favorite_folder_name,
     EmulatorManagerDialog,
     ExtraScreenshotsDialog,
     GameEditDialog,
@@ -100,12 +101,14 @@ from ui.widgets import (
     _GripSplitter,
     _PlatformTree,
     _RomDropGrid,
+    _TopBarFadeOverlay,
     _TranslateSignals,
     _TranslateTask,
     _UnifiedTitleBar,
     _is_text_in_lang,
     _make_blurred_backdrop,
     _title_section_letter,
+    make_new_folder_icon,
     make_star_icon,
     make_white_gamepad_icon,
 )
@@ -494,18 +497,15 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.search_ed.setPlaceholderText(t("search_placeholder"))
         self.search_ed.setClearButtonEnabled(True)
         self.search_ed.setFixedHeight(32)
-        self.search_ed.setMinimumWidth(120)
-        self.search_ed.setMaximumWidth(220)
+        self.search_ed.setMinimumWidth(210)
+        self.search_ed.setMaximumWidth(320)
         self.search_ed.textChanged.connect(lambda _: self._search_timer.start())
         self._title_bar._tools_slot.addWidget(self.search_ed)
 
         self.sort_cb = QComboBox()
         self.sort_cb.setFixedHeight(32)
-        self.sort_cb.setMinimumWidth(95)
-        self.sort_cb.setMaximumWidth(145)
-        self.sort_cb.setStyleSheet("QComboBox { min-width: 0px; padding: 2px 6px; }")
-        self.sort_cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.sort_cb.setMinimumContentsLength(5)
+        self.sort_cb.setStyleSheet("QComboBox { min-width: 0px; padding: 2px 10px 2px 8px; }")
+        self.sort_cb.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.sort_cb.addItem(f"{t('sort_label')} {t('sort_title')}", "title")
         self.sort_cb.addItem(f"{t('sort_label')} {t('sort_year')}", "year")
         self.sort_cb.addItem(f"{t('sort_label')} {t('lbl_developer').rstrip(':：')}", "developer")
@@ -526,8 +526,7 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.count_lbl = QLabel(t("games_count", n=0))
         self.count_lbl.setObjectName("MutedHint")
         self.count_lbl.setStyleSheet("background: transparent; padding-left: 4px;")
-        self.count_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.count_lbl.setMinimumWidth(90)
+        self.count_lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self._title_bar._tools_slot.addWidget(self.count_lbl)
 
         self.zoom_lbl = QLabel(t("zoom_label"))
@@ -681,6 +680,8 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         fav_lay.setContentsMargins(6, 8, 6, 4)
         fav_lay.setSpacing(6)
         self.fav_new_btn = QPushButton(t("fav_new_folder"))
+        self.fav_new_btn.setIcon(make_new_folder_icon("#f58a1f", 16))
+        self.fav_new_btn.setIconSize(QSize(16, 16))
         self.fav_new_btn.setStyleSheet("padding: 5px 8px;")
         self.fav_new_btn.clicked.connect(self._create_favorite_folder)
         fav_lay.addWidget(self.fav_new_btn)
@@ -1188,6 +1189,9 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.main_splitter.splitterMoved.connect(self._on_splitter_moved)
 
         root_lay.addWidget(self.main_splitter, 1)
+        self._topbar_fade = _TopBarFadeOverlay(root_w)
+        self._title_bar.attach_fade_overlay(self._topbar_fade)
+        self._topbar_fade.raise_()
 
         sb = QStatusBar()
         sb.setMinimumHeight(30)
@@ -1291,6 +1295,14 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
     def _sync_topbar_zoom_align(self) -> None:
         if hasattr(self, "_title_bar") and hasattr(self, "right_w"):
             self._title_bar.set_right_align_width(self.right_w.width())
+        if hasattr(self, "_topbar_fade") and hasattr(self, "_title_bar") and self.centralWidget():
+            self._topbar_fade.setGeometry(
+                0,
+                self._title_bar.height(),
+                self.centralWidget().width(),
+                self._topbar_fade.height(),
+            )
+            self._topbar_fade.raise_()
 
     def _on_splitter_moved(self, _pos: int, _index: int) -> None:
         win_cfg = self.config.data.setdefault("window", {})
@@ -1469,15 +1481,15 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
 
     def _on_fav_tree_context(self, pos) -> None:
         item = self.fav_tree.itemAt(pos)
+        if item is None:
+            return
+        fid = item.data(0, Qt.UserRole)
+        if fid is None:
+            return
         menu = QMenu(self)
-        menu.addAction(t("fav_new_folder"), self._create_favorite_folder)
-        if item is not None:
-            fid = item.data(0, Qt.UserRole)
-            if fid is not None:
-                menu.addSeparator()
-                menu.addAction(t("fav_change_icon"), lambda: self._change_favorite_folder_icon(int(fid)))
-                menu.addAction(t("fav_rename_folder"), lambda: self._rename_favorite_folder(int(fid)))
-                menu.addAction(t("fav_delete_folder"), lambda: self._delete_favorite_folder(int(fid)))
+        menu.addAction(t("fav_change_icon"), lambda: self._change_favorite_folder_icon(int(fid)))
+        menu.addAction(t("fav_rename_folder"), lambda: self._rename_favorite_folder(int(fid)))
+        menu.addAction(t("fav_delete_folder"), lambda: self._delete_favorite_folder(int(fid)))
         menu.exec(self.fav_tree.viewport().mapToGlobal(pos))
 
     def _change_favorite_folder_icon(self, folder_id: int) -> None:
@@ -1509,10 +1521,10 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.reload_favorites()
 
     def _create_favorite_folder(self) -> Optional[int]:
-        name, ok = QInputDialog.getText(self, t("fav_new_folder"), t("fav_folder_prompt"))
-        if not ok or not name.strip():
+        name = ask_new_favorite_folder_name(self)
+        if not name:
             return None
-        fid = self.db.create_favorite_folder(name.strip())
+        fid = self.db.create_favorite_folder(name)
         self.current_fav_folder_id = fid
         self.reload_favorites()
         if self.left_stack.currentIndex() == 1:
@@ -1913,7 +1925,7 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         menu = QMenu(self)
         menu.addAction(f"▶  {t('ctx_play')}", self._launch_selected)
 
-        emus = self.db.platform_emulators(game["platform_id"])
+        emus = self.db.effective_platform_emulators(game["platform_id"])
         if len(emus) > 1:
             sub = menu.addMenu(t("ctx_play_with"))
             for e in emus:

@@ -309,9 +309,7 @@ class SelectiveMetadataClearDialog(QDialog):
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
 
-        hint_lbl = QLabel(t("sel_clear_hint"))
-        hint_lbl.setObjectName("MutedHint")
-        hint_lbl.setWordWrap(True)
+        hint_lbl = InfoBanner(t("sel_clear_hint"))
         lay.addWidget(hint_lbl)
 
         plat_row = QHBoxLayout()

@@ -20,11 +20,13 @@ from .widgets import (
     _GripSplitter,
     _PlatformTree,
     _RomDropGrid,
+    _TopBarFadeOverlay,
     _TranslateTask,
     _UnifiedTitleBar,
     _is_text_in_lang,
     _make_blurred_backdrop,
     _title_section_letter,
+    make_new_folder_icon,
     make_star_icon,
     make_white_gamepad_icon,
 )
@@ -42,6 +44,7 @@ __all__ = [
     "apply_app_theme",
     "apply_window_titlebar",
     "build_qss",
+    "make_new_folder_icon",
     "make_star_icon",
     "make_white_gamepad_icon",
 ]
