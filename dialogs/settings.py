@@ -2028,7 +2028,7 @@ class RetroAchievementsListDialog(QDialog):
 
             hints_w = _build_hints_bar(
                 [
-                    (None, "[↑/↓] Scorri", None),
+                    (None, t("bs_ra_scroll_hint"), None),
                     ("b", t("dlg_btn_close"), self.reject),
                 ],
                 framed=False,
