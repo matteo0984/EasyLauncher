@@ -117,9 +117,9 @@ class RetroAchievementsClient:
     def is_configured(self) -> bool:
         return bool(self.username and self.api_key)
 
-    def _get_console_game_list(self, console_id: int) -> list[dict]:
+    def _get_console_game_list(self, console_id: int, force_refresh: bool = False) -> list[dict]:
         cache_file = os.path.join(self.cache_dir, f"ra_console_{console_id}.json") if self.cache_dir else ""
-        if cache_file and os.path.isfile(cache_file):
+        if not force_refresh and cache_file and os.path.isfile(cache_file):
             try:
                 if (time.time() - os.path.getmtime(cache_file)) < 7 * 86400:
                     with open(cache_file, encoding="utf-8") as fh:
@@ -146,11 +146,12 @@ class RetroAchievementsClient:
                 pass
         return data
 
-    def find_game_id(self, platform_name: str, title: str, rom_abs_path: str = "") -> Optional[int]:
-        cid = resolve_ra_console_id(platform_name)
-        if cid is None:
-            return None
-        games = self._get_console_game_list(cid)
+    def find_game_info_in_list(
+        self,
+        games: list[dict],
+        title: str,
+        rom_abs_path: str = "",
+    ) -> Optional[tuple[int, int]]:
         if not games:
             return None
         md5 = _file_md5(rom_abs_path)
@@ -158,11 +159,66 @@ class RetroAchievementsClient:
             for g in games:
                 hashes = g.get("Hashes") or []
                 if any(str(h).lower() == md5 for h in hashes):
-                    return int(g["ID"])
+                    return int(g["ID"]), int(g.get("NumAchievements") or 0)
         best = _best_title_match(title, games, lambda g: g.get("Title", ""), min_ratio=0.80)
         if best and best.get("ID"):
-            return int(best["ID"])
+            return int(best["ID"]), int(best.get("NumAchievements") or 0)
         return None
+
+    def find_game_id_in_list(self, games: list[dict], title: str, rom_abs_path: str = "") -> Optional[int]:
+        info = self.find_game_info_in_list(games, title, rom_abs_path)
+        return info[0] if info is not None else None
+
+    def get_user_completion_progress(self) -> dict[int, tuple[int, int]]:
+        """Scarica in blocco tutti i giochi con progressi dell'utente (una chiamata per pagina)."""
+        if not self.is_configured():
+            return {}
+        out: dict[int, tuple[int, int]] = {}
+        offset = 0
+        count = 500
+        try:
+            while True:
+                r = self.session.get(
+                    f"{RA_API_BASE}/API_GetUserCompletionProgress.php",
+                    params={"u": self.username, "y": self.api_key, "c": count, "o": offset},
+                    timeout=TIMEOUT,
+                )
+                r.raise_for_status()
+                data = r.json()
+                if not isinstance(data, dict):
+                    break
+                items = data.get("Results") or []
+                if not isinstance(items, list) or not items:
+                    break
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    gid = int(it.get("GameID") or 0)
+                    if gid <= 0:
+                        continue
+                    awarded = int(it.get("NumAwarded") or 0)
+                    max_pos = int(it.get("MaxPossible") or 0)
+                    out[gid] = (awarded, max_pos)
+                total = int(data.get("Total") or 0)
+                offset += len(items)
+                if offset >= total or len(items) < count:
+                    break
+        except Exception:
+            pass
+        return out
+
+    def find_game_id(
+        self,
+        platform_name: str,
+        title: str,
+        rom_abs_path: str = "",
+        force_refresh: bool = False,
+    ) -> Optional[int]:
+        cid = resolve_ra_console_id(platform_name)
+        if cid is None:
+            return None
+        games = self._get_console_game_list(cid, force_refresh=force_refresh)
+        return self.find_game_id_in_list(games, title, rom_abs_path)
 
     def fetch_game_progress(
         self,
@@ -173,7 +229,11 @@ class RetroAchievementsClient:
     ) -> Optional[dict]:
         if not self.is_configured():
             return None
-        ra_id = known_ra_id or self.find_game_id(platform_name, title, rom_abs_path)
+        ra_id = (
+            int(known_ra_id)
+            if (known_ra_id is not None and int(known_ra_id) > 0)
+            else self.find_game_id(platform_name, title, rom_abs_path)
+        )
         if not ra_id:
             return None
         r = self.session.get(

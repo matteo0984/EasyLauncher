@@ -144,6 +144,8 @@ class MainMediaMixin:
             if hasattr(self, "disc_row_w"):
                 self.disc_row_w.setVisible(False)
                 self.disc_cb.clear()
+            if hasattr(self, "ra_row_w"):
+                self.ra_row_w.setVisible(False)
             if hasattr(self, "ra_val_lbl"):
                 self.ra_val_lbl.setText("—")
                 self.ra_sync_btn.setEnabled(False)
@@ -210,15 +212,19 @@ class MainMediaMixin:
             else:
                 self.disc_row_w.setVisible(False)
         if hasattr(self, "ra_val_lbl"):
+            ra_id = int(g["ra_game_id"] or 0) if "ra_game_id" in g.keys() and g["ra_game_id"] is not None else 0
             ra_tot = int(g["ra_achievements_total"] or 0) if "ra_achievements_total" in g.keys() else 0
             ra_unl = int(g["ra_achievements_unlocked"] or 0) if "ra_achievements_unlocked" in g.keys() else 0
+            ra_compatible = (ra_id > 0) or (ra_tot > 0)
+            if hasattr(self, "ra_row_w"):
+                self.ra_row_w.setVisible(ra_compatible)
             if ra_tot > 0:
                 pct = int(round(100 * ra_unl / ra_tot))
                 self.ra_val_lbl.setText(f"🏆 {t('ra_progress', unlocked=ra_unl, total=ra_tot, pct=pct)}")
             else:
                 self.ra_val_lbl.setText("—")
-            self.ra_sync_btn.setEnabled(True)
-            self.ra_view_btn.setEnabled(ra_tot > 0)
+            self.ra_sync_btn.setEnabled(ra_compatible)
+            self.ra_view_btn.setEnabled(ra_compatible and ra_tot > 0)
         desc_txt = (g["description"] or "").strip()
         self._showing_translated = False
         self.translate_btn.setText(t("btn_translate"))

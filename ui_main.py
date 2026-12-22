@@ -110,6 +110,7 @@ from ui.widgets import (
     _title_section_letter,
     make_new_folder_icon,
     make_star_icon,
+    make_console_mode_icon,
     make_white_gamepad_icon,
 )
 
@@ -202,6 +203,11 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         super().changeEvent(event)
         if event.type() == QEvent.WindowStateChange and hasattr(self, "_title_bar"):
             self._title_bar.sync_max_icon()
+        if event.type() in (QEvent.ActivationChange, QEvent.WindowStateChange) and hasattr(self, "video_preview"):
+            if not self.isActiveWindow() or self.isMinimized() or getattr(self, "_bigscreen_win", None) is not None:
+                self.video_preview.pause_for_focus()
+            else:
+                self.video_preview.resume_from_focus()
 
     # ----- Menu superiore -----
     def _build_menu(self) -> None:
@@ -225,7 +231,7 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.act_bigscreen.triggered.connect(self._open_bigscreen)
         bs_btn = QPushButton(t("act_bigscreen_menu"))
         self._bs_menu_btn = bs_btn
-        bs_btn.setIcon(make_white_gamepad_icon(20))
+        bs_btn.setIcon(make_console_mode_icon(acc, 20))
         bs_btn.setIconSize(QSize(20, 20))
         bs_btn.setCursor(Qt.PointingHandCursor)
         bs_btn.setStyleSheet(
@@ -569,7 +575,8 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self._title_bar._zoom_slot.addWidget(self.grid_view_btn)
 
         self.bigscreen_btn = QPushButton(t("bigscreen_btn_text"))
-        self.bigscreen_btn.setIcon(make_white_gamepad_icon(20))
+        acc_home = self.config.get("accent_color", "#f58a1f") or "#f58a1f"
+        self.bigscreen_btn.setIcon(make_console_mode_icon(acc_home, 20))
         self.bigscreen_btn.setIconSize(QSize(20, 20))
         self.bigscreen_btn.setFixedHeight(28)
         self.bigscreen_btn.setCursor(Qt.PointingHandCursor)
@@ -1102,7 +1109,9 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.disc_row_w.setVisible(False)
         extra_lay.addWidget(self.disc_row_w)
 
-        ra_row = QHBoxLayout()
+        self.ra_row_w = QWidget()
+        ra_row = QHBoxLayout(self.ra_row_w)
+        ra_row.setContentsMargins(0, 0, 0, 0)
         ra_row.setSpacing(6)
         self.ra_key_lbl = QLabel(t("ra_title"))
         self.ra_key_lbl.setObjectName("DetailMetaKey")
@@ -1125,7 +1134,8 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         ra_row.addWidget(self.ra_val_lbl)
         ra_row.addWidget(self.ra_sync_btn)
         ra_row.addWidget(self.ra_view_btn)
-        extra_lay.addLayout(ra_row)
+        self.ra_row_w.setVisible(False)
+        extra_lay.addWidget(self.ra_row_w)
 
         td_lay.addWidget(self.extra_info_card)
         td_lay.addStretch(1)

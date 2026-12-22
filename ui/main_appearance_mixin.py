@@ -654,6 +654,8 @@ class MainAppearanceMixin:
             self._bigscreen_win.raise_()
             self._bigscreen_win.activateWindow()
             return
+        if hasattr(self, "video_preview"):
+            self.video_preview.pause_for_focus()
         from bigscreen import BigScreenWindow
 
         win = BigScreenWindow(
@@ -665,11 +667,17 @@ class MainAppearanceMixin:
             on_game_launched=self._on_bigscreen_game_launched,
         )
         self._bigscreen_win = win
+        if hasattr(win, "detail_video") and hasattr(self, "video_preview"):
+            win.detail_video.playing_changed.connect(
+                lambda playing: self.video_preview.stop_and_hide() if playing else None
+            )
 
         def _on_closed() -> None:
             self._bigscreen_win = None
             self.reload_favorites()
             self.reload_games()
+            if hasattr(self, "video_preview") and self.isActiveWindow():
+                self.video_preview.resume_from_focus()
 
         win.destroyed.connect(_on_closed)
         win.showFullScreen()

@@ -92,7 +92,7 @@ class SingleScrapeWorker(QThread):
                 self.finished_scrape.emit(False, t("sc_plat_not_found"))
                 return
             mgr = ScraperManager(db, cfg)
-            ok, msg = mgr.scrape_game(game, plat, overwrite_manual=self.overwrite_manual)
+            ok, msg = mgr.scrape_game(game, plat, overwrite_manual=self.overwrite_manual, respect_manual=False)
             self.finished_scrape.emit(ok, msg)
         finally:
             db.close()

@@ -278,10 +278,25 @@ class PlatformDialog(QDialog):
         self.logo_close_browser_btn.setToolTip(t("plat_logo_close_browser_tip"))
         self.logo_close_browser_btn.clicked.connect(lambda: _close_side_by_side_browser(self))
 
+        self._logo_browser_open: bool = False
+
         def _on_logo_browser_state(is_open: bool) -> None:
+            self._logo_browser_open = bool(is_open)
             self.logo_web_btn.setEnabled(not is_open)
             self.logo_close_browser_btn.setEnabled(is_open)
             self.logo_close_browser_btn.setVisible(is_open)
+            if hasattr(self, "logo_preview"):
+                if is_open:
+                    self.logo_preview.setStyleSheet(
+                        "background: rgba(245, 138, 31, 0.10); border: 2px dashed #f58a1f; "
+                        "border-radius: 6px; color: #f58a1f; font-weight: bold;"
+                    )
+                    self.logo_preview.setPlaceholder(t("plat_logo_drop_here"))
+                else:
+                    self.logo_preview.setStyleSheet(
+                        "background: #12151c; border: 1px dashed #2b313e; border-radius: 6px; color: #6c7486;"
+                    )
+                    self.logo_preview.setPlaceholder(t("plat_no_logo_preview"))
 
         orig_init = _find_orig_logo(logo_init)
         if orig_init:
@@ -697,6 +712,13 @@ class PlatformDialog(QDialog):
         self._refresh_logo_preview()
 
     def _clear_logo(self) -> None:
+        if not ask_yes_no(
+            self,
+            t("plat_logo_del_title"),
+            t("plat_logo_del_confirm"),
+            default=QMessageBox.No,
+        ):
+            return
         dirs_to_clean: set[str] = set()
         plat_name = self.name_ed.text().strip()
         if plat_name:

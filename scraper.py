@@ -543,12 +543,13 @@ class ScraperManager:
         game: sqlite3.Row,
         platform: sqlite3.Row,
         overwrite_manual: bool = False,
+        respect_manual: bool = True,
     ) -> tuple[bool, str]:
         """Scarica metadati e immagini per un singolo gioco.
 
         Restituisce (trovato, messaggio_stato).
         """
-        if game["scraped"] == 2 and not overwrite_manual:
+        if respect_manual and game["scraped"] == 2 and not overwrite_manual:
             return False, f"Saltato (modificato a mano): {game['title']}"
 
         field_prefs = self._resolve_field_prefs(platform)
@@ -768,12 +769,24 @@ class ScraperManager:
 
         media_root = os.path.normpath(os.path.abspath(os.path.join(self.db.root, "media")))
 
-        def _replace_media(kind: str, col: str, url: str) -> None:
+        def _file_sha256(rel_path: str) -> str:
+            if not rel_path:
+                return ""
+            abs_p = self.db.resolve(rel_path)
+            if not abs_p or not os.path.isfile(abs_p):
+                return ""
+            try:
+                with open(abs_p, "rb") as fh:
+                    return hashlib.sha256(fh.read()).hexdigest()
+            except OSError:
+                return ""
+
+        def _replace_media(kind: str, col: str, url: str, seen_hashes: Optional[set[str]] = None) -> None:
             if not url or (game[col] and not overwrite_manual):
                 return
             try:
                 target = self.db.media_file(platform, kind, game["rom_file"])
-                new_stored = self._download_image(url, target)
+                new_stored = self._download_image(url, target, seen_hashes=seen_hashes)
             except requests.RequestException:
                 return
             if not new_stored:
@@ -789,7 +802,10 @@ class ScraperManager:
             updates[col] = new_stored
 
         _replace_media("boxart", "boxart_path", merged.boxart_url)
-        _replace_media("screenshots", "screenshot_path", merged.screenshot_url)
+        box_rel = str(updates.get("boxart_path") or game["boxart_path"] or "")
+        box_sha = _file_sha256(box_rel)
+        shot_seen = {box_sha} if box_sha else None
+        _replace_media("screenshots", "screenshot_path", merged.screenshot_url, seen_hashes=shot_seen)
         _replace_media("logos", "logo_path", merged.logo_url)
 
         video_mode = self._resolve_video_mode(platform, field_prefs)
@@ -820,19 +836,9 @@ class ScraperManager:
                     if u and u != merged.screenshot_url and u not in candidate_urls:
                         candidate_urls.append(u)
 
-            def _file_sha256(rel_path: str) -> str:
-                if not rel_path:
-                    return ""
-                abs_p = self.db.resolve(rel_path)
-                if not abs_p or not os.path.isfile(abs_p):
-                    return ""
-                try:
-                    with open(abs_p, "rb") as fh:
-                        return hashlib.sha256(fh.read()).hexdigest()
-                except OSError:
-                    return ""
-
             seen_hashes: set[str] = set()
+            if box_sha:
+                seen_hashes.add(box_sha)
             main_rel = str(updates.get("screenshot_path") or game["screenshot_path"] or "")
             h_main = _file_sha256(main_rel)
             if h_main:

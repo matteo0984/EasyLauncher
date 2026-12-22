@@ -116,7 +116,7 @@ class TestUiRegression(unittest.TestCase):
             self.assertTrue(win.detail_reset_stats_btn.isEnabled())
             self.assertIn([win.detail_reset_stats_btn], win._detail_nav_rows())
 
-            # Pad navigation: GIOCA -> Left does NOT scroll photos; Right jumps to media_row[0]
+            # Pad navigation: GIOCA -> Left stays on GIOCA; Right moves to Preferito -> media_row[0]
             self.assertIs(win._detail_nav_btn, win.detail_play_btn)
             idx_before = win._detail_photo_idx
             win._move_detail_nav("left")
@@ -124,11 +124,13 @@ class TestUiRegression(unittest.TestCase):
             self.assertIs(win._detail_nav_btn, win.detail_play_btn)
 
             win._move_detail_nav("right")
+            self.assertIs(win._detail_nav_btn, win.detail_fav_btn)
+            win._move_detail_nav("right")
             self.assertIs(win._detail_nav_btn, win.detail_video_btn)
 
-            # Left from leftmost media button returns to GIOCA
+            # Left from leftmost media button returns to Preferito
             win._move_detail_nav("left")
-            self.assertIs(win._detail_nav_btn, win.detail_play_btn)
+            self.assertIs(win._detail_nav_btn, win.detail_fav_btn)
 
             # Right across media_row moves across buttons without scrolling photos
             win._move_detail_nav("right")

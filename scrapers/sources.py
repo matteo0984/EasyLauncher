@@ -109,6 +109,7 @@ class TheGamesDBScraper(BaseScraper):
         gid = str(best["id"])
 
         box_url = ""
+        fanart_urls: list[str] = []
         shot_urls: list[str] = []
         inc = payload.get("include", {}).get("boxart", {})
         base_img = inc.get("base_url", {}).get("original") or inc.get("base_url", {}).get("large") or inc.get("base_url", {}).get("medium") or ""
@@ -116,13 +117,19 @@ class TheGamesDBScraper(BaseScraper):
             fn = img.get("filename", "")
             if not fn or not base_img:
                 continue
-            if img.get("type") == "boxart" and img.get("side") == "front" and not box_url:
+            itype = img.get("type")
+            if itype == "boxart" and img.get("side") == "front" and not box_url:
                 box_url = base_img + fn
-            elif img.get("type") == "screenshot":
+            elif itype == "fanart":
+                u = base_img + fn
+                if u not in fanart_urls:
+                    fanart_urls.append(u)
+            elif itype == "screenshot":
                 u = base_img + fn
                 if u not in shot_urls:
                     shot_urls.append(u)
-        shot_url = shot_urls[0] if shot_urls else ""
+        combined_shots = fanart_urls + [u for u in shot_urls if u not in fanart_urls]
+        shot_url = combined_shots[0] if combined_shots else ""
 
         genres = [self._genres_cache.get(i, "") for i in (best.get("genres") or [])]
         devs = [self._devs_cache.get(i, "") for i in (best.get("developers") or [])]
@@ -139,7 +146,7 @@ class TheGamesDBScraper(BaseScraper):
             players=str(best.get("players") or ""),
             boxart_url=box_url,
             screenshot_url=shot_url,
-            extra={"screenshots": shot_urls[:10]},
+            extra={"screenshots": combined_shots[:10]},
         )
 
 
@@ -306,6 +313,7 @@ class ScreenScraper(BaseScraper):
         wheel_candidates: list[dict] = []
         video_norm_candidates: list[dict] = []
         video_candidates: list[dict] = []
+        fanart_urls: list[str] = []
         shot_urls: list[str] = []
         for m in jeu.get("medias") or []:
             mt = m.get("type", "")
@@ -324,10 +332,14 @@ class ScreenScraper(BaseScraper):
                 video_norm_candidates.append(m)
             elif mt == "video":
                 video_candidates.append(m)
+            elif mt == "fanart":
+                if u not in fanart_urls:
+                    fanart_urls.append(u)
             elif mt in ("ss", "sstitle"):
                 if u not in shot_urls:
                     shot_urls.append(u)
-        shot_url = shot_urls[0] if shot_urls else ""
+        combined_shots = fanart_urls + [u for u in shot_urls if u not in fanart_urls]
+        shot_url = combined_shots[0] if combined_shots else ""
         box_url = pick_media(box2d_candidates) or pick_media(box3d_candidates)
         logo_url = pick_media(wheel_hd_candidates) or pick_media(wheel_candidates)
         video_url = pick_media(video_norm_candidates) or pick_media(video_candidates)
@@ -357,7 +369,7 @@ class ScreenScraper(BaseScraper):
             screenshot_url=shot_url,
             logo_url=logo_url,
             video_url=video_url,
-            extra={"screenshots": shot_urls[:10]},
+            extra={"screenshots": combined_shots[:10]},
         )
 
     def search(self, title: str, platform_name: str, rom_file: str = "", rom_path: str = "") -> Optional[ScrapeResult]:
@@ -514,7 +526,7 @@ class IGDBScraper(BaseScraper):
             "fields name,summary,first_release_date,release_dates.date,release_dates.platform,"
             "rating,genres.name,"
             "involved_companies.developer,involved_companies.publisher,involved_companies.company.name,"
-            "cover.image_id,screenshots.image_id; limit 10;"
+            "cover.image_id,artworks.image_id,artworks.width,artworks.height,screenshots.image_id; limit 10;"
         )
         headers = {"Client-ID": self.client_id, "Authorization": f"Bearer {token}"}
 
@@ -559,13 +571,25 @@ class IGDBScraper(BaseScraper):
                 pubs.append(cname)
 
         cover_id = (best.get("cover") or {}).get("image_id", "")
+        art_urls: list[str] = []
+        for art in best.get("artworks") or []:
+            aid = art.get("image_id")
+            if not aid or aid == cover_id:
+                continue
+            aw, ah = art.get("width") or 0, art.get("height") or 0
+            if aw and ah and ah > aw:
+                continue
+            u = f"https://images.igdb.com/igdb/image/upload/t_1080p/{aid}.jpg"
+            if u not in art_urls:
+                art_urls.append(u)
         shots = best.get("screenshots") or []
         shot_urls = [
             f"https://images.igdb.com/igdb/image/upload/t_1080p/{sh['image_id']}.jpg"
             for sh in shots
-            if sh.get("image_id")
+            if sh.get("image_id") and sh.get("image_id") != cover_id
         ]
-        shot_url = shot_urls[0] if shot_urls else ""
+        combined_shots = art_urls + [u for u in shot_urls if u not in art_urls]
+        shot_url = combined_shots[0] if combined_shots else ""
 
         rating = round(float(best["rating"]) / 20.0, 1) if best.get("rating") else None
 
@@ -580,7 +604,7 @@ class IGDBScraper(BaseScraper):
             rating=rating,
             boxart_url=f"https://images.igdb.com/igdb/image/upload/t_cover_big_2x/{cover_id}.jpg" if cover_id else "",
             screenshot_url=shot_url,
-            extra={"screenshots": shot_urls[:10]},
+            extra={"screenshots": combined_shots[:10]},
         )
 
 
@@ -1109,8 +1133,21 @@ class SteamScraper(BaseScraper):
         except requests.RequestException:
             box_url = data.get("header_image") or ""
 
+        hero_urls: list[str] = []
+        hero_cand = f"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appid}/library_hero.jpg"
+        try:
+            if self.session.head(hero_cand, timeout=4).status_code == 200:
+                hero_urls.append(hero_cand)
+        except requests.RequestException:
+            pass
+        for bg_key in ("background_raw", "background"):
+            bg_u = (data.get(bg_key) or "").strip()
+            if bg_u and bg_u not in hero_urls:
+                hero_urls.append(bg_u)
         shots = data.get("screenshots") or []
-        shot_url = shots[0].get("path_full", "") if shots else (data.get("header_image") or "")
+        shot_urls = [s.get("path_full", "") for s in shots if s.get("path_full")]
+        combined_shots = hero_urls + [u for u in shot_urls if u not in hero_urls]
+        shot_url = combined_shots[0] if combined_shots else (data.get("header_image") or "")
         movies = data.get("movies") or []
         vid_url = ""
         if movies and isinstance(movies[0], dict):
@@ -1136,6 +1173,7 @@ class SteamScraper(BaseScraper):
             screenshot_url=shot_url,
             logo_url=logo_url,
             video_url=vid_url,
+            extra={"screenshots": combined_shots[:10]},
         )
 
 

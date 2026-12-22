@@ -315,6 +315,36 @@ def make_white_gamepad_icon(size: int = 24) -> QIcon:
     return icon
 
 
+def make_console_mode_icon(accent_color: str = "#f58a1f", size: int = 24) -> QIcon:
+    """Icona accattivante per Modalita Console (schermo TV + gamepad) condivisa tra Home e Impostazioni."""
+    from PySide6.QtCore import QByteArray
+    from PySide6.QtSvg import QSvgRenderer
+
+    icon = QIcon()
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
+        f'<rect x="1.8" y="3.2" width="20.4" height="14.2" rx="2.6" fill="#181d28" stroke="{accent_color}" stroke-width="2"/>'
+        f'<path d="M8.5 20.5h7M12 17.4v3.1" stroke="{accent_color}" stroke-width="2" stroke-linecap="round"/>'
+        f'<path d="M7.6 8.3h8.8a2.3 2.3 0 0 1 2.2 1.8l.7 2.8a1.4 1.4 0 0 1-2.4 1.2l-1.4-1.4h-7l-1.4 1.4a1.4 1.4 0 0 1-2.4-1.2l.7-2.8a2.3 2.3 0 0 1 2.2-1.8z" fill="#ffffff"/>'
+        f'<path d="M8.8 9.6v2.4M7.6 10.8h2.4" stroke="#181d28" stroke-width="1.2" stroke-linecap="round"/>'
+        f'<circle cx="15.1" cy="10.2" r="0.75" fill="{accent_color}"/>'
+        f'<circle cx="16.4" cy="11.4" r="0.75" fill="{accent_color}"/>'
+        f'</svg>'
+    ).encode("utf-8")
+    renderer = QSvgRenderer(QByteArray(svg))
+    for scale in (1, 2, 3, 4):
+        px = size * scale
+        pm = QPixmap(px, px)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        renderer.render(p)
+        p.end()
+        pm.setDevicePixelRatio(float(scale))
+        icon.addPixmap(pm)
+    return icon
+
+
 def make_gear_icon(color: str = "#f58a1f", size: int = 22) -> QIcon:
     """Genera un'icona ingranaggio vettoriale nitida e HiDPI."""
     icon = QIcon()
@@ -1177,11 +1207,39 @@ class BoxArtDelegate(QStyledItemDelegate):
 # --------------------------------------------------------------------------
 
 _LANG_STOPWORDS: dict[str, set[str]] = {
-    "it": {"il", "lo", "la", "le", "gli", "di", "del", "della", "delle", "degli", "che", "per", "con", "una", "uno", "un", "nel", "nella", "sul", "sulla", "sono", "più", "anche", "gioco", "giocatore", "livelli", "mondo", "può"},
-    "en": {"the", "and", "of", "to", "in", "is", "you", "that", "with", "for", "are", "this", "from", "your", "his", "her", "game", "player", "players", "world", "must", "can", "will"},
-    "fr": {"le", "la", "les", "de", "des", "du", "un", "une", "et", "est", "dans", "pour", "avec", "qui", "que", "sur", "vous", "jeu", "joueur", "monde", "sont", "plus"},
-    "es": {"el", "la", "los", "las", "de", "del", "un", "una", "y", "es", "en", "para", "con", "que", "por", "su", "juego", "jugador", "mundo", "como", "más"},
-    "de": {"der", "die", "das", "und", "in", "zu", "den", "von", "mit", "ist", "ein", "eine", "auf", "für", "des", "dem", "sich", "spiel", "spieler", "welt", "man"},
+    "it": {
+        "il", "lo", "la", "le", "gli", "i", "di", "del", "della", "delle", "degli", "dei",
+        "al", "alla", "alle", "agli", "ai", "dal", "dalla", "dalle", "dagli", "dai",
+        "che", "per", "con", "una", "uno", "un", "nel", "nella", "nelle", "negli", "nei",
+        "sul", "sulla", "sulle", "sugli", "sui", "tra", "fra", "suo", "sua", "suoi", "sue",
+        "tuo", "tua", "tuoi", "tue", "questo", "questa", "questi", "queste", "tutti", "tutte",
+        "sono", "più", "anche", "gioco", "giocatore", "livelli", "mondo", "può", "puoi",
+        "sarà", "dovrai", "oppure", "dove", "come", "quando", "nuova", "nuovo", "nuovi",
+    },
+    "en": {
+        "the", "and", "of", "to", "in", "is", "you", "that", "with", "for", "are", "this",
+        "from", "your", "his", "her", "their", "its", "on", "at", "by", "an", "as", "into",
+        "all", "new", "where", "when", "have", "has", "was", "were", "game", "player",
+        "players", "world", "levels", "must", "can", "will", "play",
+    },
+    "fr": {
+        "le", "la", "les", "de", "des", "du", "un", "une", "et", "est", "dans", "pour",
+        "avec", "qui", "que", "sur", "vous", "votre", "vos", "au", "aux", "ce", "cette",
+        "ces", "son", "sa", "ses", "tous", "toutes", "nouveau", "nouvelle", "où", "comme",
+        "jeu", "joueur", "joueurs", "monde", "niveaux", "sont", "plus", "peut", "pouvez",
+    },
+    "es": {
+        "el", "la", "los", "las", "de", "del", "al", "un", "una", "unos", "unas", "y",
+        "es", "son", "en", "para", "con", "que", "por", "su", "sus", "tu", "tus", "este",
+        "esta", "estos", "estas", "todos", "todas", "sobre", "entre", "nuevo", "nueva",
+        "donde", "como", "cuando", "juego", "jugador", "jugadores", "mundo", "niveles", "más", "puede",
+    },
+    "de": {
+        "der", "die", "das", "und", "in", "im", "zu", "zum", "zur", "den", "von", "vom",
+        "mit", "ist", "sind", "ein", "eine", "einem", "einen", "einer", "eines", "auf",
+        "für", "des", "dem", "sich", "als", "auch", "bei", "nach", "über", "alle", "neue",
+        "neuen", "deine", "seine", "spiel", "spieler", "welt", "level", "man", "kann", "wird",
+    },
 }
 
 

@@ -804,6 +804,12 @@ class _ScaledPreviewLabel(QLabel):
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.setMinimumSize(120, 80)
 
+    def setPlaceholder(self, text: str) -> None:
+        self._placeholder = text
+        if self._orig_pixmap is None:
+            self.setText(text)
+            self.update()
+
     def setPreviewPixmap(self, pm: Optional[QPixmap]) -> None:
         self._orig_pixmap = pm if (pm is not None and not pm.isNull()) else None
         self.setText("" if self._orig_pixmap is not None else self._placeholder)
@@ -850,6 +856,12 @@ class _BannerPositionPreview(QLabel):
         self._crop_mode = bool(crop)
         self._update_cursor()
         self.update()
+
+    def setPlaceholder(self, text: str) -> None:
+        self._placeholder = text
+        if self._orig_pixmap is None:
+            self.setText(text)
+            self.update()
 
     def setPreviewPixmap(self, pm: Optional[QPixmap]) -> None:
         self._orig_pixmap = pm if (pm is not None and not pm.isNull()) else None

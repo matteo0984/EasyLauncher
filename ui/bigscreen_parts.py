@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
+    QColorDialog,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -108,12 +109,18 @@ def _build_hints_bar(
     framed: bool = True,
     font_size: int = 12,
     icon_size: int = 22,
+    bar_color: str = "",
 ) -> QFrame:
     """Crea una barra di suggerimenti con le icone dei 4 tasti colorate (opzionalmente cliccabili)."""
     bar = QFrame()
     if framed:
+        if bar_color and QColor(bar_color).isValid():
+            bc = QColor(bar_color)
+            bg_css = f"rgba({bc.red()}, {bc.green()}, {bc.blue()}, 215)"
+        else:
+            bg_css = "rgba(14, 17, 24, 195)"
         bar.setStyleSheet(
-            "QFrame { background-color: rgba(14, 17, 24, 195); "
+            f"QFrame {{ background-color: {bg_css}; "
             "border: 1px solid rgba(255, 255, 255, 20); border-radius: 10px; }"
         )
     else:
@@ -331,9 +338,10 @@ class XInputPoller(QObject):
 # ---------------------------------------------------------------------------
 
 class _BigPlatformDelegate(QStyledItemDelegate):
-    def __init__(self, accent_color: str = "#f58a1f", parent: Optional[QWidget] = None):
+    def __init__(self, accent_color: str = "#f58a1f", parent: Optional[QWidget] = None, card_color: str = ""):
         super().__init__(parent)
         self.accent_color = accent_color
+        self.card_color = card_color
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         return QSize(250, 220)
@@ -347,14 +355,32 @@ class _BigPlatformDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.State_Selected)
         hovered = bool(option.state & QStyle.State_MouseOver)
 
+        has_custom = bool(self.card_color and QColor(self.card_color).isValid())
+        base_c = QColor(self.card_color) if has_custom else None
+
         if selected:
-            painter.setBrush(QColor(34, 41, 58, 225))
+            if base_c is not None:
+                c = base_c.lighter(120)
+                c.setAlpha(240)
+                painter.setBrush(c)
+            else:
+                painter.setBrush(QColor(34, 41, 58, 225))
             painter.setPen(QPen(QColor(self.accent_color), 2.5))
         elif hovered:
-            painter.setBrush(QColor(28, 33, 46, 200))
+            if base_c is not None:
+                c = base_c.lighter(110)
+                c.setAlpha(220)
+                painter.setBrush(c)
+            else:
+                painter.setBrush(QColor(28, 33, 46, 200))
             painter.setPen(QPen(QColor(255, 255, 255, 55), 1.5))
         else:
-            painter.setBrush(QColor(20, 24, 34, 185))
+            if base_c is not None:
+                c = QColor(base_c)
+                c.setAlpha(205)
+                painter.setBrush(c)
+            else:
+                painter.setBrush(QColor(20, 24, 34, 185))
             painter.setPen(QPen(QColor(255, 255, 255, 24), 1))
         painter.drawRoundedRect(rect, 14, 14)
 
@@ -458,10 +484,11 @@ class _BigGridModel(QAbstractListModel):
 class _BigGridDelegate(QStyledItemDelegate):
     """Disegna sia le sottocartelle (in alto a SX) sia le copertine dei giochi."""
 
-    def __init__(self, box_delegate, accent_color: str = "#f58a1f", parent: Optional[QWidget] = None):
+    def __init__(self, box_delegate, accent_color: str = "#f58a1f", parent: Optional[QWidget] = None, card_color: str = ""):
         super().__init__(parent)
         self.box_delegate = box_delegate
         self.accent_color = accent_color
+        self.card_color = card_color
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         return self.box_delegate.sizeHint(option, index)
@@ -489,7 +516,12 @@ class _BigGridDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(rect, 8, 8)
 
         art_rect = QRect(rect.left() + 3, rect.top() + 3, rect.width() - 6, self.box_delegate.art_height - 6)
-        painter.setBrush(QColor(24, 29, 42, 210))
+        if self.card_color and QColor(self.card_color).isValid():
+            fc = QColor(self.card_color)
+            fc.setAlpha(220)
+            painter.setBrush(fc)
+        else:
+            painter.setBrush(QColor(24, 29, 42, 210))
         painter.setPen(QPen(QColor(self.accent_color if selected else "#343b4d"), 1.2))
         painter.drawRoundedRect(art_rect, 7, 7)
 
@@ -1279,6 +1311,653 @@ class _BigFavoriteFolderDialog(QDialog):
             self._confirm()
             return
         super().keyPressEvent(event)
+
+    def done(self, r: int) -> None:
+        self._poller.stop()
+        super().done(r)
+
+    def closeEvent(self, event) -> None:
+        self._poller.stop()
+        super().closeEvent(event)
+
+
+class _ConsoleSettingsMenuDialog(QDialog):
+    """Menu impostazioni rapido in Modalita Console navigabile col pad."""
+
+    def __init__(self, accent_color: str = "#f58a1f", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._accent = accent_color or "#f58a1f"
+        self.choice: str = ""
+        self._focus_idx: int = 0
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setModal(True)
+        self.setMinimumWidth(420)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = QFrame()
+        card.setStyleSheet(
+            "QFrame { background-color: #141925; border: 2px solid #3c465c; border-radius: 16px; }"
+        )
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 20, 24, 20)
+        lay.setSpacing(12)
+
+        hdr = QLabel(f"⚙  {t('bs_settings_title')}")
+        hdr.setStyleSheet("font-size: 20px; font-weight: bold; color: #ffffff; border: none; background: transparent;")
+        lay.addWidget(hdr)
+
+        self._items: list[tuple[str, QPushButton]] = []
+        for cid, label in (
+            ("appearance", f"🎨  {t('bs_settings_appearance')}"),
+            ("exit", t("bs_settings_exit")),
+            ("", t("btn_close")),
+        ):
+            btn = QPushButton(label)
+            btn.setFocusPolicy(Qt.NoFocus)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setMinimumHeight(48)
+            btn.clicked.connect(lambda _c=False, c=cid: self._pick(c))
+            lay.addWidget(btn)
+            self._items.append((cid, btn))
+
+        hint = QLabel(t("bs_settings_hint"))
+        hint.setAlignment(Qt.AlignCenter)
+        hint.setStyleSheet("font-size: 12px; color: #9aa4b8; border: none; background: transparent; padding-top: 4px;")
+        lay.addWidget(hint)
+        outer.addWidget(card)
+
+        self._refresh_focus()
+        self._poller = XInputPoller(self)
+        self._poller.nav.connect(self._on_nav)
+        self._poller.action.connect(self._on_action)
+        self._poller.start()
+
+    def _refresh_focus(self) -> None:
+        for i, (_cid, btn) in enumerate(self._items):
+            active = i == self._focus_idx
+            if active:
+                btn.setStyleSheet(
+                    f"QPushButton {{ background-color: {self._accent}; color: #111318; border: 2px solid #ffffff; "
+                    "border-radius: 10px; font-size: 16px; font-weight: bold; padding: 8px 16px; text-align: left; }}"
+                )
+            else:
+                btn.setStyleSheet(
+                    "QPushButton { background-color: #1c2231; color: #eef1f7; border: 2px solid #30384b; "
+                    "border-radius: 10px; font-size: 16px; font-weight: bold; padding: 8px 16px; text-align: left; } "
+                    f"QPushButton:hover {{ border-color: {self._accent}; }}"
+                )
+
+    def _pick(self, cid: str) -> None:
+        self.choice = cid
+        if cid:
+            self.accept()
+        else:
+            self.reject()
+
+    def _on_nav(self, d: str) -> None:
+        if d in ("up", "down"):
+            self._focus_idx = (self._focus_idx + (-1 if d == "up" else 1)) % len(self._items)
+            self._refresh_focus()
+
+    def _on_action(self, act: str) -> None:
+        if act == "a":
+            self._pick(self._items[self._focus_idx][0])
+        elif act in ("b", "back", "start"):
+            self.reject()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        k = event.key()
+        if k == Qt.Key_Up:
+            self._on_nav("up")
+        elif k == Qt.Key_Down:
+            self._on_nav("down")
+        elif k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self._on_action("a")
+        elif k == Qt.Key_Escape:
+            self.reject()
+        else:
+            super().keyPressEvent(event)
+
+    def done(self, r: int) -> None:
+        self._poller.stop()
+        super().done(r)
+
+    def closeEvent(self, event) -> None:
+        self._poller.stop()
+        super().closeEvent(event)
+
+
+class _ConsoleColorPickerDialog(QDialog):
+    """Selettore colori completo a griglia navigabile col pad."""
+
+    _PALETTE = (
+        "#f58a1f", "#ff6b35", "#ef4444", "#ec4899", "#a855f7", "#6366f1", "#3b82f6", "#06b6d4",
+        "#fb923c", "#f97316", "#dc2626", "#db2777", "#9333ea", "#4f46e5", "#2563eb", "#0891b2",
+        "#facc15", "#eab308", "#84cc16", "#22c55e", "#10b981", "#14b8a6", "#0ea5e9", "#38bdf8",
+        "#78350f", "#7f1d1d", "#701a75", "#4c1d95", "#1e3a8a", "#164e63", "#14532d", "#365314",
+        "#ffffff", "#cbd5e1", "#64748b", "#334155", "#1e293b", "#181d29", "#141925", "#0b0e14",
+    )
+
+    def __init__(self, initial: QColor, accent_color: str = "#f58a1f", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._accent = accent_color or "#f58a1f"
+        self.selected_color: QColor = initial if initial.isValid() else QColor("#f58a1f")
+        self._idx: int = 0
+        init_hex = self.selected_color.name().lower()
+        for i, h in enumerate(self._PALETTE):
+            if h.lower() == init_hex:
+                self._idx = i
+                break
+
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setModal(True)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = QFrame()
+        card.setStyleSheet("QFrame { background-color: #141925; border: 2px solid #3c465c; border-radius: 16px; }")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 20, 24, 18)
+        lay.setSpacing(14)
+
+        top = QHBoxLayout()
+        hdr = QLabel(t("app_accent_pick"))
+        hdr.setStyleSheet("font-size: 18px; font-weight: bold; color: #ffffff; border: none; background: transparent;")
+        self._prev_lbl = QLabel("")
+        self._prev_lbl.setFixedSize(90, 28)
+        self._prev_lbl.setAlignment(Qt.AlignCenter)
+        top.addWidget(hdr)
+        top.addStretch(1)
+        top.addWidget(self._prev_lbl)
+        lay.addLayout(top)
+
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self._btns: list[QPushButton] = []
+        for i, hex_c in enumerate(self._PALETTE):
+            b = QPushButton("")
+            b.setFixedSize(46, 36)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _c=False, idx=i: self._pick(idx))
+            grid.addWidget(b, i // 8, i % 8)
+            self._btns.append(b)
+        lay.addLayout(grid)
+
+        hint = QLabel(t("bs_settings_hint"))
+        hint.setAlignment(Qt.AlignCenter)
+        hint.setStyleSheet("font-size: 12px; color: #9aa4b8; border: none; background: transparent;")
+        lay.addWidget(hint)
+        outer.addWidget(card)
+
+        self._refresh()
+        self._poller = XInputPoller(self)
+        self._poller.nav.connect(self._on_nav)
+        self._poller.action.connect(self._on_action)
+        self._poller.start()
+
+    def _refresh(self) -> None:
+        cur_hex = self._PALETTE[self._idx]
+        self._prev_lbl.setText(cur_hex.upper())
+        lum = QColor(cur_hex).lightness()
+        fg = "#111318" if lum > 150 else "#ffffff"
+        self._prev_lbl.setStyleSheet(
+            f"background-color: {cur_hex}; color: {fg}; border: 1px solid #475569; "
+            "border-radius: 6px; font-size: 12px; font-weight: bold;"
+        )
+        for i, b in enumerate(self._btns):
+            hc = self._PALETTE[i]
+            sel = i == self._idx
+            b.setStyleSheet(
+                f"QPushButton {{ background-color: {hc}; "
+                f"border: {'3px solid #ffffff' if sel else '1px solid #3c465c'}; "
+                "border-radius: 8px; outline: none; }}"
+            )
+
+    def _pick(self, idx: int) -> None:
+        self._idx = idx
+        self.selected_color = QColor(self._PALETTE[idx])
+        self.accept()
+
+    def _on_nav(self, d: str) -> None:
+        cols = 8
+        n = len(self._PALETTE)
+        if d == "left":
+            self._idx = (self._idx - 1) % n
+        elif d == "right":
+            self._idx = (self._idx + 1) % n
+        elif d == "up":
+            self._idx = (self._idx - cols) % n
+        elif d == "down":
+            self._idx = (self._idx + cols) % n
+        self._refresh()
+
+    def _on_action(self, act: str) -> None:
+        if act == "a":
+            self._pick(self._idx)
+        elif act in ("b", "back"):
+            self.reject()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        k = event.key()
+        if k == Qt.Key_Left:
+            self._on_nav("left")
+        elif k == Qt.Key_Right:
+            self._on_nav("right")
+        elif k == Qt.Key_Up:
+            self._on_nav("up")
+        elif k == Qt.Key_Down:
+            self._on_nav("down")
+        elif k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self._on_action("a")
+        elif k == Qt.Key_Escape:
+            self.reject()
+        else:
+            super().keyPressEvent(event)
+
+    def done(self, r: int) -> None:
+        self._poller.stop()
+        super().done(r)
+
+    def closeEvent(self, event) -> None:
+        self._poller.stop()
+        super().closeEvent(event)
+
+
+class _ConsoleAppearanceDialog(QDialog):
+    """Finestra semplificata per l'aspetto della Modalita Console, navigabile col pad."""
+
+    _ACCENT_SWATCHES = ("#f58a1f", "#3b82f6", "#10b981", "#ef4444", "#a855f7", "#ec4899", "#eab308", "#06b6d4")
+    _BAR_SWATCHES = ("", "#181d29", "#0f172a", "#1e1b2e", "#162620", "#2a1818", "#27272a")
+    _CARD_SWATCHES = ("", "#191d26", "#1e293b", "#261e38", "#182c25", "#2e1c1c", "#27272a")
+
+    def __init__(self, config, parent: Optional[QWidget] = None, on_preview: Optional[Callable[[], None]] = None):
+        super().__init__(parent)
+        self.config = config
+        self._on_preview = on_preview
+        self._orig_cfg = {
+            k: self.config.data.get(k)
+            for k in ("bs_theme", "bs_detail_layout", "bs_accent_color", "bs_bar_color", "bs_card_color")
+            if k in self.config.data
+        }
+        self._removed_keys = [
+            k for k in ("bs_theme", "bs_detail_layout", "bs_accent_color", "bs_bar_color", "bs_card_color")
+            if k not in self.config.data
+        ]
+        self._theme = self.config.get("bs_theme", "dark") or "dark"
+        self._layout = (self.config.get("bs_detail_layout", "classic") or "classic").strip().lower()
+        if self._layout not in ("classic", "hero", "showcase"):
+            self._layout = "classic"
+        self._accent = (
+            self.config.get("bs_accent_color", "")
+            or self.config.get("accent_color", "#f58a1f")
+            or "#f58a1f"
+        )
+        self._bar_color = self.config.get("bs_bar_color", "") or ""
+        self._card_color = self.config.get("bs_card_color", "") or ""
+
+        self._row_idx: int = 0
+        self._col_idx: int = 1  # per la riga pulsanti in basso, default su Salva
+        self._swatch_idx: dict[str, int] = {}
+
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setModal(True)
+        self.setMinimumWidth(760)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = QFrame()
+        card.setStyleSheet(
+            "QFrame { background-color: #141925; border: 2px solid #3c465c; border-radius: 16px; }"
+        )
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(26, 22, 26, 20)
+        lay.setSpacing(14)
+
+        hdr = QLabel(f"🎨  {t('bs_settings_appearance')}")
+        hdr.setStyleSheet("font-size: 21px; font-weight: bold; color: #ffffff; border: none; background: transparent;")
+        lay.addWidget(hdr)
+
+        self._row_frames: list[QFrame] = []
+
+        def _make_row(label_txt: str) -> tuple[QFrame, QHBoxLayout]:
+            fr = QFrame()
+            rl = QHBoxLayout(fr)
+            rl.setContentsMargins(14, 10, 14, 10)
+            rl.setSpacing(12)
+            lb = QLabel(label_txt)
+            lb.setMinimumWidth(175)
+            lb.setStyleSheet("font-size: 15px; font-weight: bold; color: #eef1f7; border: none; background: transparent;")
+            rl.addWidget(lb)
+            lay.addWidget(fr)
+            self._row_frames.append(fr)
+            return fr, rl
+
+        # Riga 0: Tema
+        _, r0 = _make_row(t("app_theme_lbl"))
+        self._theme_opts = [("dark", t("app_theme_dark")), ("light", t("app_theme_light"))]
+        self._theme_prev = QPushButton("◀")
+        self._theme_val = QLabel("")
+        self._theme_val.setAlignment(Qt.AlignCenter)
+        self._theme_val.setStyleSheet("font-size: 15px; font-weight: bold; color: #ffffff; border: none; background: transparent;")
+        self._theme_next = QPushButton("▶")
+        for b in (self._theme_prev, self._theme_next):
+            b.setFixedSize(36, 34)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setCursor(Qt.PointingHandCursor)
+        self._theme_prev.clicked.connect(lambda: self._cycle_theme(-1))
+        self._theme_next.clicked.connect(lambda: self._cycle_theme(+1))
+        r0.addWidget(self._theme_prev)
+        r0.addWidget(self._theme_val, 1)
+        r0.addWidget(self._theme_next)
+
+        # Riga 1: Layout scheda gioco
+        _, r1 = _make_row(t("bs_layout_lbl"))
+        self._layout_opts = [
+            ("classic", t("bs_layout_classic")),
+            ("hero", t("bs_layout_hero")),
+            ("showcase", t("bs_layout_showcase")),
+        ]
+        self._layout_prev = QPushButton("◀")
+        self._layout_val = QLabel("")
+        self._layout_val.setAlignment(Qt.AlignCenter)
+        self._layout_val.setStyleSheet("font-size: 15px; font-weight: bold; color: #ffffff; border: none; background: transparent;")
+        self._layout_next = QPushButton("▶")
+        for b in (self._layout_prev, self._layout_next):
+            b.setFixedSize(36, 34)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setCursor(Qt.PointingHandCursor)
+        self._layout_prev.clicked.connect(lambda: self._cycle_layout(-1))
+        self._layout_next.clicked.connect(lambda: self._cycle_layout(+1))
+        r1.addWidget(self._layout_prev)
+        r1.addWidget(self._layout_val, 1)
+        r1.addWidget(self._layout_next)
+
+        # Righe 2..4: Colori interfaccia (swatch selezionabili col pad + pulsante personalizzato)
+        self._swatch_btns: dict[str, list[tuple[str, QPushButton]]] = {}
+        for key, caption, palette in (
+            ("accent", t("app_accent_lbl"), self._ACCENT_SWATCHES),
+            ("bar", t("app_menubar_lbl"), self._BAR_SWATCHES),
+            ("card", t("app_card_lbl"), self._CARD_SWATCHES),
+        ):
+            _, rr = _make_row(caption)
+            btns: list[tuple[str, QPushButton]] = []
+            for idx_s, col in enumerate(palette):
+                sb = QPushButton(t("bs_color_theme_default") if not col else "")
+                sb.setFixedSize(128 if not col else 36, 36)
+                sb.setFocusPolicy(Qt.NoFocus)
+                sb.setCursor(Qt.PointingHandCursor)
+                sb.clicked.connect(lambda _c=False, k=key, v=col, i=idx_s: self._select_color(k, v, i))
+                rr.addWidget(sb)
+                btns.append((col, sb))
+            cust = QPushButton("🎨")
+            cust.setFixedSize(46, 36)
+            cust.setFocusPolicy(Qt.NoFocus)
+            cust.setCursor(Qt.PointingHandCursor)
+            cust.clicked.connect(lambda _c=False, k=key, i=len(btns): self._pick_custom_color(k, i))
+            rr.addWidget(cust)
+            btns.append(("__custom__", cust))
+            rr.addStretch(1)
+            self._swatch_btns[key] = btns
+            self._swatch_idx[key] = 0
+
+        # Riga 5: Azioni (Ripristina predefiniti, Salva, Chiudi)
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 6, 0, 0)
+        btn_row.setSpacing(12)
+        self._reset_btn = QPushButton(t("app_bs_reset"))
+        self._save_btn = QPushButton(t("btn_save"))
+        self._close_btn = QPushButton(t("btn_close"))
+        for b in (self._reset_btn, self._save_btn, self._close_btn):
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setMinimumHeight(44)
+        self._reset_btn.clicked.connect(self._reset_defaults)
+        self._save_btn.clicked.connect(self._save_and_close)
+        self._close_btn.clicked.connect(self._cancel_and_restore)
+        btn_row.addWidget(self._reset_btn)
+        btn_row.addStretch(1)
+        btn_row.addWidget(self._save_btn)
+        btn_row.addWidget(self._close_btn)
+        lay.addLayout(btn_row)
+        self._action_btns = [self._reset_btn, self._save_btn, self._close_btn]
+
+        hint = QLabel(t("bs_settings_hint"))
+        hint.setAlignment(Qt.AlignCenter)
+        hint.setStyleSheet("font-size: 12px; color: #9aa4b8; border: none; background: transparent;")
+        lay.addWidget(hint)
+        outer.addWidget(card)
+
+        self._sync_swatch_indices()
+        self._refresh_ui()
+
+        self._poller = XInputPoller(self)
+        self._poller.nav.connect(self._on_nav)
+        self._poller.action.connect(self._on_action)
+        self._poller.start()
+
+    def _cur_color_for(self, key: str) -> str:
+        if key == "accent":
+            return self._accent
+        if key == "bar":
+            return self._bar_color
+        return self._card_color
+
+    def _set_color_for(self, key: str, val: str) -> None:
+        if key == "accent":
+            self._accent = val or "#f58a1f"
+        elif key == "bar":
+            self._bar_color = val
+        else:
+            self._card_color = val
+
+    def _sync_swatch_indices(self) -> None:
+        for key in ("accent", "bar", "card"):
+            cur = self._cur_color_for(key).lower()
+            btns = self._swatch_btns[key]
+            found = len(btns) - 1
+            for i, (val, _b) in enumerate(btns):
+                if val != "__custom__" and val.lower() == cur:
+                    found = i
+                    break
+            self._swatch_idx[key] = found
+
+    def _select_color(self, key: str, val: str, idx: int) -> None:
+        self._set_color_for(key, val)
+        self._swatch_idx[key] = idx
+        self._apply_preview()
+        self._refresh_ui()
+
+    def _pick_custom_color(self, key: str, idx: int) -> None:
+        self._poller.set_paused(True)
+        try:
+            cur = self._cur_color_for(key)
+            init = QColor(cur) if cur and QColor(cur).isValid() else QColor("#181d29")
+            dlg = _ConsoleColorPickerDialog(init, self._accent, self)
+            if dlg.exec() == _ConsoleColorPickerDialog.Accepted and dlg.selected_color.isValid():
+                self._set_color_for(key, dlg.selected_color.name())
+                self._swatch_idx[key] = idx
+                self._apply_preview()
+                self._refresh_ui()
+        finally:
+            self._poller.set_paused(False)
+
+    def _cycle_theme(self, delta: int) -> None:
+        vals = [k for k, _ in self._theme_opts]
+        i = vals.index(self._theme) if self._theme in vals else 0
+        self._theme = vals[(i + delta) % len(vals)]
+        self._apply_preview()
+        self._refresh_ui()
+
+    def _cycle_layout(self, delta: int) -> None:
+        vals = [k for k, _ in self._layout_opts]
+        i = vals.index(self._layout) if self._layout in vals else 0
+        self._layout = vals[(i + delta) % len(vals)]
+        self._apply_preview()
+        self._refresh_ui()
+
+    def _reset_defaults(self) -> None:
+        self._theme = "dark"
+        self._layout = "classic"
+        self._accent = "#f58a1f"
+        self._bar_color = ""
+        self._card_color = ""
+        self._sync_swatch_indices()
+        self._apply_preview()
+        self._refresh_ui()
+
+    def _apply_preview(self) -> None:
+        self.config.data["bs_theme"] = self._theme
+        self.config.data["bs_detail_layout"] = self._layout
+        self.config.data["bs_accent_color"] = self._accent
+        self.config.data["bs_bar_color"] = self._bar_color
+        self.config.data["bs_card_color"] = self._card_color
+        if callable(self._on_preview):
+            self._on_preview()
+
+    def _cancel_and_restore(self) -> None:
+        for k in self._removed_keys:
+            self.config.data.pop(k, None)
+        for k, v in self._orig_cfg.items():
+            self.config.data[k] = v
+        if callable(self._on_preview):
+            self._on_preview()
+        self.reject()
+
+    def _save_and_close(self) -> None:
+        self.config.data["bs_theme"] = self._theme
+        self.config.data["bs_detail_layout"] = self._layout
+        self.config.data["bs_accent_color"] = self._accent
+        self.config.data["bs_bar_color"] = self._bar_color
+        self.config.data["bs_card_color"] = self._card_color
+        self.config.save()
+        self.accept()
+
+    def _refresh_ui(self) -> None:
+        self._theme_val.setText(dict(self._theme_opts).get(self._theme, self._theme))
+        self._layout_val.setText(dict(self._layout_opts).get(self._layout, self._layout))
+        arrow_css = (
+            "QPushButton { background-color: #1c2231; color: #eef1f7; border: 2px solid #30384b; "
+            f"border-radius: 8px; font-size: 14px; font-weight: bold; }} QPushButton:hover {{ border-color: {self._accent}; }}"
+        )
+        for b in (self._theme_prev, self._theme_next, self._layout_prev, self._layout_next):
+            b.setStyleSheet(arrow_css)
+
+        for r_i, fr in enumerate(self._row_frames):
+            focused = r_i == self._row_idx
+            fr.setStyleSheet(
+                f"QFrame {{ background-color: {'#1e2536' if focused else '#191f2d'}; "
+                f"border: 2px solid {self._accent if focused else '#262e40'}; border-radius: 10px; }}"
+            )
+
+        row_keys = {2: "accent", 3: "bar", 4: "card"}
+        for r_i, key in row_keys.items():
+            cur_val = self._cur_color_for(key).lower()
+            cur_idx = self._swatch_idx[key]
+            row_focused = self._row_idx == r_i
+            for s_i, (val, sb) in enumerate(self._swatch_btns[key]):
+                is_sel = (val != "__custom__" and val.lower() == cur_val) or (
+                    val == "__custom__" and cur_idx == s_i and bool(cur_val) and all(v.lower() != cur_val for v, _ in self._swatch_btns[key] if v != "__custom__")
+                )
+                is_pad_cur = row_focused and s_i == cur_idx
+                if val and val != "__custom__":
+                    bg = val
+                    fg = "#eef1f7"
+                elif val == "__custom__":
+                    bg = "#222938"
+                    fg = "#eef1f7"
+                elif self._theme == "light":
+                    bg = "#cfd6e3" if key == "bar" else "#dfe5ef"
+                    fg = "#1a202c"
+                else:
+                    bg = "#181d29" if key == "bar" else "#1a202c"
+                    fg = "#eef1f7"
+                border = "#ffffff" if is_pad_cur else (self._accent if is_sel else "#3c465c")
+                bw = 3 if (is_pad_cur or is_sel) else 1
+                sb.setStyleSheet(
+                    f"QPushButton {{ background-color: {bg}; color: {fg}; padding: 0px 8px; outline: none; "
+                    f"border: {bw}px solid {border}; border-radius: 8px; font-size: 12.5px; font-weight: bold; }}"
+                )
+
+        on_actions = self._row_idx == 5
+        for i, b in enumerate(self._action_btns):
+            focused = on_actions and i == self._col_idx
+            if b is self._save_btn:
+                b.setStyleSheet(
+                    f"QPushButton {{ background-color: {self._accent}; color: #111318; "
+                    f"border: 3px solid {'#ffffff' if focused else 'transparent'}; "
+                    "border-radius: 10px; font-size: 15px; font-weight: 900; padding: 8px 22px; }}"
+                )
+            else:
+                b.setStyleSheet(
+                    "QPushButton { background-color: #1c2231; color: #eef1f7; "
+                    f"border: 2px solid {'#ffffff' if focused else '#3c465c'}; "
+                    "border-radius: 10px; font-size: 14px; font-weight: bold; padding: 8px 16px; }}"
+                )
+
+    def _on_nav(self, d: str) -> None:
+        if d in ("up", "down"):
+            self._row_idx = (self._row_idx + (-1 if d == "up" else 1)) % 6
+            self._refresh_ui()
+        elif d in ("left", "right"):
+            delta = -1 if d == "left" else 1
+            if self._row_idx == 0:
+                self._cycle_theme(delta)
+            elif self._row_idx == 1:
+                self._cycle_layout(delta)
+            elif self._row_idx in (2, 3, 4):
+                key = {2: "accent", 3: "bar", 4: "card"}[self._row_idx]
+                btns = self._swatch_btns[key]
+                ni = (self._swatch_idx[key] + delta) % len(btns)
+                val, _ = btns[ni]
+                self._swatch_idx[key] = ni
+                if val != "__custom__":
+                    self._set_color_for(key, val)
+                    self._apply_preview()
+                self._refresh_ui()
+            elif self._row_idx == 5:
+                self._col_idx = (self._col_idx + delta) % len(self._action_btns)
+                self._refresh_ui()
+
+    def _on_action(self, act: str) -> None:
+        if act == "a":
+            if self._row_idx == 0:
+                self._cycle_theme(1)
+            elif self._row_idx == 1:
+                self._cycle_layout(1)
+            elif self._row_idx in (2, 3, 4):
+                key = {2: "accent", 3: "bar", 4: "card"}[self._row_idx]
+                si = self._swatch_idx[key]
+                val, _ = self._swatch_btns[key][si]
+                if val == "__custom__":
+                    self._pick_custom_color(key, si)
+                else:
+                    self._select_color(key, val, si)
+            elif self._row_idx == 5:
+                self._action_btns[self._col_idx].click()
+        elif act in ("b", "back"):
+            self._cancel_and_restore()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        k = event.key()
+        if k == Qt.Key_Up:
+            self._on_nav("up")
+        elif k == Qt.Key_Down:
+            self._on_nav("down")
+        elif k == Qt.Key_Left:
+            self._on_nav("left")
+        elif k == Qt.Key_Right:
+            self._on_nav("right")
+        elif k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self._on_action("a")
+        elif k == Qt.Key_Escape:
+            self._cancel_and_restore()
+        else:
+            super().keyPressEvent(event)
 
     def done(self, r: int) -> None:
         self._poller.stop()

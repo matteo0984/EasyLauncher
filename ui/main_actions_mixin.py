@@ -173,7 +173,9 @@ class MainActionsMixin:
                     if hasattr(self, "reset_stats_btn"):
                         self.reset_stats_btn.setEnabled(True)
                 self.statusBar().showMessage(t("session_ended_status", time=self._format_play_time(elapsed)), 5000)
-                self._start_ra_sync(gid, silent=True)
+                bs = getattr(self, "_bigscreen", None)
+                if not (bs is not None and bs.isVisible()):
+                    self._start_ra_sync(gid, silent=True)
                 post_cmd = getattr(self, "_session_post_cmds", {}).pop(id(proc), "")
                 if post_cmd:
                     try:
@@ -215,6 +217,7 @@ class MainActionsMixin:
     def _sync_selected_ra(self) -> None:
         if self.current_game_id is None:
             return
+        self._ra_open_after_sync = None
         self._start_ra_sync(self.current_game_id, silent=False)
 
     def _start_ra_sync(self, gid: int, silent: bool = False) -> None:
@@ -230,11 +233,14 @@ class MainActionsMixin:
             return
         plat = self.db.get_platform(g["platform_id"])
         plat_name = plat["name"] if plat else ""
+        known_id = g["ra_game_id"] if "ra_game_id" in g.keys() else None
+        ra_tot = int(g["ra_achievements_total"] or 0) if "ra_achievements_total" in g.keys() else 0
+        if silent and (known_id is None or int(known_id) <= 0) and ra_tot <= 0:
+            return
         if self._ra_worker is not None and self._ra_worker.isRunning():
             return
         self._ra_silent = silent
         self.ra_sync_btn.setEnabled(False)
-        known_id = g["ra_game_id"] if "ra_game_id" in g.keys() else None
         self._ra_worker = _RASyncWorker(
             gid,
             ra_user,
@@ -249,6 +255,8 @@ class MainActionsMixin:
         self._ra_worker.start()
 
     def _on_ra_synced(self, gid: int, res: object, err: str) -> None:
+        open_gid = getattr(self, "_ra_open_after_sync", None)
+        self._ra_open_after_sync = None
         if hasattr(self, "ra_sync_btn"):
             self.ra_sync_btn.setEnabled(self.current_game_id is not None)
         if err:
@@ -256,6 +264,14 @@ class MainActionsMixin:
                 QMessageBox.warning(self, t("ra_title"), err)
             return
         if not isinstance(res, dict):
+            self.db.update_game(
+                gid,
+                ra_game_id=0,
+                ra_achievements_total=0,
+                ra_achievements_unlocked=0,
+            )
+            if self.current_game_id == gid:
+                self._show_game(gid)
             if not self._ra_silent:
                 self.statusBar().showMessage(t("ra_not_found"), 4000)
             return
@@ -269,6 +285,8 @@ class MainActionsMixin:
         )
         if self.current_game_id == gid:
             self._show_game(gid)
+            if open_gid == gid:
+                self._view_selected_ra()
 
     def _view_selected_ra(self) -> None:
         if self.current_game_id is None:
@@ -276,29 +294,12 @@ class MainActionsMixin:
         gid = self.current_game_id
         cached = self._ra_cache.get(gid)
         if cached is None:
-            self._sync_selected_ra()
+            self._ra_open_after_sync = gid
+            self._start_ra_sync(gid, silent=False)
             return
-        dlg = QDialog(self)
-        dlg.setWindowTitle(f"{t('ra_title')} - {cached.get('title', '')}")
-        dlg.resize(560, 440)
-        lay = QVBoxLayout(dlg)
-        tot = cached.get("total", 0)
-        unl = cached.get("unlocked", 0)
-        pct = int(round(100 * unl / tot)) if tot else 0
-        lay.addWidget(QLabel(f"<b>{t('ra_progress', unlocked=unl, total=tot, pct=pct)}</b>"))
-        lw = QListWidget(dlg)
-        for a in cached.get("achievements", []):
-            mark = "✅" if a.get("unlocked") else "🔒"
-            pts = a.get("points", 0)
-            lw.addItem(QListWidgetItem(f"{mark} {a.get('title', '')} ({pts} pt) — {a.get('description', '')}"))
-        lay.addWidget(lw, 1)
-        btns = QDialogButtonBox(QDialogButtonBox.Close)
-        if btns.button(QDialogButtonBox.Close):
-            btns.button(QDialogButtonBox.Close).setText(t("dlg_btn_close"))
-        btns.rejected.connect(dlg.reject)
-        btns.accepted.connect(dlg.accept)
-        lay.addWidget(btns)
-        dlg.exec()
+        from dialogs.settings import RetroAchievementsListDialog
+
+        RetroAchievementsListDialog(self, cached, console_mode=False).exec()
 
     def _launch_selected(self, emulator_override_id: Optional[int] = None, rom_override_path: Optional[str] = None) -> None:
         if isinstance(emulator_override_id, bool):
@@ -481,6 +482,8 @@ class MainActionsMixin:
         self.config.load()
         dlg = RetroAchievementsDialog(self, self.db, self.config)
         dlg.exec()
+        if dlg.scan_changed and self.current_game_id is not None:
+            self._show_game(self.current_game_id)
 
     def _open_backup_restore(self) -> None:
         dlg = BackupRestoreDialog(self, self.db, self.config)

@@ -102,6 +102,8 @@ class VideoPreviewWidget(QWidget):
         self._pending_url: Optional[QUrl] = None
         self._pending_stream_url: str = ""
         self._ready_to_play: bool = False
+        self._paused_by_focus: bool = False
+        self._paused_pending_start: bool = False
         self._prefetched_path: str = ""
         self._req_id: int = 0
         self._player = None
@@ -322,10 +324,38 @@ class VideoPreviewWidget(QWidget):
         self.stop_and_hide()
         self.failed.emit()
 
+    def pause_for_focus(self) -> None:
+        if self._debounce.isActive():
+            self._debounce.stop()
+            self._paused_pending_start = True
+        if self._player is not None:
+            try:
+                from PySide6.QtMultimedia import QMediaPlayer
+
+                if self._player.playbackState() == QMediaPlayer.PlayingState:
+                    self._player.pause()
+                    self._paused_by_focus = True
+            except Exception:
+                pass
+
+    def resume_from_focus(self) -> None:
+        if self._paused_by_focus and self._player is not None:
+            self._paused_by_focus = False
+            try:
+                self._player.play()
+            except Exception:
+                pass
+        elif self._paused_pending_start:
+            self._paused_pending_start = False
+            if self._pending_url is not None or self._pending_stream_url:
+                self._debounce.start()
+
     def stop_and_hide(self) -> None:
         self._req_id += 1
         self._debounce.stop()
         self._ready_to_play = False
+        self._paused_by_focus = False
+        self._paused_pending_start = False
         self._prefetched_path = ""
         self._pending_url = None
         self._pending_stream_url = ""

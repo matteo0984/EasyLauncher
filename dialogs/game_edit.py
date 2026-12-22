@@ -1173,6 +1173,7 @@ class GameEditDialog(QDialog):
         prev_ox = float(self.logo_prev.offset_x) if (is_logo and hasattr(self, "logo_prev")) else 0.5
         prev_oy = float(self.logo_prev.offset_y) if (is_logo and hasattr(self, "logo_prev")) else 0.0
         prev_crop = bool(self.logo_crop_chk.isChecked()) if (is_logo and hasattr(self, "logo_crop_chk")) else False
+        col_name = "logo_path" if is_logo else "boxart_path"
 
         def _is_dirty() -> bool:
             if is_logo:
@@ -1223,19 +1224,36 @@ class GameEditDialog(QDialog):
         try:
             res = dlg.exec()
             if res != QDialog.Accepted:
+                g_cur = self.db.get_game(self.game_id)
+                cur_db_val = (g_cur[col_name] or "") if g_cur is not None else ""
+                restore_path = prev_path if (cur_db_val or not prev_path or os.path.isfile(prev_path)) else ""
+                if not cur_db_val and prev_path:
+                    # L'immagine e' stata eliminata definitivamente col cestino: non ripristinare
+                    restore_path = ""
                 self._loading_fields = True
                 try:
                     if is_logo:
-                        self.logo_ed.setText(prev_path)
+                        self.logo_ed.setText(restore_path)
                         if hasattr(self, "logo_prev"):
                             self.logo_prev.setOffsets(prev_ox, prev_oy)
                         if hasattr(self, "logo_crop_chk"):
                             self.logo_crop_chk.setChecked(prev_crop)
                     else:
-                        self.box_ed.setText(prev_path)
+                        self.box_ed.setText(restore_path)
                 finally:
                     self._loading_fields = False
         finally:
+            try:
+                if is_logo:
+                    self.logo_ed.textChanged.disconnect(_refresh_sub_save)
+                    if hasattr(self, "logo_prev") and hasattr(self.logo_prev, "offsets_changed"):
+                        self.logo_prev.offsets_changed.disconnect(_refresh_sub_save)
+                    if hasattr(self, "logo_crop_chk"):
+                        self.logo_crop_chk.toggled.disconnect(_refresh_sub_save)
+                else:
+                    self.box_ed.textChanged.disconnect(_refresh_sub_save)
+            except (TypeError, RuntimeError):
+                pass
             _close_side_by_side_browser(dlg)
             self._active_media_subdlg = prev_sub
             self._media_cards_bin.layout().addWidget(card)
@@ -1280,6 +1298,76 @@ class GameEditDialog(QDialog):
             self.shot_ed.setText(vals[0] if vals else "")
             self._extra_shots = vals[1:3]
             self._sync_photo_summaries()
+            self._update_dirty_state()
+
+        prev_state = {"shot": self.shot_ed.text(), "extra": list(self._extra_shots)}
+
+        def _is_shots_dirty() -> bool:
+            return self.shot_ed.text() != prev_state["shot"] or list(self._extra_shots) != prev_state["extra"]
+
+        def _refresh_shots_save() -> None:
+            sub_save_btn.setEnabled(_is_shots_dirty())
+
+        def _clear_shot_slot(ed: QLineEdit, slot_title: str) -> None:
+            cur_path = ed.text().strip()
+            if not cur_path:
+                return
+            g = self.db.get_game(self.game_id)
+            if g is None:
+                return
+            box = QMessageBox(dlg)
+            box.setIcon(QMessageBox.Warning)
+            box.setWindowTitle(t("ge_del_img_title"))
+            box.setText(t("ge_del_img_msg", slot=slot_title, title=g["title"]))
+            box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+            box.setDefaultButton(QMessageBox.No)
+            box.setButtonText(QMessageBox.Yes, t("btn_yes"))
+            box.setButtonText(QMessageBox.No, t("btn_no"))
+            if box.exec() != QMessageBox.Yes:
+                return
+
+            was_sub_dirty = _is_shots_dirty()
+            was_main_dirty = hasattr(self, "save_btn") and self.save_btn.isEnabled()
+
+            media_root = os.path.normpath(os.path.abspath(os.path.join(self.db.root, "media")))
+            cur_norm = os.path.normpath(os.path.abspath(cur_path))
+            try:
+                if os.path.commonpath([cur_norm, media_root]) == media_root and os.path.isfile(cur_norm):
+                    os.remove(cur_norm)
+            except (ValueError, OSError):
+                pass
+
+            ed.clear()
+            _sync_shots_back()
+
+            def _stored_if_in_media(p: str) -> str:
+                if not p:
+                    return ""
+                pn = os.path.normpath(os.path.abspath(p))
+                try:
+                    if os.path.commonpath([pn, media_root]) == media_root:
+                        return self.db.store(pn)
+                except ValueError:
+                    pass
+                return ""
+
+            new_main_stored = _stored_if_in_media(self.shot_ed.text().strip())
+            new_extra_stored = [s for s in (_stored_if_in_media(x) for x in self._extra_shots) if s]
+            self.db.update_game(
+                self.game_id,
+                screenshot_path=new_main_stored,
+                extra_screenshots=json.dumps(new_extra_stored),
+            )
+
+            if not was_sub_dirty:
+                prev_state["shot"] = self.shot_ed.text()
+                prev_state["extra"] = list(self._extra_shots)
+            if not was_main_dirty and self._saved_snapshot is not None:
+                self._saved_snapshot = self._snapshot_fields()
+
+            self.metadata_cleared = True
+            self.scrape_status.setText(t("ge_img_deleted", slot=slot_title))
+            _refresh_shots_save()
             self._update_dirty_state()
 
         def _build_slot(idx: int) -> None:
@@ -1345,7 +1433,7 @@ class GameEditDialog(QDialog):
 
             browse_btn.clicked.connect(_browse)
             web_btn.clicked.connect(lambda: self._pick_from_google("screenshots", ed))
-            del_btn.clicked.connect(lambda: (ed.clear(), _sync_shots_back()))
+            del_btn.clicked.connect(lambda: _clear_shot_slot(ed, slot_title))
             ed.textChanged.connect(lambda: (
                 del_btn.setEnabled(bool(ed.text().strip())),
                 self._refresh_media_preview(ed, dim_lbl, prev_lbl, QSize(300, 260)),
@@ -1378,15 +1466,6 @@ class GameEditDialog(QDialog):
         footer_row.addWidget(close_btn)
         lay.addLayout(footer_row)
 
-        prev_shot = self.shot_ed.text()
-        prev_extra = list(self._extra_shots)
-
-        def _is_shots_dirty() -> bool:
-            return self.shot_ed.text() != prev_shot or list(self._extra_shots) != prev_extra
-
-        def _refresh_shots_save() -> None:
-            sub_save_btn.setEnabled(_is_shots_dirty())
-
         for ed in slot_editors:
             ed.textChanged.connect(_refresh_shots_save)
 
@@ -1397,8 +1476,8 @@ class GameEditDialog(QDialog):
         try:
             res = dlg.exec()
             if res != QDialog.Accepted:
-                self.shot_ed.setText(prev_shot)
-                self._extra_shots = prev_extra
+                self.shot_ed.setText(prev_state["shot"])
+                self._extra_shots = list(prev_state["extra"])
         finally:
             _close_side_by_side_browser(dlg)
             self._active_media_subdlg = prev_sub
@@ -1479,7 +1558,12 @@ class GameEditDialog(QDialog):
         self.scrape_btn.setEnabled(True)
         self.scrape_status.setText(msg)
         if ok:
+            was_dirty = self._saved_snapshot is not None and self._snapshot_fields() != self._saved_snapshot
             self._load_fields()
+            if not was_dirty:
+                self._saved_snapshot = self._snapshot_fields()
+            self._saved_any = True
+            self._update_dirty_state()
 
     def _clear_single_image(self, col: str, label: str, target_ed: QLineEdit) -> None:
         g = self.db.get_game(self.game_id)
@@ -1607,8 +1691,18 @@ class GameEditDialog(QDialog):
         )
         self._saved_any = True
         self._delete_local_video = False
-        if vid_stored:
-            self.vid_path_ed.setText(self.db.resolve(vid_stored))
+        self._loading_fields = True
+        try:
+            if box_stored:
+                self.box_ed.setText(self.db.resolve(box_stored))
+            if logo_stored:
+                self.logo_ed.setText(self.db.resolve(logo_stored))
+            if shot_stored:
+                self.shot_ed.setText(self.db.resolve(shot_stored))
+            if vid_stored:
+                self.vid_path_ed.setText(self.db.resolve(vid_stored))
+        finally:
+            self._loading_fields = False
         self._saved_snapshot = self._snapshot_fields()
         self._update_dirty_state()
 
