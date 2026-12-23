@@ -909,11 +909,16 @@ class _RomDropGrid(QListView):
                 self._cur_h_margins = target
                 self.setViewportMargins(2, 4, 2, 4)
             return
-        item_w = (d.cell_width + 8) if hasattr(d, "cell_width") else 168
         min_sp = 10
         sb = self.verticalScrollBar()
         sb_w = max(12, sb.sizeHint().width()) if sb is not None else 14
         avail_w = max(0, base_w - sb_w)
+        cols_target = int(getattr(d, "grid_cols_target", 0) or 0)
+        if cols_target >= 2 and avail_w > 120:
+            item_w = max(72, (avail_w - (cols_target + 1) * min_sp) // cols_target)
+            d.cell_width = max(64, item_w - 8)
+        else:
+            item_w = (d.cell_width + 8) if hasattr(d, "cell_width") else 168
         if avail_w <= item_w + 2 * min_sp:
             sp = min_sp
             target = (0, 0)
@@ -1587,5 +1592,157 @@ class _FramelessResizeFilter(QObject):
                     wh.startSystemResize(edges)
                     return True
         return False
+
+
+def _paint_zoom_track(widget: QWidget, accent: str, frac: float, label: str = "") -> None:
+    p = QPainter(widget)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    w = float(widget.width())
+    h = float(widget.height())
+    thumb_d = 22.0
+    track_h = 4.0
+    y_tr = (h - track_h) / 2.0
+    frac = max(0.0, min(1.0, frac))
+    max_offset = max(0.0, w - thumb_d)
+    thumb_x = max_offset * frac
+
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#5c667e"))
+    p.drawRoundedRect(QRectF(0.0, y_tr, w, track_h), 2.0, 2.0)
+
+    fill_col = QColor(accent)
+    fill_col.setAlpha(190)
+    p.setBrush(fill_col)
+    fill_w = max(thumb_d * 0.5, thumb_x + thumb_d * 0.5)
+    p.drawRoundedRect(QRectF(0.0, y_tr, min(w, fill_w), track_h), 2.0, 2.0)
+
+    thumb_y = (h - thumb_d) / 2.0
+    p.setBrush(QColor(accent))
+    p.setPen(QPen(QColor("#FFD8A8"), 1.2))
+    p.drawEllipse(QRectF(thumb_x, thumb_y, thumb_d, thumb_d))
+
+    if label:
+        f = p.font()
+        f.setPointSizeF(9.0)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor("#0A0D14"))
+        p.drawText(QRectF(thumb_x, thumb_y, thumb_d, thumb_d), Qt.AlignCenter, label)
+    p.end()
+
+
+class StepZoomTrack(QWidget):
+    """Barra zoom a step con cursore circolare e numero colonne al centro (9 -> 2)."""
+
+    colsChanged = Signal(int)
+    released = Signal()
+
+    def __init__(self, accent_color: str = "#f58a1f", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._accent = accent_color or "#f58a1f"
+        self._cols = 5
+        self._min_cols = 2
+        self._max_cols = 9
+        self.setFixedSize(112, 26)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def setAccentColor(self, accent_color: str) -> None:
+        self._accent = accent_color or "#f58a1f"
+        self.update()
+
+    def setState(self, cols: int, min_cols: int = 2, max_cols: int = 9) -> None:
+        self._min_cols = min_cols
+        self._max_cols = max(min_cols, max_cols)
+        self._cols = max(self._min_cols, min(self._max_cols, int(cols)))
+        self.update()
+
+    def _emit_from_x(self, x_px: float) -> None:
+        w = max(1.0, float(self.width()))
+        frac = max(0.0, min(1.0, x_px / w))
+        span = max(1, self._max_cols - self._min_cols)
+        target = max(self._min_cols, min(self._max_cols, round(self._max_cols - frac * span)))
+        if target != self._cols:
+            self._cols = int(target)
+            self.update()
+            self.colsChanged.emit(int(target))
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._emit_from_x(float(event.position().x()))
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if event.buttons() & Qt.LeftButton:
+            self._emit_from_x(float(event.position().x()))
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.released.emit()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        span = max(1, self._max_cols - self._min_cols)
+        frac = float(self._max_cols - self._cols) / float(span)
+        _paint_zoom_track(self, self._accent, frac, str(self._cols))
+
+
+class FluidZoomTrack(QWidget):
+    """Barra zoom fluida con lo stesso design di StepZoomTrack ma senza numero sul cursore."""
+
+    valueChanged = Signal(int)
+    released = Signal()
+
+    def __init__(self, min_val: int = 100, max_val: int = 360, accent_color: str = "#f58a1f", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._accent = accent_color or "#f58a1f"
+        self._min = min_val
+        self._max = max(min_val + 1, max_val)
+        self._val = min_val
+        self.setFixedSize(112, 26)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def setAccentColor(self, accent_color: str) -> None:
+        self._accent = accent_color or "#f58a1f"
+        self.update()
+
+    def value(self) -> int:
+        return self._val
+
+    def setValue(self, val: int) -> None:
+        clamped = max(self._min, min(self._max, int(val)))
+        if clamped != self._val:
+            self._val = clamped
+            self.update()
+            if not self.signalsBlocked():
+                self.valueChanged.emit(clamped)
+
+    def _emit_from_x(self, x_px: float) -> None:
+        w = max(1.0, float(self.width()))
+        frac = max(0.0, min(1.0, x_px / w))
+        target = max(self._min, min(self._max, round(self._min + frac * (self._max - self._min))))
+        if target != self._val:
+            self._val = int(target)
+            self.update()
+            self.valueChanged.emit(int(target))
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._emit_from_x(float(event.position().x()))
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if event.buttons() & Qt.LeftButton:
+            self._emit_from_x(float(event.position().x()))
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.released.emit()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        frac = float(self._val - self._min) / float(max(1, self._max - self._min))
+        _paint_zoom_track(self, self._accent, frac, "")
 
 

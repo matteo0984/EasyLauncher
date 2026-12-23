@@ -485,6 +485,11 @@ class MainActionsMixin:
         if dlg.scan_changed and self.current_game_id is not None:
             self._show_game(self.current_game_id)
 
+    def _open_export_android(self) -> None:
+        from dialogs.android_export import ExportAndroidDialog
+
+        ExportAndroidDialog(self, self.db).exec()
+
     def _open_backup_restore(self) -> None:
         dlg = BackupRestoreDialog(self, self.db, self.config)
         dlg.exec()

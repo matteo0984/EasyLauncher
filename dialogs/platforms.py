@@ -401,6 +401,7 @@ class PlatformDialog(QDialog):
         rom_form.addRow(t("plat_rom_dir_lbl"), rom_row)
         rom_form.addRow("", scan_opts_w)
         sec_rom_lay.addLayout(rom_form)
+        sec_rom_lay.addWidget(InfoBanner(t("plat_rom_portable_hint"), font_size="11px"))
 
         # --- Colonna Sinistra 3: Logo (opzionale) ---
         _, sec_logo_lay, _ = _make_section(t("plat_sec_logo"), left_col)
@@ -913,6 +914,8 @@ class PlatformDialog(QDialog):
         if os.path.isfile(icon_file):
             self.icon_ed.setText(icon_file)
         self.ext_ed.setText(p_exts)
+        if not self.logo_ed.text().strip():
+            self._refresh_logo_preview()
         self._update_save_enabled()
 
     def _pick_logo_web(self) -> None:

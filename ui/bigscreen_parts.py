@@ -1344,17 +1344,30 @@ class _ConsoleSettingsMenuDialog(QDialog):
         lay.setContentsMargins(24, 20, 24, 20)
         lay.setSpacing(12)
 
-        hdr = QLabel(f"⚙  {t('bs_settings_title')}")
-        hdr.setStyleSheet("font-size: 20px; font-weight: bold; color: #ffffff; border: none; background: transparent;")
-        lay.addWidget(hdr)
+        from dialogs.settings import _make_settings_icon
+        from ui.widgets import make_gear_icon
 
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(10)
+        hdr_ico = QLabel()
+        hdr_ico.setPixmap(make_gear_icon(self._accent, 22).pixmap(22, 22))
+        hdr_ico.setStyleSheet("border: none; background: transparent;")
+        hdr = QLabel(t("bs_settings_title"))
+        hdr.setStyleSheet("font-size: 20px; font-weight: bold; color: #ffffff; border: none; background: transparent;")
+        hdr_row.addWidget(hdr_ico)
+        hdr_row.addWidget(hdr, 1)
+        lay.addLayout(hdr_row)
+
+        self._make_settings_icon = _make_settings_icon
         self._items: list[tuple[str, QPushButton]] = []
         for cid, label in (
-            ("appearance", f"🎨  {t('bs_settings_appearance')}"),
+            ("appearance", f" {t('bs_settings_appearance')}"),
             ("exit", t("bs_settings_exit")),
             ("", t("btn_close")),
         ):
             btn = QPushButton(label)
+            if cid == "appearance":
+                btn.setIconSize(QSize(20, 20))
             btn.setFocusPolicy(Qt.NoFocus)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setMinimumHeight(48)
@@ -1375,8 +1388,10 @@ class _ConsoleSettingsMenuDialog(QDialog):
         self._poller.start()
 
     def _refresh_focus(self) -> None:
-        for i, (_cid, btn) in enumerate(self._items):
+        for i, (cid, btn) in enumerate(self._items):
             active = i == self._focus_idx
+            if cid == "appearance":
+                btn.setIcon(QIcon(self._make_settings_icon("palette", "#111318" if active else self._accent, 20)))
             if active:
                 btn.setStyleSheet(
                     f"QPushButton {{ background-color: {self._accent}; color: #111318; border: 2px solid #ffffff; "
@@ -1618,9 +1633,18 @@ class _ConsoleAppearanceDialog(QDialog):
         lay.setContentsMargins(26, 22, 26, 20)
         lay.setSpacing(14)
 
-        hdr = QLabel(f"🎨  {t('bs_settings_appearance')}")
+        from dialogs.settings import _make_settings_icon
+
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(10)
+        hdr_ico = QLabel()
+        hdr_ico.setPixmap(_make_settings_icon("palette", self._accent, 22))
+        hdr_ico.setStyleSheet("border: none; background: transparent;")
+        hdr = QLabel(t("bs_settings_appearance"))
         hdr.setStyleSheet("font-size: 21px; font-weight: bold; color: #ffffff; border: none; background: transparent;")
-        lay.addWidget(hdr)
+        hdr_row.addWidget(hdr_ico)
+        hdr_row.addWidget(hdr, 1)
+        lay.addLayout(hdr_row)
 
         self._row_frames: list[QFrame] = []
 

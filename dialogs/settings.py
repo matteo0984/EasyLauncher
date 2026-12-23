@@ -2311,9 +2311,16 @@ class SettingsMenuDialog(QDialog):
             blay.setSpacing(12)
 
             ico = QLabel()
-            ico.setFixedSize(28, 28)
-            ico.setAlignment(Qt.AlignCenter)
-            ico.setPixmap(_make_settings_icon(icon_kind, acc, 22))
+            if icon_kind == "android_export":
+                from .media_helpers import make_android_export_icon
+
+                ico.setFixedSize(48, 24)
+                ico.setAlignment(Qt.AlignCenter)
+                ico.setPixmap(make_android_export_icon(22).pixmap(48, 22))
+            else:
+                ico.setFixedSize(28, 28)
+                ico.setAlignment(Qt.AlignCenter)
+                ico.setPixmap(_make_settings_icon(icon_kind, acc, 22))
             ico.setStyleSheet("background: transparent; border: none;")
             ico.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             blay.addWidget(ico)
@@ -2459,13 +2466,16 @@ class SettingsMenuDialog(QDialog):
             )
 
         def open_interface_menu():
+            def _clean_iface(s: str) -> str:
+                return s.replace("🎨 ", "").replace("🎨", "").rstrip(".… ").strip()
+
             open_sub_menu(
                 "interface",
                 t("menu_interface"),
                 [
-                    ("palette", t("act_appearance"), t("set_appearance_sub"), lambda: run_and_close(main_win._open_appearance)),
-                    ("rounded_corner", t("act_corner_radius"), t("set_corner_sub"), lambda: run_and_close(main_win._open_corner_radius_dialog)),
-                    ("lock", t("act_lock_layout"), t("set_lock_sub"), lambda: run_and_close(main_win._open_lock_layout)),
+                    ("palette", _clean_iface(t("act_appearance")), t("set_appearance_sub"), lambda: run_and_close(main_win._open_appearance)),
+                    ("rounded_corner", _clean_iface(t("act_corner_radius")), t("set_corner_sub"), lambda: run_and_close(main_win._open_corner_radius_dialog)),
+                    ("lock", _clean_iface(t("act_lock_layout")), t("set_lock_sub"), lambda: run_and_close(main_win._open_lock_layout)),
                 ],
             )
 
@@ -2485,6 +2495,7 @@ class SettingsMenuDialog(QDialog):
         add_card(g2, 1, 1, "language", t("menu_select_language"), f"{cur_lang_name} — {t('set_lang_sub')}", pick_language)
         add_card(g2, 2, 0, "info", t("menu_info"), t("set_info_sub"), open_info_menu)
         add_card(g2, 2, 1, "backup", t("act_backup"), t("set_backup_sub"), lambda: run_and_close(main_win._open_backup_restore))
+        add_card(g2, 3, 0, "android_export", t("exp_and_title"), t("exp_and_plats_lbl"), lambda: run_and_close(main_win._open_export_android))
 
         bottom_cards = QHBoxLayout()
         bottom_cards.setContentsMargins(0, 2, 0, 0)
@@ -2584,3 +2595,14 @@ class SettingsMenuDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         footer.addWidget(close_btn)
         root.addLayout(footer)
+
+        body.adjustSize()
+        ideal_h = body.sizeHint().height() + 116
+        avail_h = 900
+        try:
+            scr = self.screen() or main_win.screen()
+            if scr is not None:
+                avail_h = max(620, scr.availableGeometry().height() - 48)
+        except Exception:
+            pass
+        self.resize(800, min(max(620, ideal_h), avail_h))

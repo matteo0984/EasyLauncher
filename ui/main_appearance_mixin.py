@@ -239,6 +239,10 @@ class MainAppearanceMixin:
         self.delegate.accent_color = acc
         self.delegate.card_color = card_col
         self.grid.accent_color = acc
+        if hasattr(self, "grid_zoom_track"):
+            self.grid_zoom_track.setAccentColor(acc)
+        if hasattr(self, "zoom_slider") and hasattr(self.zoom_slider, "setAccentColor"):
+            self.zoom_slider.setAccentColor(acc)
 
         if hasattr(self, "bg_scrape_lbl"):
             self.bg_scrape_lbl.setStyleSheet(f"color: {acc};")

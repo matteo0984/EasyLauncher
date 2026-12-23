@@ -174,6 +174,46 @@ def make_trash_icon(size: int = 16) -> QIcon:
     return ico
 
 
+def make_android_export_icon(size: int = 20) -> QIcon:
+    """Icona esportazione: schermo PC con simbolo Windows -> freccia -> robottino verde Android."""
+    from PySide6.QtCore import QByteArray, QRectF
+    from PySide6.QtSvg import QSvgRenderer
+
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="44" height="20" viewBox="0 0 44 20">'
+        # Schermo PC a sinistra con simbolo Windows al centro
+        '<rect x="1" y="2" width="16" height="12" rx="1.8" fill="#1e293b" stroke="#94a3b8" stroke-width="1.3"/>'
+        '<rect x="7" y="14.2" width="4" height="2.2" fill="#94a3b8"/>'
+        '<rect x="4.8" y="16.5" width="8.4" height="1.5" rx="0.7" fill="#94a3b8"/>'
+        '<rect x="5.3" y="4.5" width="3.3" height="3.1" fill="#00a4ef"/>'
+        '<rect x="9.4" y="4.5" width="3.3" height="3.1" fill="#00a4ef"/>'
+        '<rect x="5.3" y="8.4" width="3.3" height="3.1" fill="#00a4ef"/>'
+        '<rect x="9.4" y="8.4" width="3.3" height="3.1" fill="#00a4ef"/>'
+        # Freccia arancione verso destra (indica Android)
+        '<line x1="19" y1="10" x2="25.5" y2="10" stroke="#f58a1f" stroke-width="1.8" stroke-linecap="round"/>'
+        '<polyline points="23.2,7.2 26.2,10 23.2,12.8" fill="none" stroke="#f58a1f" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+        # Robottino verde Android a destra
+        '<path d="M30.2 7.8a5.4 5.4 0 0 1 10.8 0v0.5H30.2z" fill="#3ddc84"/>'
+        '<line x1="32.4" y1="3.4" x2="33.7" y2="5.6" stroke="#3ddc84" stroke-width="1.4" stroke-linecap="round"/>'
+        '<line x1="38.8" y1="3.4" x2="37.5" y2="5.6" stroke="#3ddc84" stroke-width="1.4" stroke-linecap="round"/>'
+        '<circle cx="33.5" cy="6.4" r="0.85" fill="#111622"/>'
+        '<circle cx="37.7" cy="6.4" r="0.85" fill="#111622"/>'
+        '<rect x="30.2" y="9.3" width="10.8" height="7.2" rx="1.5" fill="#3ddc84"/>'
+        '<rect x="27.9" y="9.5" width="1.7" height="5.2" rx="0.85" fill="#3ddc84"/>'
+        '<rect x="41.6" y="9.5" width="1.7" height="5.2" rx="0.85" fill="#3ddc84"/>'
+        '</svg>'
+    ).encode("utf-8")
+
+    total_w = max(36, int(round(size * 2.2)))
+    pm = QPixmap(total_w, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    QSvgRenderer(QByteArray(svg)).render(p, QRectF(0, 0, total_w, size))
+    p.end()
+    return QIcon(pm)
+
+
 def make_edit_icon(size: int = 16) -> QIcon:
     """Icona matita (modifica) SVG vettoriale con stato normale e disabilitato."""
     from PySide6.QtCore import QByteArray

@@ -79,7 +79,7 @@ from dialogs import (
     ScrapeBatchDialog,
     SettingsMenuDialog,
 )
-from dialogs.media_helpers import ask_yes_no
+from dialogs.media_helpers import ask_yes_no, make_android_export_icon
 from i18n import LANGUAGES, get_lang, set_lang, t
 from launcher import launch_game
 from scrapers import RetroAchievementsClient
@@ -87,6 +87,7 @@ from ui.theme import _contrast_on_accent, apply_app_theme, apply_window_titlebar
 from ui.video_preview import VideoPreviewWidget
 from ui.widgets import (
     BoxArtDelegate,
+    FluidZoomTrack,
     GameListModel,
     PlatformTreeDelegate,
     ROLE_BOXART,
@@ -94,6 +95,7 @@ from ui.widgets import (
     ROLE_GAME_ID,
     ROLE_META,
     ROLE_SECTION,
+    StepZoomTrack,
     ThumbnailCache,
     _BgSectionWidget,
     _CirclePlusButton,
@@ -280,9 +282,12 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.act_hidden_games.triggered.connect(self._open_hidden_games)
         self.act_backup = QAction(t("act_backup"), self)
         self.act_backup.triggered.connect(self._open_backup_restore)
+        self.act_export_android = QAction(make_android_export_icon(18), t("act_export_android"), self)
+        self.act_export_android.triggered.connect(self._open_export_android)
         self.tools_m.addActions([self.act_plats, self.act_scrape, self.act_trophies, self.act_hidden_games])
         self.tools_m.addSeparator()
         self.tools_m.addAction(self.act_backup)
+        self.tools_m.addAction(self.act_export_android)
 
         self.iface_m = mb.addMenu(t("menu_interface"))
         self.lang_m = self.iface_m.addMenu(t("menu_select_language"))
@@ -350,6 +355,8 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         if hasattr(self, "act_hidden_games"):
             self.act_hidden_games.setText(t("act_hidden_games"))
         self.act_backup.setText(t("act_backup"))
+        if hasattr(self, "act_export_android"):
+            self.act_export_android.setText(t("act_export_android"))
 
         self.iface_m.setTitle(t("menu_interface"))
         self.lang_m.setTitle(t("menu_select_language"))
@@ -538,13 +545,14 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.zoom_lbl = QLabel(t("zoom_label"))
         self.zoom_lbl.setStyleSheet("background: transparent;")
         self._title_bar._zoom_slot.addWidget(self.zoom_lbl)
-        self.zoom_slider = QSlider(Qt.Horizontal)
-        self.zoom_slider.setRange(100, 360)
-        self.zoom_slider.setFixedWidth(96)
-        self.zoom_slider.setStyleSheet("background: transparent;")
+        self.zoom_slider = FluidZoomTrack(100, 360, self.config.get("accent_color", "#f58a1f"), self._title_bar)
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
-        self.zoom_slider.sliderReleased.connect(self._save_zoom)
+        self.zoom_slider.released.connect(self._save_zoom)
         self._title_bar._zoom_slot.addWidget(self.zoom_slider)
+        self.grid_zoom_track = StepZoomTrack(self.config.get("accent_color", "#f58a1f"), self._title_bar)
+        self.grid_zoom_track.colsChanged.connect(self._on_grid_cols_changed)
+        self.grid_zoom_track.released.connect(self._save_zoom)
+        self._title_bar._zoom_slot.addWidget(self.grid_zoom_track)
 
         view_btn_qss = (
             "QPushButton { min-width: 0px; padding: 2px 8px; font-size: 12px; font-weight: 600; "
@@ -1192,7 +1200,10 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.right_splitter.setSizes([310, 470])
         self.right_splitter.splitterMoved.connect(self._on_right_splitter_moved)
 
+        self.left_w.setMinimumWidth(180)
+        self.right_w.setMinimumWidth(260)
         self.main_splitter.addWidget(self.right_w)
+        self.main_splitter.setChildrenCollapsible(False)
         self.main_splitter.setStretchFactor(0, 0)
         self.main_splitter.setStretchFactor(1, 1)
         self.main_splitter.setStretchFactor(2, 0)
@@ -1259,13 +1270,13 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
             self.move(wx, wy)
         self._start_maximized = bool(win.get("maximized", True))
         sizes = win.get("splitter")
-        if isinstance(sizes, list) and len(sizes) == 3:
+        if isinstance(sizes, list) and len(sizes) == 3 and int(sizes[0]) >= 180 and int(sizes[1]) >= 280 and int(sizes[2]) >= 260:
             self.main_splitter.setSizes([int(x) for x in sizes])
         else:
             self.main_splitter.setSizes([302, 1120, 498])
 
         r_sizes = win.get("right_splitter")
-        if isinstance(r_sizes, list) and len(r_sizes) == 2:
+        if isinstance(r_sizes, list) and len(r_sizes) == 2 and int(r_sizes[0]) >= 120 and int(r_sizes[1]) >= 150:
             self.right_splitter.setSizes([int(x) for x in r_sizes])
         else:
             self.right_splitter.setSizes([520, 462])
@@ -1276,13 +1287,17 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         else:
             self.preview_splitter.setSizes([195, 325])
 
-        zoom_key = "list_zoom" if self.delegate.list_mode else "grid_zoom"
-        default_zoom = 207 if self.delegate.list_mode else 193
-        zoom = int(self.config.get(zoom_key, default_zoom))
-        self.zoom_slider.blockSignals(True)
-        self.zoom_slider.setValue(zoom)
-        self.zoom_slider.blockSignals(False)
-        self.delegate.cell_width = zoom
+        if self.delegate.list_mode:
+            zoom = int(self.config.get("list_zoom", 207))
+            self.zoom_slider.blockSignals(True)
+            self.zoom_slider.setValue(zoom)
+            self.zoom_slider.blockSignals(False)
+            self.delegate.grid_cols_target = 0
+            self.delegate.cell_width = zoom
+        else:
+            cols = max(2, min(9, int(self.config.get("grid_cols", 5))))
+            self.grid_zoom_track.setState(cols, 2, 9)
+            self.delegate.grid_cols_target = cols
         self.delegate.cover_radius = int(self.config.get("cover_radius", 6))
         self.logo_radius = int(self.config.get("logo_radius", 6))
         self.screenshot_radius = int(self.config.get("screenshot_radius", 6))
@@ -1298,8 +1313,10 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self._update_preview_pixmap()
 
     def _save_zoom(self) -> None:
-        key = "list_zoom" if self.delegate.list_mode else "grid_zoom"
-        self.config.data[key] = self.zoom_slider.value()
+        if self.delegate.list_mode:
+            self.config.data["list_zoom"] = self.zoom_slider.value()
+        else:
+            self.config.data["grid_cols"] = self.grid_zoom_track._cols
         self.config.save()
 
     def _sync_topbar_zoom_align(self) -> None:
@@ -1315,9 +1332,11 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
             self._topbar_fade.raise_()
 
     def _on_splitter_moved(self, _pos: int, _index: int) -> None:
-        win_cfg = self.config.data.setdefault("window", {})
-        win_cfg["splitter"] = self.main_splitter.sizes()
-        self.config.save()
+        sizes = self.main_splitter.sizes()
+        if len(sizes) == 3 and sizes[0] >= 180 and sizes[1] >= 280 and sizes[2] >= 260:
+            win_cfg = self.config.data.setdefault("window", {})
+            win_cfg["splitter"] = sizes
+            self.config.save()
         self._update_preview_pixmap()
         self._sync_topbar_zoom_align()
 
@@ -1342,7 +1361,7 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         if getattr(self, "delegate", None) is not None and self.delegate.list_mode:
             self.config.data["list_zoom"] = self.zoom_slider.value()
         else:
-            self.config.data["grid_zoom"] = self.zoom_slider.value()
+            self.config.data["grid_cols"] = self.grid_zoom_track._cols
         self.config.data["last_platform_id"] = self.current_platform_id
         prev_pv = (self.config.get("window") or {}).get("preview_splitter")
         cur_pv = self.preview_splitter.sizes()
@@ -1356,14 +1375,30 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         geom = self.normalGeometry() if is_max else self.geometry()
         if not geom.isValid() or geom.width() < 400 or geom.height() < 300:
             geom = self.geometry()
+        prev_main = (self.config.get("window") or {}).get("splitter")
+        cur_main = self.main_splitter.sizes()
+        if len(cur_main) == 3 and cur_main[0] >= 180 and cur_main[1] >= 280 and cur_main[2] >= 260:
+            save_main = cur_main
+        elif isinstance(prev_main, list) and len(prev_main) == 3 and int(prev_main[0]) >= 180 and int(prev_main[1]) >= 280 and int(prev_main[2]) >= 260:
+            save_main = [int(x) for x in prev_main]
+        else:
+            save_main = [302, 1120, 498]
+        prev_right = (self.config.get("window") or {}).get("right_splitter")
+        cur_right = self.right_splitter.sizes()
+        if len(cur_right) == 2 and cur_right[0] >= 120 and cur_right[1] >= 150:
+            save_right = cur_right
+        elif isinstance(prev_right, list) and len(prev_right) == 2 and int(prev_right[0]) >= 120 and int(prev_right[1]) >= 150:
+            save_right = [int(x) for x in prev_right]
+        else:
+            save_right = [520, 462]
         self.config.data["window"] = {
             "x": geom.x(),
             "y": geom.y(),
             "width": geom.width(),
             "height": geom.height(),
             "maximized": is_max,
-            "splitter": self.main_splitter.sizes(),
-            "right_splitter": self.right_splitter.sizes(),
+            "splitter": save_main,
+            "right_splitter": save_right,
             "preview_splitter": save_pv,
         }
         self.config.save()
@@ -1862,9 +1897,17 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self._show_game(None)
 
     def _on_zoom_changed(self, value: int) -> None:
+        self.delegate.grid_cols_target = 0
         self.delegate.cell_width = value
-        key = "list_zoom" if self.delegate.list_mode else "grid_zoom"
-        self.config.data[key] = value
+        self.config.data["list_zoom"] = value
+        self.thumb_cache.clear()
+        self.grid._update_center_margins()
+        self.grid.doItemsLayout()
+
+    def _on_grid_cols_changed(self, cols: int) -> None:
+        cols = max(2, min(9, int(cols)))
+        self.delegate.grid_cols_target = cols
+        self.config.data["grid_cols"] = cols
         self.thumb_cache.clear()
         self.grid._update_center_margins()
         self.grid.doItemsLayout()
@@ -1886,17 +1929,24 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         is_list = (mode == "list")
         sel_id = self.current_game_id
         self.delegate.list_mode = is_list
-        zoom = int(self.config.get("list_zoom" if is_list else "grid_zoom", 191 if is_list else 255))
-        self.zoom_slider.blockSignals(True)
-        self.zoom_slider.setValue(zoom)
-        self.zoom_slider.blockSignals(False)
-        self.delegate.cell_width = zoom
+        if is_list:
+            zoom = int(self.config.get("list_zoom", 191))
+            self.zoom_slider.blockSignals(True)
+            self.zoom_slider.setValue(zoom)
+            self.zoom_slider.blockSignals(False)
+            self.delegate.grid_cols_target = 0
+            self.delegate.cell_width = zoom
+        else:
+            cols = max(2, min(9, int(self.config.get("grid_cols", 5))))
+            self.grid_zoom_track.setState(cols, 2, 9)
+            self.delegate.grid_cols_target = cols
         self.thumb_cache.clear()
         self.grid.setViewMode(QListView.IconMode)
         self.grid.setUniformItemSizes(not is_list)
         self.grid.setWordWrap(not is_list)
         self.zoom_lbl.setVisible(True)
-        self.zoom_slider.setVisible(True)
+        self.zoom_slider.setVisible(is_list)
+        self.grid_zoom_track.setVisible(not is_list)
         self.alpha_bar.setVisible(is_list)
         self.list_view_btn.setChecked(is_list)
         self.grid_view_btn.setChecked(not is_list)
