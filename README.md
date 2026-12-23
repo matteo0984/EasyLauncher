@@ -5,7 +5,7 @@
   <p><strong>Open Source, 100% Portable &amp; Effortless Retro Game &amp; Emulator Frontend for Windows</strong></p>
   <p>
     <a href="https://github.com/matteo0984/EasyLauncher/releases/latest">
-      <img src="https://img.shields.io/badge/Download-v1.0%20Portable%20(.exe)-f58a1f?style=for-the-badge&logo=windows" alt="Download v1.0 Portable" />
+      <img src="https://img.shields.io/badge/Download-v1.6%20Portable%20(.exe)-f58a1f?style=for-the-badge&logo=windows" alt="Download v1.6 Portable" />
     </a>
     <img src="https://img.shields.io/badge/License-MIT%20Open%20Source-3fb950?style=for-the-badge" alt="MIT License" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20(64--bit)-0078d4?style=for-the-badge" alt="Windows" />
@@ -36,18 +36,21 @@ Whether you want to organize a small folder of favorite classics or thousands of
 
 ## Key Features &amp; Strengths
 
-- **Zero-Friction Simplicity (No 1,000 Settings to Tweak):** Pick a console name and point to your ROM folder — **file extensions, platform icons, optimal per-platform scraper profiles, and Multi-Disc grouping (`Disc 1 / Disc 2`, `CD`, `Side`) work automatically**. Optional API keys and per-platform advanced controls stay neatly collapsed by default.
+- **Windows as Your Central Hub → Selective Sync to Android:** Configure, scrape, translate, and organize your entire ROM library **once on PC**, then use **Export for EasyLauncher Android** to export only the platforms or individual games you want into a single ZIP. On **[EasyLauncher-Android](https://github.com/matteo0984/EasyLauncher-Android)** everything arrives ready to play — **no need to re-configure or re-scrape individual games on Android**.
+- **Console Mode (`F11`) &amp; Dynamic `L1 / R1` Grid (`9 → 2` Columns):** Switch to fullscreen Console Mode with full **Xbox/XInput controller** navigation, Classic / Hero / Showcase layouts, and **instant dynamic grid resizing via `L1 / R1`** (also available as a stepped `9 → 2` column bar in Desktop Cover View) — adapting cleanly to any TV, monitor, or handheld without needing impractical extra views.
+- **Zero-Friction Simplicity (No 1,000 Settings to Tweak):** Pick a console name and point to your ROM folder — **file extensions, platform icons, optimal per-platform scraper profiles, and Multi-Disc grouping (`Disc 1 / Disc 2`, `CD`, `Side`) work automatically**.
 - **100% Portable (No Installation):** Everything lives inside a single folder (`data/`, `roms/`, `emulators/`, `media/`). Zero Windows Registry clutter; copy it to a USB stick or another PC anytime.
-- **Dual View — ⊞ Covers & ☰ 3-Column List:** Switch in one click between the Cover Grid and a **3-column List View** grouped alphabetically with a quick-jump **`# A–Z` alphabet bar**, compact **Genre / Year / Status filters**, **Random Game**, and independent zoom levels for each mode.
-- **Advanced Multi-Source Scraping & CRC32/MD5 Hashing:** Works right away without API keys (*Libretro*, *LaunchBox*, *ArcadeDB*, *Nintendo EU*, *Steam*, *GOG*, *Wikipedia*, *Wikidata*) to fetch titles, descriptions, genres, release years, boxart, logos, and **1–3 distinct extra gameplay screenshots** (deduplicated via SHA-256). With optional free credentials, **ScreenScraper.fr** uses exact **CRC32 + MD5 + file size** ROM hashing (with title fallback) and **RetroAchievements** matches by **MD5** — plus optional *IGDB*, *TheGamesDB*, and *SteamGridDB*.
-- **Granular Per-Platform Source Priority (Power Users):** Expand **Advanced Per-Platform Settings** to customize the exact source priority order for every single metadata & media field (Title, Genre, Year, Developer, Publisher, Players, Description, Rating, Boxart, Logo, Screenshot) independently for each platform, plus **on-the-fly description translation** into your chosen app language.
-- **Automatic Multi-Disc Grouping & Per-Game Emulators:** Automatically merges multi-disc ROMs in the same folder into one clean entry with a **Disc selector** in the details panel, and lets you pair multiple emulators per platform (default for normal launch, others via right-click **Launch With…**).
-- **RetroAchievements, Play Stats & Fullscreen Gamepad Mode (`F11`):** Tracks **play count, playtime, completion status**, and **RetroAchievements** progress (auto-synced on exit + trophy viewer). Switch to **Fullscreen / Big Screen Mode (`F11`)** for full **Xbox/XInput controller**, keyboard, and clickable-mouse navigation with virtual keyboard search, full metadata/trophies, and built-in description translation.
-- **Deep Visual Customization & 5 Built-in Languages:** Dark &amp; Light themes, saveable appearance profiles, dynamic blurred backdrops, custom accent colors, independent corner rounding, lockable resizable panels, **English / Italiano / Français / Español / Deutsch**, and one-click **Backup &amp; Restore**.
+- **Dual View — ⊞ Covers &amp; ☰ 3-Column List:** Switch in one click between the Cover Grid (with stepped `9 → 2` column zoom) and a **3-column List View** grouped alphabetically with a quick-jump **`# A–Z` alphabet bar**, compact **Genre / Year / Status filters**, **Random Game**, and fluid list zoom.
+- **Advanced Multi-Source Scraping &amp; CRC32/MD5 Hashing:** Works right away without API keys (*Libretro*, *LaunchBox*, *ArcadeDB*, *Nintendo EU*, *Steam*, *GOG*, *Wikipedia*, *Wikidata*) to fetch titles, descriptions, genres, release years, boxart, logos, and **1–3 distinct extra gameplay screenshots** (deduplicated via SHA-256). With optional free credentials, **ScreenScraper.fr** uses exact **CRC32 + MD5 + file size** ROM hashing (with title fallback) and **RetroAchievements** matches by **MD5** — plus optional *IGDB*, *TheGamesDB*, and *SteamGridDB*.
+- **Granular Per-Platform Source Priority &amp; Multi-Disc / Multi-Emulator:** Customize source priority per metadata field, merge multi-disc ROMs automatically into one entry with a **Disc selector**, and pair multiple emulators per platform.
+- **Deep Visual Customization &amp; 5 Built-in Languages:** Dark &amp; Light themes, dynamic blurred backdrops, custom accent colors, **English / Italiano / Français / Español / Deutsch**, and one-click **Backup &amp; Restore**.
 
 <div align="center">
   <img src="docs/guide_images/guide_main_list.png" alt="3-Column List View" width="48%" />
-  <img src="docs/guide_images/guide_bigscreen.png" alt="Fullscreen Gamepad Mode" width="48%" />
+  <img src="docs/guide_images/guide_bigscreen.png" alt="Console Mode with L1/R1 Dynamic Grid" width="48%" />
+</div>
+<div align="center" style="margin-top: 8px;">
+  <img src="docs/guide_images/guide_android_export.png" alt="Selective Export for EasyLauncher Android" width="60%" />
 </div>
 
 ---
@@ -57,7 +60,7 @@ Whether you want to organize a small folder of favorite classics or thousands of
 Don't want to install Python? Grab the ready-to-run build:
 
 1. Go to the **[Releases](https://github.com/matteo0984/EasyLauncher/releases)** page.
-2. Download **`EasyLauncher-v1.0-win64-portable.zip`**.
+2. Download **`EasyLauncher-v1.6-win64-portable.zip`**.
 3. Extract the folder anywhere (including a USB drive).
 4. Run **`EasyLauncher.exe`**.
 
