@@ -113,3 +113,4 @@ pyinstaller --noconfirm --onedir --windowed --icon=icons\app_icon.ico --name Eas
 
 - **EasyLauncher Source Code:** Released under the **[MIT License](LICENSE)**.
 - **Third-Party Libraries &amp; Icon Attributions:** See **[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)** for full open-source notices (PySide6/Qt 6, Requests, PyInstaller, metadata sources, and platform icon attributions).
+- **Disclaimer:** All game titles, box art, and logos shown in screenshots belong to their respective owners and are used solely to demonstrate the frontend UI. This repository does not include any ROMs, BIOS, or copyrighted game files.
