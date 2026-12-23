@@ -200,6 +200,7 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         if app is not None:
             self._resize_filter = _FramelessResizeFilter(self)
             app.installEventFilter(self._resize_filter)
+        QTimer.singleShot(3000, self._check_updates_silent)
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
@@ -317,12 +318,45 @@ class MainWindow(MainMediaMixin, MainActionsMixin, MainAppearanceMixin, QMainWin
         self.act_version = QAction(t("act_version"), self)
         self.act_version.triggered.connect(self._open_about_dialog)
         self.info_m.addAction(self.act_version)
+        self.act_check_updates = QAction(t("act_check_updates"), self)
+        self.act_check_updates.triggered.connect(self._check_updates_interactive)
+        self.info_m.addAction(self.act_check_updates)
 
         self.act_github = QAction("GitHub", self)
         self.act_github.setToolTip("https://github.com/matteo0984/EasyLauncher")
         self.act_github.triggered.connect(self._open_github)
         self.info_m.addAction(self.act_github)
         self.addActions([self.act_bigscreen, self.act_quit])
+
+    def _check_updates_silent(self) -> None:
+        self._start_update_check(interactive=False)
+
+    def _check_updates_interactive(self) -> None:
+        self._start_update_check(interactive=True)
+
+    def _start_update_check(self, interactive: bool) -> None:
+        from updater import UpdateCheckWorker
+
+        w = getattr(self, "_upd_check_worker", None)
+        if w is not None and w.isRunning():
+            return
+        self._upd_check_worker = UpdateCheckWorker(self)
+        self._upd_check_worker.finished_check.connect(
+            lambda info, err: self._on_update_checked(info, err, interactive)
+        )
+        self._upd_check_worker.start()
+
+    def _on_update_checked(self, info, err: str, interactive: bool) -> None:
+        from updater import APP_VERSION, UpdateDialog
+
+        if err:
+            if interactive:
+                QMessageBox.warning(self, t("upd_title"), t("upd_err", err=err))
+            return
+        if info:
+            UpdateDialog(self, self.db.root, info).exec()
+        elif interactive:
+            QMessageBox.information(self, t("upd_title"), t("upd_up_to_date", ver=APP_VERSION))
 
     def _open_settings_menu(self) -> None:
         SettingsMenuDialog(self).exec()

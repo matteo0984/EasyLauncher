@@ -2460,6 +2460,7 @@ class SettingsMenuDialog(QDialog):
                 t("menu_info"),
                 [
                     ("guide", t("act_guide"), t("set_guide_sub"), lambda: run_and_close(main_win._open_user_guide)),
+                    ("refresh", t("act_check_updates"), t("set_updates_sub"), lambda: run_and_close(main_win._check_updates_interactive)),
                     ("info", t("act_version"), t("set_version_sub"), lambda: run_and_close(main_win._open_about_dialog)),
                     ("link", "GitHub", t("set_github_sub"), lambda: run_and_close(main_win._open_github)),
                 ],

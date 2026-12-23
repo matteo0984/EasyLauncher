@@ -622,8 +622,9 @@ class MainAppearanceMixin:
         title_lbl.setStyleSheet("font-size: 20px; font-weight: 700;")
         lay.addWidget(title_lbl)
 
+        from updater import APP_VERSION
         acc = self.config.get("accent_color", "#f58a1f") or "#f58a1f"
-        ver_lbl = QLabel(t("about_version", ver="1.2"))
+        ver_lbl = QLabel(t("about_version", ver=APP_VERSION))
         ver_lbl.setAlignment(Qt.AlignCenter)
         ver_lbl.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {acc};")
         lay.addWidget(ver_lbl)
@@ -635,6 +636,12 @@ class MainAppearanceMixin:
         lay.addWidget(sub_lbl)
 
         lay.addSpacing(8)
+        upd_btn = QPushButton(t("act_check_updates"))
+        upd_btn.setMinimumHeight(34)
+        upd_btn.setCursor(Qt.PointingHandCursor)
+        upd_btn.clicked.connect(lambda: (dlg.accept(), self._check_updates_interactive()))
+        lay.addWidget(upd_btn)
+
         close_btn = QPushButton(t("dlg_btn_close"))
         close_btn.setMinimumHeight(34)
         close_btn.setCursor(Qt.PointingHandCursor)
