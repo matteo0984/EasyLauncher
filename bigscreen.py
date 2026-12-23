@@ -13,16 +13,19 @@ from typing import Callable, Optional
 
 from PySide6.QtCore import (
     QAbstractListModel,
+    QEasingCurve,
     QEvent,
     QModelIndex,
     QObject,
     QPointF,
+    QPropertyAnimation,
     QRect,
     QRectF,
     QSize,
     Qt,
     QThreadPool,
     QTimer,
+    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -169,6 +172,51 @@ class _ConsoleZoomTrack(QWidget):
         p.setFont(f)
         p.setPen(QColor("#0A0D14"))
         p.drawText(QRectF(thumb_x, thumb_y, thumb_d, thumb_d), Qt.AlignCenter, str(self._cols))
+        p.end()
+
+
+class _PageTransitionOverlay(QWidget):
+    """Overlay leggero che anima in slide+fade la pagina uscente senza appesantire le liste."""
+
+    def __init__(self, parent: QWidget, old_pm: QPixmap, direction: int = 1):
+        super().__init__(parent)
+        self._old_pm = old_pm
+        self._direction = 1 if direction >= 0 else -1
+        self._progress = 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(240)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._on_val)
+        self._anim.finished.connect(self._on_done)
+
+    def _on_val(self, val) -> None:
+        self._progress = float(val)
+        self.update()
+
+    def _on_done(self) -> None:
+        self.hide()
+        self.deleteLater()
+
+    def start(self) -> None:
+        if self._anim.state() != QVariantAnimation.Running:
+            self._anim.start()
+
+    def stop_now(self) -> None:
+        if self._anim.state() == QVariantAnimation.Running:
+            self._anim.stop()
+        self._on_done()
+
+    def paintEvent(self, _event) -> None:
+        if self._old_pm.isNull():
+            return
+        p = QPainter(self)
+        p.setOpacity(max(0.0, 1.0 - self._progress))
+        dx = -44.0 * self._direction * self._progress
+        p.drawPixmap(QPointF(dx, 0.0), self._old_pm)
         p.end()
 
 
@@ -1157,6 +1205,32 @@ class BigScreenWindow(QWidget):
 
         self.stack.currentChanged.connect(_on_stack_page_changed)
 
+    def _switch_stack_page(self, idx: int, direction: int = 1) -> None:
+        if self.stack.currentIndex() == idx:
+            return
+        prev_ov = getattr(self, "_page_overlay", None)
+        if prev_ov is not None:
+            try:
+                prev_ov.stop_now()
+            except Exception:
+                pass
+            self._page_overlay = None
+
+        old_w = self.stack.currentWidget()
+        old_pm: Optional[QPixmap] = None
+        if old_w is not None and self.stack.isVisible() and old_w.width() > 0 and old_w.height() > 0:
+            old_pm = old_w.grab()
+
+        self.stack.setCurrentIndex(idx)
+
+        if old_pm is not None and not old_pm.isNull():
+            ov = _PageTransitionOverlay(self.stack, old_pm, direction=direction)
+            ov.setGeometry(self.stack.rect())
+            ov.show()
+            ov.raise_()
+            self._page_overlay = ov
+            QTimer.singleShot(0, ov.start)
+
     def _load_platforms(self) -> None:
         self._platforms.clear()
         self._plat_bg_cache.clear()
@@ -1200,7 +1274,7 @@ class BigScreenWindow(QWidget):
         self.plat_logo_lbl.setVisible(False)
         self.header_lbl.setVisible(False)
         self.sub_lbl.setVisible(False)
-        self.stack.setCurrentIndex(0)
+        self._switch_stack_page(0, direction=-1)
         self.plat_list.setFocus()
         self._on_platform_row_changed(self.plat_list.currentRow())
 
@@ -1393,7 +1467,7 @@ class BigScreenWindow(QWidget):
         else:
             self.sub_lbl.setText(t("bs_games_only_count", games=n_games, q_note=q_note))
         self.sub_lbl.setVisible(True)
-        self.stack.setCurrentIndex(1)
+        self._switch_stack_page(1, direction=1)
         self._fit_grid_columns()
         QTimer.singleShot(0, self._fit_grid_columns)
         self.game_grid.setFocus()
@@ -1418,7 +1492,7 @@ class BigScreenWindow(QWidget):
         self.plat_logo_lbl.setVisible(False)
         self.header_lbl.setVisible(False)
         self.sub_lbl.setVisible(False)
-        self.stack.setCurrentIndex(0)
+        self._switch_stack_page(0, direction=-1)
         self.plat_list.setFocus()
         self._on_platform_row_changed(self.plat_list.currentRow())
 
@@ -1487,7 +1561,7 @@ class BigScreenWindow(QWidget):
             return
         spacing = 14
         min_cols = 3
-        max_cols = max(min_cols, (vw + spacing) // (110 + spacing))
+        max_cols = min(10, max(min_cols, (vw + spacing) // (110 + spacing)))
         cols = max(min_cols, min(max_cols, self._grid_cols or 8))
         avail_per_col = (vw - spacing * (cols + 1)) // cols
         cell_w = max(95, avail_per_col - 8)
@@ -1526,7 +1600,7 @@ class BigScreenWindow(QWidget):
             return
         spacing = 14
         min_cols = 3
-        max_cols = max(min_cols, (vw + spacing) // (110 + spacing))
+        max_cols = min(10, max(min_cols, (vw + spacing) // (110 + spacing)))
         cur = self._grid_cols if self._grid_cols is not None else 8
         nxt = max(min_cols, min(max_cols, cur + delta_cols))
         if nxt != cur:
@@ -1734,7 +1808,7 @@ class BigScreenWindow(QWidget):
         self._detail_vid_mode = eff_mode
         self._detail_showing_video = self._detail_has_video and len(self._detail_photos) == 0
         self.detail_video.stop_and_hide()
-        self.stack.setCurrentIndex(2)
+        self._switch_stack_page(2, direction=1)
         QTimer.singleShot(0, self._update_detail_photo)
         if self._detail_has_video:
             self.detail_video.schedule_play(
@@ -2085,13 +2159,20 @@ class BigScreenWindow(QWidget):
                     self.detail_meta_lbl.setVisible(True)
             return
         self._ra_cache[gid] = res
-        self.db.update_game(
-            gid,
+        prev_g = self.db.get_game(gid)
+        prev_tot = int(prev_g["ra_achievements_total"] or 0) if prev_g and "ra_achievements_total" in prev_g.keys() else 0
+        prev_unl = int(prev_g["ra_achievements_unlocked"] or 0) if prev_g and "ra_achievements_unlocked" in prev_g.keys() else 0
+        new_tot = int(res["total"] or 0)
+        new_unl = int(res["unlocked"] or 0)
+        upd_kwargs = dict(
             ra_game_id=res["ra_game_id"],
-            ra_achievements_total=res["total"],
-            ra_achievements_unlocked=res["unlocked"],
+            ra_achievements_total=new_tot,
+            ra_achievements_unlocked=new_unl,
             ra_last_sync=time.strftime("%Y-%m-%d %H:%M:%S"),
         )
+        if new_tot > 0 and new_unl >= new_tot and (prev_unl < new_tot or prev_tot == 0):
+            upd_kwargs["completion_status"] = "completed"
+        self.db.update_game(gid, **upd_kwargs)
         if self._detail_game_id == gid:
             tot = int(res.get("total", 0) or 0)
             unl = int(res.get("unlocked", 0) or 0)
@@ -2264,7 +2345,7 @@ class BigScreenWindow(QWidget):
 
     def _back_from_detail(self) -> None:
         self.detail_video.stop_and_hide()
-        self.stack.setCurrentIndex(1)
+        self._switch_stack_page(1, direction=-1)
         self.game_grid.setFocus()
         QTimer.singleShot(0, self._fit_grid_columns)
 

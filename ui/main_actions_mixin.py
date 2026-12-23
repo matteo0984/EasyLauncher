@@ -276,13 +276,20 @@ class MainActionsMixin:
                 self.statusBar().showMessage(t("ra_not_found"), 4000)
             return
         self._ra_cache[gid] = res
-        self.db.update_game(
-            gid,
+        prev_g = self.db.get_game(gid)
+        prev_tot = int(prev_g["ra_achievements_total"] or 0) if prev_g and "ra_achievements_total" in prev_g.keys() else 0
+        prev_unl = int(prev_g["ra_achievements_unlocked"] or 0) if prev_g and "ra_achievements_unlocked" in prev_g.keys() else 0
+        new_tot = int(res["total"] or 0)
+        new_unl = int(res["unlocked"] or 0)
+        upd_kwargs = dict(
             ra_game_id=res["ra_game_id"],
-            ra_achievements_total=res["total"],
-            ra_achievements_unlocked=res["unlocked"],
+            ra_achievements_total=new_tot,
+            ra_achievements_unlocked=new_unl,
             ra_last_sync=time.strftime("%Y-%m-%d %H:%M:%S"),
         )
+        if new_tot > 0 and new_unl >= new_tot and (prev_unl < new_tot or prev_tot == 0):
+            upd_kwargs["completion_status"] = "completed"
+        self.db.update_game(gid, **upd_kwargs)
         if self.current_game_id == gid:
             self._show_game(gid)
             if open_gid == gid:

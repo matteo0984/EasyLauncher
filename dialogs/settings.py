@@ -1853,11 +1853,24 @@ class RetroAchievementsDialog(QDialog):
             with conn:
                 for gid, ra_id, ach_tot, ach_unl in rows:
                     if ra_id > 0:
-                        conn.execute(
-                            "UPDATE games SET ra_game_id = ?, ra_achievements_total = ?, "
-                            "ra_achievements_unlocked = ?, ra_last_sync = ? WHERE id = ?",
-                            (ra_id, ach_tot, ach_unl, now_str, gid),
-                        )
+                        prev_row = conn.execute(
+                            "SELECT ra_achievements_total, ra_achievements_unlocked FROM games WHERE id = ?",
+                            (gid,),
+                        ).fetchone()
+                        prev_tot = int(prev_row[0] or 0) if prev_row else 0
+                        prev_unl = int(prev_row[1] or 0) if prev_row else 0
+                        if ach_tot > 0 and ach_unl >= ach_tot and (prev_unl < ach_tot or prev_tot == 0):
+                            conn.execute(
+                                "UPDATE games SET ra_game_id = ?, ra_achievements_total = ?, "
+                                "ra_achievements_unlocked = ?, ra_last_sync = ?, completion_status = 'completed' WHERE id = ?",
+                                (ra_id, ach_tot, ach_unl, now_str, gid),
+                            )
+                        else:
+                            conn.execute(
+                                "UPDATE games SET ra_game_id = ?, ra_achievements_total = ?, "
+                                "ra_achievements_unlocked = ?, ra_last_sync = ? WHERE id = ?",
+                                (ra_id, ach_tot, ach_unl, now_str, gid),
+                            )
                     else:
                         conn.execute(
                             "UPDATE games SET ra_game_id = 0, ra_achievements_total = 0, ra_achievements_unlocked = 0 WHERE id = ?",
@@ -1898,6 +1911,20 @@ class RetroAchievementsListDialog(QDialog):
 
     def __init__(self, parent: QWidget, cached: dict, console_mode: bool = False):
         super().__init__(parent)
+        self._cached = cached
+        self._console_mode = console_mode
+        self._est_w = 700 if console_mode else 600
+        self._is_translating = False
+        self._showing_translated = False
+        self._translate_btn: QPushButton | None = None
+        self._ach_rows: list[tuple[QLabel, str, QLabel | None, str, QFrame, QListWidgetItem]] = []
+
+        from ui.widgets import _RaBatchTranslateSignals
+
+        self._ra_translate_signals = _RaBatchTranslateSignals(self)
+        self._ra_translate_signals.done.connect(self._on_ra_translated)
+        self._ra_translate_signals.failed.connect(self._on_ra_translate_failed)
+
         self.setWindowTitle(f"{t('ra_title')} - {cached.get('title', '')}")
         if console_mode:
             self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
@@ -1984,6 +2011,7 @@ class RetroAchievementsListDialog(QDialog):
             )
             txt_col.addWidget(t_lbl)
 
+            d_lbl: QLabel | None = None
             desc_txt = str(a.get("description", "") or "").strip()
             if desc_txt:
                 d_lbl = QLabel(desc_txt)
@@ -2019,25 +2047,52 @@ class RetroAchievementsListDialog(QDialog):
             it.setSizeHint(QSize(0, h_hint + 4))
             self.lw.addItem(it)
             self.lw.setItemWidget(it, card)
+            self._ach_rows.append((t_lbl, str(a.get("title", "")), d_lbl, desc_txt, card, it))
 
         self.lw.currentRowChanged.connect(self._on_row_changed)
         lay.addWidget(self.lw, 1)
 
+        cur_lang = get_lang()
+        can_translate = (cur_lang != "en") and bool(self._ach_rows)
+        cached_tr = (cached.get("_translations") or {}).get(cur_lang)
+        if can_translate and cached_tr and cached.get("_ra_show_translated"):
+            self._showing_translated = True
+            self._apply_texts(cached_tr)
+
+        btn_label = t("btn_original") if self._showing_translated else t("btn_translate")
+
         if console_mode:
             from ui.bigscreen_parts import _build_hints_bar
 
+            hint_items = [(None, t("bs_ra_scroll_hint"), None)]
+            if can_translate:
+                hint_items.append(("y", btn_label, self._toggle_or_translate))
+            hint_items.append(("b", t("dlg_btn_close"), self.reject))
             hints_w = _build_hints_bar(
-                [
-                    (None, t("bs_ra_scroll_hint"), None),
-                    ("b", t("dlg_btn_close"), self.reject),
-                ],
+                hint_items,
                 framed=False,
                 font_size=15,
                 icon_size=28,
             )
+            if can_translate:
+                hint_btns = hints_w.findChildren(QPushButton)
+                if hint_btns:
+                    self._translate_btn = hint_btns[0]
             lay.addWidget(hints_w)
         else:
             bottom = QHBoxLayout()
+            if can_translate:
+                tr_btn = QPushButton(btn_label)
+                tr_btn.setCursor(Qt.PointingHandCursor)
+                tr_btn.setStyleSheet(
+                    "QPushButton { background-color: #202738; color: #eef1f7; border: 1px solid rgba(245, 138, 31, 0.55); "
+                    "border-radius: 8px; padding: 8px 16px; font-weight: bold; }"
+                    "QPushButton:hover { background-color: #2a3348; }"
+                    "QPushButton:disabled { color: #7c879d; border-color: rgba(255,255,255,25); }"
+                )
+                tr_btn.clicked.connect(self._toggle_or_translate)
+                bottom.addWidget(tr_btn)
+                self._translate_btn = tr_btn
             bottom.addStretch(1)
             close_btn = QPushButton(t("dlg_btn_close"))
             close_btn.setCursor(Qt.PointingHandCursor)
@@ -2090,6 +2145,9 @@ class RetroAchievementsListDialog(QDialog):
         if k == Qt.Key_Down:
             self.handle_pad_action("down")
             return
+        if k == Qt.Key_T:
+            self._toggle_or_translate()
+            return
         if k in (Qt.Key_Escape, Qt.Key_Backspace):
             self.reject()
             return
@@ -2099,6 +2157,9 @@ class RetroAchievementsListDialog(QDialog):
         if act in ("b", "back", "start"):
             self.reject()
             return
+        if act == "y":
+            self._toggle_or_translate()
+            return
         cnt = self.lw.count()
         if cnt <= 0:
             return
@@ -2107,6 +2168,62 @@ class RetroAchievementsListDialog(QDialog):
             self.lw.setCurrentRow(max(0, cur - 1))
         elif act == "down":
             self.lw.setCurrentRow(min(cnt - 1, cur + 1))
+
+    def _apply_texts(self, pairs: list[tuple[str, str]] | None) -> None:
+        for idx, (t_lbl, orig_t, d_lbl, orig_d, card, it) in enumerate(self._ach_rows):
+            if pairs is not None and idx < len(pairs):
+                tr_t, tr_d = pairs[idx]
+                t_lbl.setText(tr_t or orig_t)
+                if d_lbl is not None:
+                    d_lbl.setText(tr_d or orig_d)
+            else:
+                t_lbl.setText(orig_t)
+                if d_lbl is not None:
+                    d_lbl.setText(orig_d)
+            h_hint = max(66, card.heightForWidth(self._est_w) if card.hasHeightForWidth() else card.sizeHint().height())
+            it.setSizeHint(QSize(0, h_hint + 4))
+
+    def _toggle_or_translate(self) -> None:
+        if self._is_translating or not self._ach_rows:
+            return
+        lang = get_lang()
+        if lang == "en":
+            return
+        translations = self._cached.setdefault("_translations", {})
+        if lang in translations:
+            self._showing_translated = not self._showing_translated
+            self._cached["_ra_show_translated"] = self._showing_translated
+            self._apply_texts(translations[lang] if self._showing_translated else None)
+            if self._translate_btn is not None:
+                self._translate_btn.setText(t("btn_original") if self._showing_translated else t("btn_translate"))
+            return
+
+        from ui.widgets import _RaBatchTranslateTask
+
+        self._is_translating = True
+        if self._translate_btn is not None:
+            self._translate_btn.setEnabled(False)
+            self._translate_btn.setText(t("btn_translating"))
+        orig_pairs = [(orig_t, orig_d) for (_, orig_t, _, orig_d, _, _) in self._ach_rows]
+        QThreadPool.globalInstance().start(
+            _RaBatchTranslateTask(orig_pairs, self._ra_translate_signals, target_lang=lang)
+        )
+
+    def _on_ra_translated(self, lang: str, pairs: list) -> None:
+        self._is_translating = False
+        self._cached.setdefault("_translations", {})[lang] = pairs
+        self._showing_translated = True
+        self._cached["_ra_show_translated"] = True
+        self._apply_texts(pairs)
+        if self._translate_btn is not None:
+            self._translate_btn.setEnabled(True)
+            self._translate_btn.setText(t("btn_original"))
+
+    def _on_ra_translate_failed(self, _err: str) -> None:
+        self._is_translating = False
+        if self._translate_btn is not None:
+            self._translate_btn.setEnabled(True)
+            self._translate_btn.setText(t("btn_translate"))
 
 
 class HiddenGamesDialog(QDialog):

@@ -1357,6 +1357,134 @@ class _TranslateTask(QRunnable):
             self.signals.failed.emit(self.game_id, last_err or "Risposta vuota")
 
 
+class _RaBatchTranslateSignals(QObject):
+    done = Signal(str, list)   # target_lang, list[(title, desc)]
+    failed = Signal(str)       # error
+
+
+class _RaBatchTranslateTask(QRunnable):
+    """Traduce in batch titoli e descrizioni dei trofei RetroAchievements."""
+
+    def __init__(self, items: list[tuple[str, str]], signals: _RaBatchTranslateSignals, target_lang: str = "it"):
+        super().__init__()
+        self.items = list(items)
+        self.signals = signals
+        self.target_lang = target_lang or "it"
+
+    @staticmethod
+    def _single_translate(text: str, target_lang: str, headers: dict, requests_mod) -> str:
+        r = requests_mod.post(
+            "https://clients5.google.com/translate_a/t",
+            params={"client": "dict-chrome-ex", "sl": "auto", "tl": target_lang},
+            data={"q": text},
+            headers=headers,
+            timeout=10,
+        )
+        r.raise_for_status()
+        data = r.json()
+        if isinstance(data, list):
+            parts = []
+            for item in data:
+                if isinstance(item, str):
+                    parts.append(item)
+                elif isinstance(item, list) and item and isinstance(item[0], str):
+                    parts.append(item[0])
+            return " ".join(p.strip() for p in parts if p.strip()).strip()
+        if isinstance(data, dict) and data.get("sentences"):
+            return "".join(s.get("trans", "") for s in data["sentences"]).strip()
+        return ""
+
+    def run(self) -> None:
+        import requests
+
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        }
+        flat_refs: list[tuple[int, int]] = []
+        flat_texts: list[str] = []
+        for idx, (title, desc) in enumerate(self.items):
+            t_clean = " ".join((title or "").split())
+            d_clean = " ".join((desc or "").split())
+            if t_clean:
+                flat_refs.append((idx, 0))
+                flat_texts.append(t_clean)
+            if d_clean:
+                flat_refs.append((idx, 1))
+                flat_texts.append(d_clean)
+
+        if not flat_texts:
+            self.signals.done.emit(self.target_lang, list(self.items))
+            return
+
+        # Raggruppa in batch da max 20 righe / ~1800 caratteri per ridurre le chiamate HTTP
+        batches: list[list[str]] = []
+        cur_batch: list[str] = []
+        cur_len = 0
+        for txt in flat_texts:
+            if cur_batch and (len(cur_batch) >= 20 or cur_len + len(txt) + 1 > 1800):
+                batches.append(cur_batch)
+                cur_batch = []
+                cur_len = 0
+            cur_batch.append(txt)
+            cur_len += len(txt) + 1
+        if cur_batch:
+            batches.append(cur_batch)
+
+        translated_flat: list[str] = []
+        last_err = ""
+        for batch in batches:
+            batch_out: list[str] | None = None
+            try:
+                r = requests.post(
+                    "https://translate.googleapis.com/translate_a/single",
+                    params={"client": "gtx", "sl": "auto", "tl": self.target_lang, "dt": "t"},
+                    data={"q": "\n".join(batch)},
+                    headers=headers,
+                    timeout=12,
+                )
+                r.raise_for_status()
+                arr = r.json()
+                sentences = arr[0] if isinstance(arr, list) and arr else None
+                if isinstance(sentences, list):
+                    joined = "".join(
+                        seg[0] for seg in sentences if isinstance(seg, list) and seg and isinstance(seg[0], str)
+                    )
+                    lines = [ln.strip() for ln in joined.split("\n")]
+                    if len(lines) == len(batch) and all(lines):
+                        batch_out = lines
+            except Exception as exc:
+                last_err = str(exc)
+
+            if batch_out is None:
+                batch_out = []
+                for orig_line in batch:
+                    try:
+                        tr = self._single_translate(orig_line, self.target_lang, headers, requests)
+                        batch_out.append(tr or orig_line)
+                    except Exception as exc:
+                        last_err = str(exc)
+                        batch_out.append(orig_line)
+
+            translated_flat.extend(batch_out)
+
+        if len(translated_flat) != len(flat_texts):
+            self.signals.failed.emit(last_err or "Translation error")
+            return
+
+        out_pairs: list[list[str]] = [[t or "", d or ""] for t, d in self.items]
+        changed = False
+        for (item_idx, field_idx), tr_val, orig_val in zip(flat_refs, translated_flat, flat_texts):
+            if tr_val and tr_val != orig_val:
+                changed = True
+            out_pairs[item_idx][field_idx] = tr_val or orig_val
+
+        if not changed and last_err:
+            self.signals.failed.emit(last_err)
+            return
+
+        self.signals.done.emit(self.target_lang, [(p[0], p[1]) for p in out_pairs])
+
+
 class _TopBarFadeOverlay(QWidget):
     """Leggera dissolvenza verticale tra la barra superiore e lo sfondo sottostante."""
 
