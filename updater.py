@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from i18n import t
 
-APP_VERSION = "1.6"
+APP_VERSION = "1.7"
 GITHUB_LATEST_API = "https://api.github.com/repos/matteo0984/EasyLauncher/releases/latest"
 GITHUB_RELEASES_URL = "https://github.com/matteo0984/EasyLauncher/releases"
 
