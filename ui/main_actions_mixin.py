@@ -581,6 +581,10 @@ class MainActionsMixin:
             self.bg_scrape_lbl.setText(t("bg_scrape_stopping"))
 
     def _on_bg_scrape_completed(self, stats: dict) -> None:
+        logs = list(self._bg_scrape_logs)
+        idx, total, _ = self._bg_scrape_last
+        self._bg_scrape_logs = []
+        self._bg_scrape_last = (0, 0, "")
         self.bg_bar_w.setVisible(False)
         self.statusBar().setVisible(False)
         self._bg_scrape_worker = None
@@ -590,6 +594,17 @@ class MainActionsMixin:
             t("scrape_new_metadata_found", count=int(stats.get("new_metadata", 0) or 0)),
             8000,
         )
+        QTimer.singleShot(0, lambda s=dict(stats), i=idx, tot=total, lg=logs: self._show_bg_scrape_summary(s, i, tot, lg))
+
+    def _show_bg_scrape_summary(self, stats: dict, idx: int, total: int, logs: list[str]) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self.config.load()
+        dlg = ScrapeBatchDialog(self, self.db, self.current_platform_id, config=self.config, initial_tab=0)
+        dlg.attach_completed_summary(stats, idx=idx, total=total, logs=logs)
+        dlg.exec()
 
     def _open_settings(self) -> None:
         self.config.load()

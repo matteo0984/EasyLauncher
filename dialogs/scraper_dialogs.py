@@ -1406,6 +1406,28 @@ class ScrapeBatchDialog(QDialog):
         worker.progress.connect(self._on_progress)
         worker.completed.connect(self._on_completed)
 
+    def attach_completed_summary(
+        self,
+        stats: dict,
+        idx: int = 0,
+        total: int = 0,
+        logs: Optional[list[str]] = None,
+    ) -> None:
+        """Mostra nella finestra il log e il resoconto finale di una scansione completata in background."""
+        self.worker = None
+        self.continued_in_background = False
+        self.log.clear()
+        self._log_html_lines = list(logs or [])
+        if self._log_html_lines:
+            self.log.appendHtml("<br>".join(self._log_html_lines))
+        tot_val = max(1, int(total or idx or 1))
+        self.pbar.setRange(0, tot_val)
+        self.pbar.setValue(tot_val)
+        self._on_completed(stats or {})
+        sb = self.log.verticalScrollBar()
+        if sb is not None:
+            sb.setValue(sb.maximum())
+
     def reject(self) -> None:
         # Impedisce chiusura accidentale con Esc mentre il download è in corso
         if self.worker and self.worker.isRunning():

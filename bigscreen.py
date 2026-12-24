@@ -220,6 +220,40 @@ class _PageTransitionOverlay(QWidget):
         p.end()
 
 
+class _MediaDotButton(QPushButton):
+    """Puntino cliccabile e navigabile da controller per selezionare foto o video."""
+
+    def __init__(self, accent_color: str = "#f58a1f", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._accent = accent_color or "#f58a1f"
+        self.setCheckable(True)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(26, 26)
+        self.setStyleSheet("background: transparent; border: none;")
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0
+        active = self.isChecked()
+        nav = bool(self.property("navActive"))
+        if nav:
+            p.setPen(QPen(QColor("#ffffff"), 2.2))
+            p.setBrush(QColor(self._accent))
+            p.drawEllipse(QPointF(cx, cy), 8.0, 8.0)
+        elif active:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(self._accent))
+            p.drawEllipse(QPointF(cx, cy), 6.5, 6.5)
+        else:
+            p.setPen(QPen(QColor(255, 255, 255, 80), 1.2))
+            p.setBrush(QColor("#5c667e"))
+            p.drawEllipse(QPointF(cx, cy), 5.5, 5.5)
+        p.end()
+
+
 class _HeroBannerFrame(QFrame):
     """Banner Hero superiore in stile Playnite con sfumatura verso il basso."""
 
@@ -789,12 +823,12 @@ class BigScreenWindow(QWidget):
             self._detail_meta_vals[s_key] = sv
         pill_btn_ss = (
             "QPushButton { background-color: #181d2a; color: #eef1f7; "
-            "border: 1px solid #475569; border-radius: 8px; "
-            "padding: 4px 14px; font-size: 14px; font-weight: bold; outline: none; } "
-            f"QPushButton:hover:enabled {{ border: 1px solid {self._accent}; color: #ffffff; }} "
+            "border: 2px solid #475569; border-radius: 8px; "
+            "padding: 3px 13px; font-size: 14px; font-weight: bold; outline: none; } "
+            f"QPushButton:hover:enabled {{ border: 2px solid {self._accent}; color: #ffffff; }} "
             'QPushButton[navActive="true"]:enabled { border: 2px solid #ffffff; } '
             "QPushButton:disabled { background-color: #131722; color: #566074; "
-            "border: 1px solid #2b3344; }"
+            "border: 2px solid #2b3344; }"
         )
         self.detail_reset_stats_btn = QPushButton(t("btn_reset"))
         self.detail_reset_stats_btn.setFocusPolicy(Qt.NoFocus)
@@ -907,16 +941,16 @@ class BigScreenWindow(QWidget):
         dpf_lay.addWidget(self.detail_photo_lbl, 1)
 
         nav_wrap = QWidget()
-        nav_wrap.setFixedHeight(38)
+        nav_wrap.setFixedHeight(60)
         nav_wrap.setStyleSheet("background: transparent; border: none;")
         nav_row = QHBoxLayout(nav_wrap)
-        nav_row.setContentsMargins(4, 5, 4, 5)
-        nav_row.setSpacing(8)
+        nav_row.setContentsMargins(4, 2, 4, 2)
+        nav_row.setSpacing(20)
         _media_tab_css = (
             "QPushButton { background-color: #181b23; color: #eef1f7; "
-            "border: 2px solid #3c4354; border-radius: 10px; font-size: 12px; font-weight: 600; padding: 0px 12px; } "
-            f"QPushButton:hover {{ border: 2px solid {self._accent}; }} "
-            f"QPushButton:checked {{ background-color: rgba(245, 138, 31, 0.22); color: {self._accent}; border: 2px solid {self._accent}; }} "
+            "border: 1.5px solid #3c4354; border-radius: 9px; font-size: 12px; font-weight: 600; padding: 0px 12px; } "
+            f"QPushButton:hover {{ border: 1.5px solid {self._accent}; }} "
+            f"QPushButton:checked {{ background-color: rgba(245, 138, 31, 0.22); color: {self._accent}; border: 1.5px solid {self._accent}; }} "
             f'QPushButton[navActive="true"] {{ background-color: {self._accent}; color: #111318; border: 2px solid #ffffff; }}'
         )
 
@@ -935,48 +969,76 @@ class BigScreenWindow(QWidget):
         self._detail_play_icon_active = _make_detail_play_icon(self._accent)
         self._detail_play_icon_dark = _make_detail_play_icon("#111318")
 
-        self.detail_video_btn = QPushButton(t("mf_video"))
-        self.detail_video_btn.setFixedHeight(28)
-        self.detail_video_btn.setIcon(self._detail_play_icon_idle)
-        self.detail_video_btn.setIconSize(QSize(13, 13))
-        self.detail_video_btn.setCheckable(True)
-        self.detail_video_btn.setFocusPolicy(Qt.NoFocus)
-        self.detail_video_btn.setCursor(Qt.PointingHandCursor)
-        self.detail_video_btn.setStyleSheet(_media_tab_css)
-        self.detail_video_btn.clicked.connect(lambda: self._select_detail_media_tab(video=True))
-        self.detail_video_btn.setVisible(False)
-
-        self.detail_mute_btn = _CirclePlusButton(self.detail_photo_frame, symbol="mute", size=28)
-        self.detail_mute_btn.accent_color = self._accent
-        self.detail_mute_btn.setToolTip(t("video_unmute_tip"))
-        self.detail_mute_btn.clicked.connect(self._toggle_detail_mute)
-        self.detail_mute_btn.setVisible(False)
-
-        self.detail_prev_btn = _CirclePlusButton(self.detail_photo_frame, symbol="left", size=28)
-        self.detail_prev_btn.accent_color = self._accent
-        self.detail_prev_btn.clicked.connect(lambda: self._step_detail_photo(-1))
-        self.detail_prev_btn.setVisible(False)
+        self._detail_img_col_w = QWidget()
+        self._detail_img_col_w.setStyleSheet("background: transparent; border: none;")
+        img_col_lay = QVBoxLayout(self._detail_img_col_w)
+        img_col_lay.setContentsMargins(0, 0, 0, 0)
+        img_col_lay.setSpacing(4)
 
         self.detail_images_btn = QPushButton(t("media_images_btn"))
-        self.detail_images_btn.setFixedHeight(28)
+        self.detail_images_btn.setFixedHeight(24)
         self.detail_images_btn.setCheckable(True)
         self.detail_images_btn.setFocusPolicy(Qt.NoFocus)
         self.detail_images_btn.setCursor(Qt.PointingHandCursor)
         self.detail_images_btn.setStyleSheet(_media_tab_css)
         self.detail_images_btn.clicked.connect(lambda: self._select_detail_media_tab(video=False))
         self.detail_images_btn.setVisible(False)
+        img_col_lay.addWidget(self.detail_images_btn, 0, Qt.AlignHCenter)
 
-        self.detail_next_btn = _CirclePlusButton(self.detail_photo_frame, symbol="right", size=28)
-        self.detail_next_btn.accent_color = self._accent
-        self.detail_next_btn.clicked.connect(lambda: self._step_detail_photo(1))
-        self.detail_next_btn.setVisible(False)
+        self._detail_img_dots_w = QWidget()
+        self._detail_img_dots_w.setStyleSheet("background: transparent; border: none;")
+        self._detail_img_dots_lay = QHBoxLayout(self._detail_img_dots_w)
+        self._detail_img_dots_lay.setContentsMargins(0, 0, 0, 0)
+        self._detail_img_dots_lay.setSpacing(4)
+        self._detail_img_dot_btns: list[_MediaDotButton] = []
+        img_col_lay.addWidget(self._detail_img_dots_w, 0, Qt.AlignHCenter)
+        self._detail_img_col_w.setVisible(False)
+
+        self._detail_vid_col_w = QWidget()
+        self._detail_vid_col_w.setStyleSheet("background: transparent; border: none;")
+        vid_col_lay = QVBoxLayout(self._detail_vid_col_w)
+        vid_col_lay.setContentsMargins(0, 0, 0, 0)
+        vid_col_lay.setSpacing(4)
+
+        self.detail_video_btn = QPushButton(t("mf_video"))
+        self.detail_video_btn.setFixedHeight(24)
+        self.detail_video_btn.setIcon(self._detail_play_icon_idle)
+        self.detail_video_btn.setIconSize(QSize(12, 12))
+        self.detail_video_btn.setCheckable(True)
+        self.detail_video_btn.setFocusPolicy(Qt.NoFocus)
+        self.detail_video_btn.setCursor(Qt.PointingHandCursor)
+        self.detail_video_btn.setStyleSheet(_media_tab_css)
+        self.detail_video_btn.clicked.connect(lambda: self._select_detail_media_tab(video=True))
+        self.detail_video_btn.setVisible(False)
+        vid_col_lay.addWidget(self.detail_video_btn, 0, Qt.AlignHCenter)
+
+        self.detail_video_dot_btn = _MediaDotButton(self._accent, self._detail_vid_col_w)
+        self.detail_video_dot_btn.clicked.connect(lambda: self._select_detail_media_tab(video=True))
+        self.detail_video_dot_btn.setVisible(False)
+        vid_col_lay.addWidget(self.detail_video_dot_btn, 0, Qt.AlignHCenter)
+        self._detail_vid_col_w.setVisible(False)
+
+        self._detail_mute_col_w = QWidget()
+        self._detail_mute_col_w.setStyleSheet("background: transparent; border: none;")
+        mute_col_lay = QVBoxLayout(self._detail_mute_col_w)
+        mute_col_lay.setContentsMargins(6, 0, 0, 0)
+        mute_col_lay.setSpacing(4)
+        mute_spacer = QWidget()
+        mute_spacer.setFixedHeight(24)
+        mute_spacer.setStyleSheet("background: transparent; border: none;")
+        mute_col_lay.addWidget(mute_spacer)
+        self.detail_mute_btn = _CirclePlusButton(self.detail_photo_frame, symbol="mute", size=26)
+        self.detail_mute_btn.accent_color = self._accent
+        self.detail_mute_btn.setToolTip(t("video_unmute_tip"))
+        self.detail_mute_btn.clicked.connect(self._toggle_detail_mute)
+        self.detail_mute_btn.setVisible(False)
+        mute_col_lay.addWidget(self.detail_mute_btn, 0, Qt.AlignHCenter)
+        self._detail_mute_col_w.setVisible(False)
 
         nav_row.addStretch(1)
-        nav_row.addWidget(self.detail_video_btn, 0, Qt.AlignVCenter)
-        nav_row.addWidget(self.detail_mute_btn, 0, Qt.AlignVCenter)
-        nav_row.addWidget(self.detail_prev_btn, 0, Qt.AlignVCenter)
-        nav_row.addWidget(self.detail_images_btn, 0, Qt.AlignVCenter)
-        nav_row.addWidget(self.detail_next_btn, 0, Qt.AlignVCenter)
+        nav_row.addWidget(self._detail_img_col_w, 0, Qt.AlignTop)
+        nav_row.addWidget(self._detail_vid_col_w, 0, Qt.AlignTop)
+        nav_row.addWidget(self._detail_mute_col_w, 0, Qt.AlignTop)
         nav_row.addStretch(1)
         dpf_lay.addWidget(nav_wrap)
 
@@ -1791,6 +1853,7 @@ class BigScreenWindow(QWidget):
             photos.append(self._detail_logo_pm)
         self._detail_photos = photos
         self._detail_photo_idx = 0
+        self._rebuild_detail_media_dots(len(photos))
         if self.detail_hero_box is not None:
             self.detail_hero_box.set_pixmap(photos[0] if photos else None)
         vid_local = self.db.resolve(g["video_path"]) if "video_path" in g.keys() and g["video_path"] else ""
@@ -1815,6 +1878,17 @@ class BigScreenWindow(QWidget):
                 eff_local, eff_url, eff_mode, immediate=(len(self._detail_photos) == 0)
             )
 
+    def _rebuild_detail_media_dots(self, count: int) -> None:
+        for b in self._detail_img_dot_btns:
+            self._detail_img_dots_lay.removeWidget(b)
+            b.deleteLater()
+        self._detail_img_dot_btns.clear()
+        for i in range(max(0, count)):
+            dot = _MediaDotButton(self._accent, self._detail_img_dots_w)
+            dot.clicked.connect(lambda _c=False, idx=i: self._select_detail_photo(idx))
+            self._detail_img_dots_lay.addWidget(dot)
+            self._detail_img_dot_btns.append(dot)
+
     def _detail_nav_rows(self) -> list[list[QPushButton]]:
         rows: list[list[QPushButton]] = [[self.settings_btn]]
         ra_row = [b for b in (self.detail_ra_sync_btn, self.detail_ra_view_btn) if b.isEnabled()]
@@ -1834,18 +1908,13 @@ class BigScreenWindow(QWidget):
             if self.detail_translate_btn.isEnabled():
                 rows.append([self.detail_translate_btn])
             rows.append([self.detail_play_btn, self.detail_fav_btn])
-        media_row = [
-            b for b in (
-                self.detail_video_btn,
-                self.detail_mute_btn,
-                self.detail_prev_btn,
-                self.detail_images_btn,
-                self.detail_next_btn,
-            )
+        media_dots = [
+            b
+            for b in (*self._detail_img_dot_btns, self.detail_video_dot_btn, self.detail_mute_btn)
             if b.isVisible() and b.isEnabled()
         ]
-        if media_row:
-            rows.append(media_row)
+        if media_dots:
+            rows.append(media_dots)
         return rows
 
     def _set_detail_nav_btn(self, btn: Optional[QPushButton]) -> None:
@@ -1858,11 +1927,9 @@ class BigScreenWindow(QWidget):
             self.detail_translate_btn,
             self.detail_play_btn,
             self.detail_fav_btn,
-            self.detail_video_btn,
+            *self._detail_img_dot_btns,
+            self.detail_video_dot_btn,
             self.detail_mute_btn,
-            self.detail_prev_btn,
-            self.detail_images_btn,
-            self.detail_next_btn,
         )
         for b in all_btns:
             b.setProperty("navActive", b is btn)
@@ -1870,10 +1937,7 @@ class BigScreenWindow(QWidget):
             b.style().polish(b)
             b.update()
         vid_active = bool(self._detail_has_video) and self._detail_showing_video
-        if btn is self.detail_video_btn:
-            self.detail_video_btn.setIcon(self._detail_play_icon_dark)
-        else:
-            self.detail_video_btn.setIcon(self._detail_play_icon_active if vid_active else self._detail_play_icon_idle)
+        self.detail_video_btn.setIcon(self._detail_play_icon_active if vid_active else self._detail_play_icon_idle)
 
     def _move_detail_nav(self, direction: str) -> None:
         rows = self._detail_nav_rows()
@@ -1895,15 +1959,9 @@ class BigScreenWindow(QWidget):
             return
 
         layout = self._bs_detail_layout
-        media_set = {
-            self.detail_video_btn,
-            self.detail_mute_btn,
-            self.detail_prev_btn,
-            self.detail_images_btn,
-            self.detail_next_btn,
-        }
-        has_media = bool(rows) and bool(rows[-1]) and rows[-1][0] in media_set
-        media_first = rows[-1][0] if has_media else None
+        media_set = {*self._detail_img_dot_btns, self.detail_video_dot_btn, self.detail_mute_btn}
+        media_dots_row = next((r for r in rows if r and r[0] in media_set), [])
+        media_first = media_dots_row[0] if media_dots_row else None
         ra_row = [b for b in (self.detail_ra_sync_btn, self.detail_ra_view_btn) if b.isEnabled()]
         has_trans = self.detail_translate_btn.isEnabled()
 
@@ -1987,14 +2045,19 @@ class BigScreenWindow(QWidget):
                 sb = self.detail_desc_scroll.verticalScrollBar()
                 sb.setValue(sb.value() - 64)
         elif direction == "down":
-            if layout == "classic" and (cur_btn in (self.detail_play_btn, self.detail_fav_btn) or cur_btn in media_set):
+            if cur_btn in media_set:
+                return
+            if layout == "classic" and cur_btn in (self.detail_play_btn, self.detail_fav_btn):
                 return
             if cur_btn is self.detail_translate_btn and layout == "showcase" and media_first is not None:
                 self._set_detail_nav_btn(media_first)
             elif r_idx < len(rows) - 1:
                 nr = r_idx + 1
-                nc = min(c_idx, len(rows[nr]) - 1)
-                self._set_detail_nav_btn(rows[nr][nc])
+                if rows[nr] == ra_row:
+                    self._set_detail_nav_btn(rows[nr][0])
+                else:
+                    nc = min(c_idx, len(rows[nr]) - 1)
+                    self._set_detail_nav_btn(rows[nr][nc])
             else:
                 sb = self.detail_desc_scroll.verticalScrollBar()
                 sb.setValue(sb.value() + 64)
@@ -2238,6 +2301,15 @@ class BigScreenWindow(QWidget):
             self.detail_video.stop_and_hide()
             self._update_detail_photo()
 
+    def _select_detail_photo(self, idx: int) -> None:
+        n = len(self._detail_photos)
+        if n <= 0:
+            return
+        self._detail_showing_video = False
+        self.detail_video.stop_and_hide()
+        self._detail_photo_idx = max(0, min(idx, n - 1))
+        self._update_detail_photo()
+
     def _step_detail_photo(self, delta: int) -> None:
         n = len(self._detail_photos)
         if n <= 1:
@@ -2273,6 +2345,18 @@ class BigScreenWindow(QWidget):
         n = len(self._detail_photos)
         vid_active = has_vid and self._detail_showing_video
 
+        self._detail_img_col_w.setVisible(n > 0)
+        self.detail_images_btn.setText(t("media_images_btn"))
+        self.detail_images_btn.setVisible(n > 0)
+        self.detail_images_btn.setChecked(n > 0 and not vid_active)
+
+        shot_idx = max(0, min(self._detail_photo_idx, n - 1)) if n > 0 else 0
+        for i, dot in enumerate(self._detail_img_dot_btns):
+            dot.setVisible(n > 0)
+            dot.setChecked(not vid_active and i == shot_idx)
+
+        self._detail_vid_col_w.setVisible(has_vid)
+        self._detail_mute_col_w.setVisible(has_vid)
         self.detail_video_btn.setText(t("mf_video"))
         if self._detail_nav_btn is self.detail_video_btn:
             self.detail_video_btn.setIcon(self._detail_play_icon_dark)
@@ -2280,20 +2364,13 @@ class BigScreenWindow(QWidget):
             self.detail_video_btn.setIcon(self._detail_play_icon_active if vid_active else self._detail_play_icon_idle)
         self.detail_video_btn.setVisible(has_vid)
         self.detail_video_btn.setChecked(vid_active)
-
-        cur_img = (self._detail_photo_idx + 1) if n > 0 else 0
-        self.detail_images_btn.setText(f"{t('media_images_btn')} {cur_img}/{n}")
-        self.detail_images_btn.setVisible(n > 0)
-        self.detail_images_btn.setChecked(n > 0 and not vid_active)
+        self.detail_video_dot_btn.setVisible(has_vid)
+        self.detail_video_dot_btn.setChecked(vid_active)
 
         muted = self.detail_video.is_muted()
         self.detail_mute_btn.setSymbol("mute" if muted else "unmute")
         self.detail_mute_btn.setToolTip(t("video_unmute_tip") if muted else t("video_mute_tip"))
         self.detail_mute_btn.setVisible(has_vid)
-
-        multi = n > 1
-        self.detail_prev_btn.setVisible(multi)
-        self.detail_next_btn.setVisible(multi)
 
         if vid_active:
             self.detail_photo_lbl.setPixmap(QPixmap())

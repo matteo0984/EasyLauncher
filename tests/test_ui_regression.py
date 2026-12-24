@@ -99,24 +99,24 @@ class TestUiRegression(unittest.TestCase):
             self.assertEqual(win.detail_video._debounce.interval(), 3000)
 
             # Equal heights and no clipping inside nav_wrap
-            self.assertEqual(win.detail_video_btn.height(), 28)
-            self.assertEqual(win.detail_images_btn.height(), 28)
-            self.assertEqual(win.detail_mute_btn.height(), 28)
-            self.assertEqual(win.detail_prev_btn.height(), 28)
-            self.assertEqual(win.detail_next_btn.height(), 28)
-            self.assertGreaterEqual(win.detail_video_btn.parentWidget().height(), 36)
+            self.assertEqual(win.detail_images_btn.height(), 24)
+            self.assertEqual(win.detail_video_btn.height(), 24)
+            self.assertEqual(win.detail_mute_btn.height(), 26)
+            self.assertEqual(len(win._detail_img_dot_btns), 2)
+            self.assertEqual(win._detail_img_dot_btns[0].height(), 26)
+            self.assertGreaterEqual(win.detail_video_btn.parentWidget().height(), 48)
 
             # Visibility with 1 video + 2 screenshots
-            self.assertTrue(win.detail_video_btn.isVisible())
-            self.assertTrue(win.detail_mute_btn.isVisible())
-            self.assertTrue(win.detail_prev_btn.isVisible())
             self.assertTrue(win.detail_images_btn.isVisible())
-            self.assertTrue(win.detail_next_btn.isVisible())
+            self.assertTrue(win.detail_video_btn.isVisible())
+            self.assertTrue(win.detail_video_dot_btn.isVisible())
+            self.assertTrue(win.detail_mute_btn.isVisible())
+            self.assertTrue(all(d.isVisible() for d in win._detail_img_dot_btns))
 
             self.assertTrue(win.detail_reset_stats_btn.isEnabled())
             self.assertIn([win.detail_reset_stats_btn], win._detail_nav_rows())
 
-            # Pad navigation: GIOCA -> Left stays on GIOCA; Right moves to Preferito -> media_row[0]
+            # Pad navigation: GIOCA -> Left stays on GIOCA; Right moves to Preferito -> first dot (not labels)
             self.assertIs(win._detail_nav_btn, win.detail_play_btn)
             idx_before = win._detail_photo_idx
             win._move_detail_nav("left")
@@ -126,23 +126,21 @@ class TestUiRegression(unittest.TestCase):
             win._move_detail_nav("right")
             self.assertIs(win._detail_nav_btn, win.detail_fav_btn)
             win._move_detail_nav("right")
-            self.assertIs(win._detail_nav_btn, win.detail_video_btn)
+            self.assertIs(win._detail_nav_btn, win._detail_img_dot_btns[0])
 
-            # Left from leftmost media button returns to Preferito
+            # Left from leftmost dot returns to Preferito
             win._move_detail_nav("left")
             self.assertIs(win._detail_nav_btn, win.detail_fav_btn)
 
-            # Right across media_row moves across buttons without scrolling photos
+            # Right across dots row: Img dot 1 -> Img dot 2 -> Video dot -> Mute
             win._move_detail_nav("right")
-            self.assertIs(win._detail_nav_btn, win.detail_video_btn)
+            self.assertIs(win._detail_nav_btn, win._detail_img_dot_btns[0])
+            win._move_detail_nav("right")
+            self.assertIs(win._detail_nav_btn, win._detail_img_dot_btns[1])
+            win._move_detail_nav("right")
+            self.assertIs(win._detail_nav_btn, win.detail_video_dot_btn)
             win._move_detail_nav("right")
             self.assertIs(win._detail_nav_btn, win.detail_mute_btn)
-            win._move_detail_nav("right")
-            self.assertIs(win._detail_nav_btn, win.detail_prev_btn)
-            win._move_detail_nav("right")
-            self.assertIs(win._detail_nav_btn, win.detail_images_btn)
-            win._move_detail_nav("right")
-            self.assertIs(win._detail_nav_btn, win.detail_next_btn)
             self.assertEqual(win._detail_photo_idx, idx_before)
         finally:
             win.close()
