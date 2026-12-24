@@ -2577,7 +2577,6 @@ class SettingsMenuDialog(QDialog):
                 t("menu_info"),
                 [
                     ("guide", t("act_guide"), t("set_guide_sub"), lambda: run_and_close(main_win._open_user_guide)),
-                    ("refresh", t("act_check_updates"), t("set_updates_sub"), lambda: run_and_close(main_win._check_updates_interactive)),
                     ("info", t("act_version"), t("set_version_sub"), lambda: run_and_close(main_win._open_about_dialog)),
                     ("link", "GitHub", t("set_github_sub"), lambda: run_and_close(main_win._open_github)),
                 ],
@@ -2608,12 +2607,14 @@ class SettingsMenuDialog(QDialog):
 
         g2 = _make_group(t("set_sec_options"))
         add_card(g2, 0, 0, "trophy", t("act_trophies").replace("🏆 ", ""), t("set_trophies_sub"), lambda: run_and_close(main_win._open_retroachievements))
-        add_card(g2, 0, 1, "visibility", t("act_hidden_games").replace("👁 ", "").replace("👁️ ", ""), t("set_hidden_sub"), lambda: run_and_close(main_win._open_hidden_games))
+        add_card(g2, 0, 1, "visibility", t("act_hidden_games").replace("👁 ", "").replace("👁️ ", "").rstrip(".… "), t("set_hidden_sub"), lambda: run_and_close(main_win._open_hidden_games))
         add_card(g2, 1, 0, "interface", t("menu_interface"), t("set_interface_sub"), open_interface_menu)
         add_card(g2, 1, 1, "language", t("menu_select_language"), f"{cur_lang_name} — {t('set_lang_sub')}", pick_language)
-        add_card(g2, 2, 0, "info", t("menu_info"), t("set_info_sub"), open_info_menu)
-        add_card(g2, 2, 1, "backup", t("act_backup"), t("set_backup_sub"), lambda: run_and_close(main_win._open_backup_restore))
-        add_card(g2, 3, 0, "android_export", t("exp_and_title"), t("exp_and_plats_lbl"), lambda: run_and_close(main_win._open_export_android))
+
+        g3 = _make_group(t("set_sec_tools"))
+        add_card(g3, 0, 0, "android_export", t("exp_and_title"), t("exp_and_plats_lbl"), lambda: run_and_close(main_win._open_export_android))
+        add_card(g3, 0, 1, "backup", t("act_backup"), t("set_backup_sub"), lambda: run_and_close(main_win._open_backup_restore))
+        add_card(g3, 1, 0, "refresh", t("act_check_updates"), t("set_updates_sub"), lambda: run_and_close(main_win._check_updates_interactive))
 
         bottom_cards = QHBoxLayout()
         bottom_cards.setContentsMargins(0, 2, 0, 0)
@@ -2665,40 +2666,7 @@ class SettingsMenuDialog(QDialog):
         bs_lay.addLayout(bs_col, 1)
         bs_card.clicked.connect(lambda: run_and_close(main_win._open_bigscreen))
         bottom_cards.addWidget(bs_card, 1)
-
-        # Card Esci da EasyLauncher (in rosso, affiancata a Modalità Console)
-        quit_card = QPushButton()
-        quit_card.setCursor(Qt.PointingHandCursor)
-        quit_card.setMinimumHeight(80)
-        quit_card.setStyleSheet(
-            "QPushButton { background-color: rgba(239, 83, 80, 0.08); border: 1px solid rgba(239, 83, 80, 0.35); "
-            "border-radius: 12px; text-align: left; padding: 0px; } "
-            "QPushButton:hover { background-color: rgba(239, 83, 80, 0.17); border: 1px solid #ef5350; }"
-        )
-        qlay = QHBoxLayout(quit_card)
-        qlay.setContentsMargins(12, 8, 12, 8)
-        qlay.setSpacing(12)
-        q_ico = QLabel()
-        q_ico.setFixedSize(28, 28)
-        q_ico.setAlignment(Qt.AlignCenter)
-        q_ico.setPixmap(_make_settings_icon("power", "#ef5350", 22))
-        q_ico.setStyleSheet("background: transparent; border: none;")
-        q_ico.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        qlay.addWidget(q_ico)
-        qcol = QVBoxLayout()
-        qcol.setContentsMargins(0, 0, 0, 0)
-        qcol.setSpacing(2)
-        q_title = QLabel(t("set_quit_title"))
-        q_title.setStyleSheet("font-size: 13.5px; font-weight: bold; color: #ef5350; background: transparent; border: none;")
-        q_title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        q_sub = QLabel(t("set_quit_sub"))
-        q_sub.setStyleSheet(f"font-size: 11px; color: {fg_secondary}; background: transparent; border: none;")
-        q_sub.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        qcol.addWidget(q_title)
-        qcol.addWidget(q_sub)
-        qlay.addLayout(qcol, 1)
-        quit_card.clicked.connect(lambda: (self.accept(), main_win.close()))
-        bottom_cards.addWidget(quit_card, 1)
+        bottom_cards.addStretch(1)
         sections_lay.addLayout(bottom_cards)
         sections_lay.addStretch(1)
 
@@ -2706,7 +2674,28 @@ class SettingsMenuDialog(QDialog):
         root.addWidget(scroll, 1)
 
         footer = QHBoxLayout()
+        footer.setSpacing(8)
+        info_btn = QPushButton(f"  {t('menu_info')}")
+        info_btn.setIcon(QIcon(_make_settings_icon("info", acc, 18)))
+        info_btn.setIconSize(QSize(18, 18))
+        info_btn.setCursor(Qt.PointingHandCursor)
+        info_btn.setToolTip(t("set_info_sub"))
+        info_btn.clicked.connect(open_info_menu)
+        footer.addWidget(info_btn)
         footer.addStretch(1)
+
+        quit_btn = QPushButton(f"  {t('set_quit_title')}")
+        quit_btn.setIcon(QIcon(_make_settings_icon("power", "#ef5350", 16)))
+        quit_btn.setIconSize(QSize(16, 16))
+        quit_btn.setCursor(Qt.PointingHandCursor)
+        quit_btn.setToolTip(t("set_quit_sub"))
+        quit_btn.setStyleSheet(
+            "QPushButton { background-color: rgba(239, 83, 80, 0.12); color: #ef5350; "
+            "border: 1px solid rgba(239, 83, 80, 0.45); border-radius: 6px; padding: 6px 14px; font-weight: bold; } "
+            "QPushButton:hover { background-color: rgba(239, 83, 80, 0.24); border: 1px solid #ef5350; }"
+        )
+        quit_btn.clicked.connect(lambda: (self.accept(), main_win.close()))
+        footer.addWidget(quit_btn)
 
         close_btn = QPushButton(t("btn_close"))
         close_btn.setCursor(Qt.PointingHandCursor)

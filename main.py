@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 from database import Config, Database, app_root, ensure_tree
 from ui_main import MainWindow, apply_app_theme, apply_window_titlebar
+from updater import APP_VERSION
 
 
 class _DarkTitleBarFilter(QObject):
@@ -77,10 +78,17 @@ def main() -> int:
             sub_lbl.setAlignment(Qt.AlignCenter)
             sub_lbl.setStyleSheet(
                 "color: #d6dbe6; font-size: 13px; font-weight: 600; "
-                "letter-spacing: 1.5px; padding: 2px 12px 14px 12px; background-color: #202126;"
+                "letter-spacing: 1.5px; padding: 2px 12px 4px 12px; background-color: #202126;"
+            )
+            ver_lbl = QLabel(f"v{APP_VERSION}")
+            ver_lbl.setAlignment(Qt.AlignCenter)
+            ver_lbl.setStyleSheet(
+                "color: #f58a1f; font-size: 12px; font-weight: 700; "
+                "letter-spacing: 1px; padding: 0px 12px 14px 12px; background-color: #202126;"
             )
             sp_lay.addWidget(logo_lbl)
             sp_lay.addWidget(sub_lbl)
+            sp_lay.addWidget(ver_lbl)
             splash.adjustSize()
             screen = app.primaryScreen()
             if screen is not None:
